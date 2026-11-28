@@ -18,8 +18,47 @@
     { key: 'lop', label: 'Lớp' },
   ];
 
+  // Dữ liệu mẫu tạm thời để xem trước giao diện Trường / Lớp; khi nối Backend chỉ cần gọi KnowVerse3D.setScopeContext(...)
+  const DEFAULT_SCOPE_CONTEXT = {
+    school: { id: 'demo-school', name: 'Trường THPT' },
+    classInfo: { id: 'demo-12a2', name: '12A2' },
+  };
+
   function findScopeDef(key) {
     return SEARCH_SCOPES.find((s) => s.key === key) || null;
+  }
+
+  function normalizeScopeEntity(value) {
+    if (!value) return null;
+    if (typeof value === 'string') {
+      const clean = value.trim();
+      return clean ? { id: clean.toLowerCase(), name: clean } : null;
+    }
+    if (typeof value === 'object') {
+      const name = String(value.name || value.label || '').trim();
+      if (!name) return null;
+      return { id: value.id != null ? String(value.id) : name.toLowerCase(), name };
+    }
+    return null;
+  }
+
+  function formatClassLabel(name) {
+    const clean = String(name || '').trim();
+    if (!clean) return 'Lớp';
+    return /^lớp\b/i.test(clean) ? clean : `Lớp ${clean}`;
+  }
+
+  function getAvailableScopesFor(ctx) {
+    return SEARCH_SCOPES.filter((item) => {
+      if (item.key === 'truong') return Boolean(ctx && ctx.school);
+      if (item.key === 'lop') return Boolean(ctx && ctx.classInfo);
+      return true;
+    });
+  }
+
+  function resolveValidScope(key, ctx) {
+    const avail = getAvailableScopesFor(ctx);
+    return avail.some((s) => s.key === key) ? key : SEARCH_SCOPES[0].key;
   }
 
   function readStoredScope(fallbackKey) {
@@ -45,6 +84,7 @@
       subjects = global.StudyData.SUBJECTS,
       normalizeSearchText = global.StudyData.normalizeSearchText || ((s) => String(s || '').toLowerCase().trim()),
       initialScope = SEARCH_SCOPES[0].key,
+      initialScopeContext = DEFAULT_SCOPE_CONTEXT,
       onSelectSubject,
       onResetView,
       onScopeChange,
@@ -58,9 +98,14 @@
       document.body.appendChild(container);
     }
 
+    const scopeContext = {
+      school: normalizeScopeEntity(initialScopeContext?.school),
+      classInfo: normalizeScopeEntity(initialScopeContext?.classInfo ?? initialScopeContext?.className),
+    };
+
     let isOpen = false;
     let isScopeOpen = false;
-    let currentScope = readStoredScope(initialScope);
+    let currentScope = resolveValidScope(readStoredScope(initialScope), scopeContext);
     const scopeListeners = new Set();
     if (typeof onScopeChange === 'function') scopeListeners.add(onScopeChange);
 
@@ -139,26 +184,56 @@
     scopeList.setAttribute('role', 'radiogroup');
     scopeList.setAttribute('aria-label', 'Danh sách phạm vi');
 
-    const scopeButtons = SEARCH_SCOPES.map((item) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'kv-finder-scope-opt';
-      btn.dataset.scope = item.key;
-      btn.setAttribute('role', 'radio');
-      btn.setAttribute('aria-checked', 'false');
-      btn.textContent = item.label;
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        setScope(item.key);
-        setScopeOpen(false);
-      });
-      scopeList.appendChild(btn);
-      return btn;
-    });
-
     scopeInner.appendChild(scopeList);
     scopeWrap.appendChild(scopeInner);
     scopeBox.append(scopeHead, scopeWrap);
+
+    // ---- Khung thẻ tĩnh hiển thị tên Trường / Lớp ngay bên dưới ô Phạm vi trong popover ----
+    const schoolCard = document.createElement('div');
+    schoolCard.className = 'kv-finder-school-card';
+    schoolCard.hidden = true;
+    schoolCard.innerHTML = `
+      <span class="kv-finder-ctx-left">
+        <span class="kv-finder-ctx-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 21h18"/>
+            <path d="M5 21V9l7-5 7 5v12"/>
+            <path d="M9 21v-6h6v6"/>
+            <path d="M10 10h4"/>
+          </svg>
+        </span>
+        <span class="kv-finder-school-meta">
+          <span class="kv-finder-school-name"></span>
+          <span class="kv-finder-school-sub">Phạm vi trường học</span>
+        </span>
+      </span>
+      <span class="kv-finder-ctx-badge">Đang xem</span>
+    `;
+    const schoolNameEl = schoolCard.querySelector('.kv-finder-school-name');
+
+    const classCard = document.createElement('div');
+    classCard.className = 'kv-finder-class-card';
+    classCard.hidden = true;
+    classCard.innerHTML = `
+      <div class="kv-finder-class-top">
+        <span class="kv-finder-ctx-left">
+          <span class="kv-finder-ctx-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 10L12 5 2 10l10 5 10-5z"/>
+              <path d="M6 12v5c0 1.6 2.7 3 6 3s6-1.4 6-3v-5"/>
+            </svg>
+          </span>
+          <span class="kv-finder-class-name"></span>
+        </span>
+        <span class="kv-finder-ctx-badge">Đang xem</span>
+      </div>
+      <div class="kv-finder-class-sub">
+        <span class="kv-finder-ctx-dot" aria-hidden="true"></span>
+        <span class="kv-finder-class-sub-text"></span>
+      </div>
+    `;
+    const classNameEl = classCard.querySelector('.kv-finder-class-name');
+    const classSubEl = classCard.querySelector('.kv-finder-class-sub-text');
 
     // ---- Ô tìm môn học ----
     const searchWrap = document.createElement('div');
@@ -215,27 +290,99 @@
     `;
     footEl.appendChild(resetBtn);
 
-    popover.append(scopeBox, searchWrap, listEl, footEl);
+    popover.append(scopeBox, schoolCard, classCard, searchWrap, listEl, footEl);
     container.append(triggerBtn, popover);
 
-    function getScopeInfo() {
-      const def = findScopeDef(currentScope) || SEARCH_SCOPES[0];
-      return { key: def.key, label: def.label };
+    let scopeButtons = [];
+
+    function getScopeContext() {
+      return {
+        school: scopeContext.school ? { ...scopeContext.school } : null,
+        classInfo: scopeContext.classInfo ? { ...scopeContext.classInfo } : null,
+      };
     }
 
-    function syncScopeUI() {
+    function getAvailableScopes() {
+      return getAvailableScopesFor(scopeContext).map((s) => ({ ...s }));
+    }
+
+    function getScopeInfo() {
+      const validKey = resolveValidScope(currentScope, scopeContext);
+      const def = findScopeDef(validKey) || SEARCH_SCOPES[0];
+      return {
+        key: def.key,
+        label: def.label,
+        school: def.key === 'truong' && scopeContext.school ? { ...scopeContext.school } : null,
+        classInfo: def.key === 'lop' && scopeContext.classInfo ? { ...scopeContext.classInfo } : null,
+      };
+    }
+
+    function syncScopeUI(animateCard = false) {
       const info = getScopeInfo();
+      const avail = getAvailableScopesFor(scopeContext);
+      const isSchoolMode = info.key === 'truong' && Boolean(scopeContext.school);
+      const isClassMode = info.key === 'lop' && Boolean(scopeContext.classInfo);
+      const schoolLabel = scopeContext.school ? scopeContext.school.name : '';
+      const classLabel = isClassMode ? formatClassLabel(scopeContext.classInfo.name) : '';
+
       if (scopeValueEl) scopeValueEl.textContent = info.label;
       if (triggerScopeTag) triggerScopeTag.textContent = info.label;
-      scopeButtons.forEach((btn) => {
-        const selected = btn.dataset.scope === info.key;
-        btn.classList.toggle('is-selected', selected);
+
+      const canExpand = avail.length > 1;
+      scopeBox.classList.toggle('is-single', !canExpand);
+      scopeHead.disabled = !canExpand;
+      if (!canExpand && isScopeOpen) {
+        setScopeOpen(false, true);
+      }
+
+      scopeList.replaceChildren();
+      scopeButtons = avail.map((item) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        const selected = item.key === info.key;
+        btn.className = 'kv-finder-scope-opt' + (selected ? ' is-selected' : '');
+        btn.dataset.scope = item.key;
+        btn.setAttribute('role', 'radio');
         btn.setAttribute('aria-checked', String(selected));
+        btn.textContent = item.label;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          setScope(item.key);
+          setScopeOpen(false);
+        });
+        scopeList.appendChild(btn);
+        return btn;
       });
+
+      schoolCard.hidden = !isSchoolMode;
+      if (isSchoolMode && schoolNameEl) {
+        schoolNameEl.textContent = schoolLabel;
+      }
+
+      classCard.hidden = !isClassMode;
+      if (isClassMode) {
+        if (classNameEl) classNameEl.textContent = classLabel;
+        if (classSubEl) classSubEl.textContent = schoolLabel || 'Phạm vi riêng của lớp';
+      }
+
+      popover.classList.toggle('has-context-card', isSchoolMode || isClassMode);
+
+      if (animateCard && isOpen && global.gsap && !global.UIMotion?.isReduced) {
+        const activeCard = isClassMode ? classCard : isSchoolMode ? schoolCard : null;
+        if (activeCard) {
+          global.gsap.killTweensOf(activeCard);
+          global.gsap.fromTo(
+            activeCard,
+            { opacity: 0, y: -5 },
+            { opacity: 1, y: 0, duration: 0.26, ease: 'appleSpring', overwrite: 'auto', clearProps: 'transform,opacity' }
+          );
+        }
+      }
     }
 
     function setScopeOpen(nextOpen, immediate = false) {
-      const willOpen = Boolean(nextOpen);
+      const canExpand = getAvailableScopesFor(scopeContext).length > 1;
+      const willOpen = canExpand && Boolean(nextOpen);
       if (isScopeOpen === willOpen && !immediate) return;
       isScopeOpen = willOpen;
       scopeBox.classList.toggle('is-open', isScopeOpen);
@@ -244,7 +391,7 @@
 
       if (global.gsap && !immediate && !global.UIMotion?.isReduced) {
         global.gsap.killTweensOf(scopeButtons);
-        if (isScopeOpen) {
+        if (isScopeOpen && scopeButtons.length) {
           global.gsap.fromTo(
             scopeButtons,
             { opacity: 0, y: -6, scale: 0.96 },
@@ -274,24 +421,61 @@
       }
     }
 
+    function notifyScopeChange() {
+      const detail = getScopeInfo();
+      scopeListeners.forEach((fn) => {
+        try { fn(detail); } catch (err) { console.error(err); }
+      });
+      if (typeof global.CustomEvent === 'function' && typeof global.dispatchEvent === 'function') {
+        global.dispatchEvent(new global.CustomEvent('knowverse:scopechange', { detail }));
+      }
+    }
+
     function setScope(nextKey, opts = {}) {
-      const def = findScopeDef(nextKey);
-      if (!def) return getScopeInfo();
-      const changed = currentScope !== def.key;
-      currentScope = def.key;
+      const avail = getAvailableScopesFor(scopeContext);
+      const target = avail.find((s) => s.key === nextKey);
+      if (!target) return getScopeInfo();
+
+      const changed = currentScope !== target.key;
+      currentScope = target.key;
       writeStoredScope(currentScope);
-      syncScopeUI();
+      syncScopeUI(changed);
 
       if (changed && !opts.silent) {
-        const detail = { key: def.key, label: def.label };
-        scopeListeners.forEach((fn) => {
-          try { fn(detail); } catch (err) { console.error(err); }
-        });
-        if (typeof global.CustomEvent === 'function' && typeof global.dispatchEvent === 'function') {
-          global.dispatchEvent(new global.CustomEvent('knowverse:scopechange', { detail }));
-        }
+        notifyScopeChange();
       }
       return getScopeInfo();
+    }
+
+    function setScopeContext(nextCtx = {}, opts = {}) {
+      if (!nextCtx || typeof nextCtx !== 'object') return getScopeContext();
+      const prevScope = currentScope;
+      const prevClassName = scopeContext.classInfo ? scopeContext.classInfo.name : null;
+
+      if ('school' in nextCtx) {
+        scopeContext.school = normalizeScopeEntity(nextCtx.school);
+      }
+      if ('classInfo' in nextCtx) {
+        scopeContext.classInfo = normalizeScopeEntity(nextCtx.classInfo);
+      } else if ('className' in nextCtx) {
+        scopeContext.classInfo = normalizeScopeEntity(nextCtx.className);
+      }
+
+      const nextValid = resolveValidScope(currentScope, scopeContext);
+      const scopeChanged = nextValid !== prevScope;
+      currentScope = nextValid;
+      if (scopeChanged) {
+        writeStoredScope(currentScope);
+      }
+
+      const nextClassName = scopeContext.classInfo ? scopeContext.classInfo.name : null;
+      const classLabelChanged = currentScope === 'lop' && prevClassName !== nextClassName;
+      syncScopeUI(scopeChanged);
+
+      if ((scopeChanged || classLabelChanged) && !opts.silent) {
+        notifyScopeChange();
+      }
+      return getScopeContext();
     }
 
     function subscribeScopeChange(fn) {
@@ -474,6 +658,7 @@
 
     scopeHead.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (scopeHead.disabled) return;
       setScopeOpen(!isScopeOpen);
     });
 
@@ -575,6 +760,9 @@
       refresh,
       setVisible,
       updateFrame,
+      getAvailableScopes,
+      getScopeContext,
+      setScopeContext,
       getScope: () => currentScope,
       getScopeInfo,
       setScope,

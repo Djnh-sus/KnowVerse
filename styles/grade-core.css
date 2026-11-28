@@ -68,3 +68,24 @@
 /* GSAP điều khiển transform của .grade-opt, nên phản hồi nhấn nằm ở lớp con .press */
 .grade-opt .press { display: flex; flex-direction: column; align-items: center; gap: 1px; transition: transform .1s ease-out; }
 .grade-opt:active .press { transform: scale(.94); }
+
+/* Trạng thái xem theo phạm vi Lớp: tắt chọn khối và co chữ tên lớp gọn bên trong bóng đen */
+#gradeCore.is-class-mode .core-btn,
+#gradeCore.is-class-mode .core-btn:hover,
+#gradeCore.is-class-mode .core-btn:focus-visible,
+#gradeCore.is-class-mode .core-btn:active {
+  cursor: default;
+  transform: translate(-50%, -50%);
+}
+#gradeCore.is-class-mode .core-btn:hover .core-num {
+  filter: drop-shadow(0 0 8px rgba(255, 214, 170, .45));
+}
+#gradeCore.is-class-mode .core-num {
+  max-width: 84%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#gradeCore.is-class-mode[data-class-len="md"] .core-num { font-size: calc(var(--core-d) * .285); letter-spacing: -.03em; }
+#gradeCore.is-class-mode[data-class-len="lg"] .core-num { font-size: calc(var(--core-d) * .225); letter-spacing: -.025em; }
+#gradeCore.is-class-mode[data-class-len="xl"] .core-num { font-size: calc(var(--core-d) * .185); letter-spacing: -.02em; }

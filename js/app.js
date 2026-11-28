@@ -177,6 +177,11 @@
     },
   });
 
+  function syncGradeCoreScope(scopeInfo) {
+    const classTarget = scopeInfo && scopeInfo.key === 'lop' ? scopeInfo.classInfo : null;
+    gradeCore.setClassMode?.(classTarget);
+  }
+
   if (window.UISubjectFinder) {
     subjectFinder = window.UISubjectFinder.createSubjectFinder($('#subjectFinder'), {
       initialScope: state.scope,
@@ -184,9 +189,12 @@
       onResetView: () => bh?.resetOverview?.(true),
       onScopeChange: (scopeInfo) => {
         state.scope = scopeInfo.key;
+        syncGradeCoreScope(scopeInfo);
       },
     });
-    state.scope = subjectFinder.getScope();
+    const initScopeInfo = subjectFinder.getScopeInfo();
+    state.scope = initScopeInfo.key;
+    syncGradeCoreScope(initScopeInfo);
   }
 
   function rebuildFallbackButtons() {
@@ -321,9 +329,25 @@
     setSubjects,
     onSubjectsChange,
     SEARCH_SCOPES: window.UISubjectFinder ? window.UISubjectFinder.SCOPES : [],
+    getAvailableScopes: () => (subjectFinder ? subjectFinder.getAvailableScopes() : []),
+    getScopeContext: () => (subjectFinder ? subjectFinder.getScopeContext() : { school: null, classInfo: null }),
+    setScopeContext: (ctx, opts) => {
+      if (!subjectFinder) return { school: null, classInfo: null };
+      const res = subjectFinder.setScopeContext(ctx, opts);
+      const info = subjectFinder.getScopeInfo();
+      state.scope = info.key;
+      syncGradeCoreScope(info);
+      return res;
+    },
     getSearchScope: () => (subjectFinder ? subjectFinder.getScope() : state.scope),
-    getSearchScopeInfo: () => (subjectFinder ? subjectFinder.getScopeInfo() : { key: state.scope, label: 'Chung' }),
-    setSearchScope: (key, opts) => (subjectFinder ? subjectFinder.setScope(key, opts) : { key: state.scope, label: 'Chung' }),
+    getSearchScopeInfo: () => (subjectFinder ? subjectFinder.getScopeInfo() : { key: state.scope, label: 'Chung', school: null, classInfo: null }),
+    setSearchScope: (key, opts) => {
+      if (!subjectFinder) return { key: state.scope, label: 'Chung', school: null, classInfo: null };
+      const res = subjectFinder.setScope(key, opts);
+      state.scope = res.key;
+      syncGradeCoreScope(res);
+      return res;
+    },
     onSearchScopeChange: (fn) => (subjectFinder ? subjectFinder.onScopeChange(fn) : () => {}),
   };
   window.KnowVerse3D = api3D;

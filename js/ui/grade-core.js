@@ -17,8 +17,15 @@
     const { clamp, getUiScale } = global.UIMotion;
 
     let currentGrade = initialGrade;
+    let classModeName = null;
     let isOpen = false;
     let lastRadius = 48;
+
+    function formatClassShort(raw) {
+      const text = typeof raw === 'string' ? raw : (raw && (raw.name || raw.label));
+      const clean = String(text || '').trim().replace(/^lớp\s+/i, '').trim();
+      return clean || null;
+    }
 
     const root = document.createElement('div');
     root.id = 'gradeCore';
@@ -93,7 +100,7 @@
     }
 
     function open() {
-      if (isOpen) return;
+      if (isOpen || classModeName) return;
       isOpen = true;
       root.classList.add('is-open');
       coreBtn.setAttribute('aria-expanded', 'true');
@@ -157,14 +164,42 @@
     }
 
     function toggle() {
+      if (classModeName) return;
       if (isOpen) close();
       else open();
     }
 
+    function setClassMode(classInfo) {
+      const nextShort = formatClassShort(classInfo);
+      classModeName = nextShort;
+
+      if (classModeName) {
+        if (isOpen) close();
+        root.classList.add('is-class-mode');
+        const len = classModeName.length;
+        root.dataset.classLen = len <= 2 ? 'short' : len <= 4 ? 'md' : len <= 6 ? 'lg' : 'xl';
+        capEl.textContent = 'LỚP';
+        numEl.textContent = classModeName;
+        coreBtn.removeAttribute('aria-haspopup');
+        coreBtn.setAttribute('aria-expanded', 'false');
+        coreBtn.setAttribute('aria-label', `Đang xem Lớp ${classModeName}`);
+      } else {
+        root.classList.remove('is-class-mode');
+        delete root.dataset.classLen;
+        capEl.textContent = 'KHỐI';
+        numEl.textContent = String(currentGrade);
+        coreBtn.setAttribute('aria-haspopup', 'true');
+        coreBtn.setAttribute('aria-expanded', String(isOpen));
+        coreBtn.setAttribute('aria-label', `Khối ${currentGrade}. Bấm để chọn khối.`);
+      }
+    }
+
     function setGrade(g) {
       currentGrade = g;
-      numEl.textContent = String(g);
-      coreBtn.setAttribute('aria-label', `Khối ${g}. Bấm để chọn khối.`);
+      if (!classModeName) {
+        numEl.textContent = String(g);
+        coreBtn.setAttribute('aria-label', `Khối ${g}. Bấm để chọn khối.`);
+      }
       for (const { btn, item } of optButtons) {
         btn.classList.toggle('is-active', item.grade === g);
       }
@@ -219,8 +254,10 @@
     return {
       updateFrame,
       setGrade,
+      setClassMode,
       close,
       get isOpen() { return isOpen; },
+      get isClassMode() { return Boolean(classModeName); },
       get grade() { return currentGrade; },
     };
   }

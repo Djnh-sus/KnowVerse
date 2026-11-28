@@ -127,13 +127,14 @@ body.kv-modal-open #subjectFinder {
   color: #ffffff;
 }
 
-/* Popover kính tối trung tính giống #menu và khung Cài đặt / Đăng nhập */
+/* Popover kính tối trung tính giống #menu và khung Cài đặt / Đăng nhập (có trần chiều cao cố định) */
 .kv-finder-popover {
   position: absolute;
   left: 0;
   top: calc(100% + 8px);
   z-index: 40;
   width: min(276px, calc(100vw - 28px));
+  max-height: min(440px, calc(100dvh - 84px));
   padding: 10px;
   border-radius: 18px;
   background: var(--glass-heavy, rgba(10, 13, 22, 0.78));
@@ -145,11 +146,13 @@ body.kv-modal-open #subjectFinder {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  overflow: hidden;
   color: var(--text, #eef1f6);
 }
 
 /* Khối chọn Phạm vi (kiểu accordion .kv-setting-group trong Cài đặt) */
 .kv-finder-scope {
+  flex-shrink: 0;
   border-radius: var(--radius-sm, 12px);
   border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
   background: rgba(255, 255, 255, 0.045);
@@ -160,6 +163,14 @@ body.kv-modal-open #subjectFinder {
 .kv-finder-scope.is-open {
   border-color: var(--line-strong, rgba(255, 255, 255, 0.32));
   background: rgba(255, 255, 255, 0.065);
+}
+
+.kv-finder-scope.is-single .kv-finder-scope-head {
+  cursor: default;
+}
+
+.kv-finder-scope.is-single .kv-finder-scope-chev {
+  display: none;
 }
 
 .kv-finder-scope-head {
@@ -302,8 +313,149 @@ body.kv-modal-open #subjectFinder {
   color: #0a0d14;
 }
 
+/* Khung thẻ tĩnh hiển thị tên Trường / Lớp ngay dưới ô Phạm vi trong popover (đồng bộ với Lite) */
+.kv-finder-school-card {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 8.5px 10px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.035));
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32), 0 1px 0 rgba(255, 255, 255, 0.12) inset;
+  color: #ffffff;
+}
+
+.kv-finder-class-card {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 11px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.035));
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.36), 0 1px 0 rgba(255, 255, 255, 0.14) inset;
+  color: #ffffff;
+}
+
+.kv-finder-class-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kv-finder-ctx-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.kv-finder-ctx-icon {
+  width: 30px;
+  height: 30px;
+  padding: 6px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #eef1f6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.kv-finder-ctx-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.kv-finder-school-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.kv-finder-school-name {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-finder-school-sub {
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--muted, #9aa3b2);
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-finder-class-name {
+  font-size: 14px;
+  font-weight: 720;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-finder-ctx-badge {
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  background: #eef1f6;
+  border: 1px solid #eef1f6;
+  color: #0a0d14;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.kv-finder-class-sub {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--muted, #9aa3b2);
+  min-width: 0;
+}
+
+.kv-finder-ctx-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #eef1f6;
+  box-shadow: 0 0 8px rgba(238, 241, 246, 0.55);
+  flex-shrink: 0;
+}
+
+.kv-finder-class-sub-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Ô nhập tìm môn (đồng bộ input Login trong base.css) */
 .kv-finder-search-wrap {
+  flex-shrink: 0;
   position: relative;
   display: flex;
   align-items: center;
@@ -369,36 +521,53 @@ body.kv-modal-open #subjectFinder {
   color: #ffffff;
 }
 
-/* Danh sách môn học (đồng bộ .kv-menu-item của menu tài khoản) */
+/* Khung danh sách môn học có thanh kéo cuộn riêng nằm gọn bên trong chiều cao tối đa của popover */
 .kv-finder-list {
+  flex: 1 1 auto;
+  min-height: 92px;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: min(264px, 44dvh);
+  padding: 6px 5px 6px 6px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.025);
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+  scrollbar-color: rgba(255, 255, 255, 0.28) rgba(255, 255, 255, 0.04);
 }
 
 .kv-finder-list::-webkit-scrollbar {
   width: 5px;
 }
 
+.kv-finder-list::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 999px;
+  margin: 5px 0;
+}
+
 .kv-finder-list::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.28);
   border-radius: 999px;
 }
 
+.kv-finder-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.46);
+}
+
 .kv-finder-item {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   width: 100%;
-  min-height: 39px;
-  padding: 8px 11px;
-  border-radius: var(--radius-sm, 12px);
+  min-height: 38px;
+  padding: 7.5px 10px;
+  border-radius: 10px;
   border: 1px solid transparent;
   background: rgba(255, 255, 255, 0.045);
   color: var(--text, #eef1f6);
@@ -462,6 +631,7 @@ body.kv-modal-open #subjectFinder {
 
 /* Thanh phụ: Về giữa (chỉ hiện khi đang pan/zoom lệch khỏi hố đen) */
 .kv-finder-foot {
+  flex-shrink: 0;
   padding-top: 8px;
   border-top: 1px solid var(--line, rgba(255, 255, 255, 0.14));
 }
@@ -516,5 +686,14 @@ body.kv-modal-open #subjectFinder {
   }
   .kv-finder-scope-tag {
     font-size: 11.5px;
+  }
+  .kv-finder-popover {
+    max-height: min(410px, calc(100dvh - 68px));
+  }
+}
+
+@media (max-height: 500px) {
+  .kv-finder-list {
+    min-height: 64px;
   }
 }
