@@ -8,11 +8,13 @@
 /* Ẩn hoàn toàn cả 2 giao diện khi đang khóa (đăng nhập) hoặc đang chọn giao diện */
 body.locked #scene,
 body.locked #ui,
+body.locked #subjectFinder,
 body.locked #hint,
 body.locked #back,
 body.locked #liteShell,
 body.choosing-mode #scene,
 body.choosing-mode #ui,
+body.choosing-mode #subjectFinder,
 body.choosing-mode #hint,
 body.choosing-mode #back,
 body.choosing-mode #liteShell {
@@ -21,7 +23,8 @@ body.choosing-mode #liteShell {
 
 /* Giữ #scene và #ui có đủ kích thước thật lúc WebGL2 khởi tạo nhưng chưa lộ khung chưa hoàn chỉnh */
 body.booting-3d #scene,
-body.booting-3d #ui {
+body.booting-3d #ui,
+body.booting-3d #subjectFinder {
   opacity: 0;
   pointer-events: none;
 }

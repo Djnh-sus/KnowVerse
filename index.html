@@ -86,12 +86,12 @@
           },
           '3d': {
             style: [
-              'styles/blackhole.css', 'styles/hubs.css', 'styles/grade-core.css',
+              'styles/blackhole.css', 'styles/hubs.css', 'styles/grade-core.css', 'styles/subject-finder.css',
               'styles/subject-system.css', 'styles/panel.css', 'styles/detail-modal.css', 'styles/responsive.css'
             ],
             script: [
               'js/engine/sky.js', 'js/engine/accretion.js', 'js/engine/lens.js', 'js/engine/blackhole.js',
-              'js/ui/motion.js', 'js/ui/hubs.js', 'js/ui/grade-core.js', 'js/ui/panel.js',
+              'js/ui/motion.js', 'js/ui/hubs.js', 'js/ui/grade-core.js', 'js/ui/subject-finder.js', 'js/ui/panel.js',
               'js/ui/detail-modal.js', 'js/ui/subject-system.js', 'js/app.js'
             ]
           }
@@ -210,6 +210,9 @@
     <div id="liteToast" class="lite-toast" role="status" aria-live="polite" hidden></div>
   </div>
 
+  <!-- Nút & bảng Tìm nhanh môn học góc trái trên (chế độ 3D) -->
+  <div id="subjectFinder" hidden></div>
+
   <!-- 3. Thanh trên: Avatar tài khoản góc phải dùng chung cho cả 3D và Giao diện Nhẹ -->
   <header id="top">
     <div id="me" hidden>
@@ -269,7 +272,7 @@
     <span>Quay về</span>
   </button>
 
-  <p id="hint" hidden>Bấm số khối trong hố đen để đổi khối · Bấm tên môn để vào học</p>
+  <p id="hint" hidden>Kéo để di chuyển · Lăn chuột / 2 ngón để thu phóng · Bấm số khối hoặc tên môn để vào học</p>
 
   <!-- 4. Đăng nhập (Supabase qua Vite /src/main.js, tự dự phòng cục bộ khi mở qua file:///) -->
   <div id="login" role="dialog" aria-modal="true" aria-labelledby="lTitle">

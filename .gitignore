@@ -6,4 +6,4 @@ dist/
 .vercel/
 *.log
 .DS_Store
-CLAUDE.md
+NOTE.md

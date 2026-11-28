@@ -1,8 +1,5 @@
 /* styles/subject-system.css
- * Khi zoom vào môn học:
- * - Chữ tên môn ở CHÍNH GIỮA ngôi sao + hào quang nhật hoa xoay quanh sao.
- * - Hệ 4 vòng quỹ đạo đồng tâm đa tầng (vòng nhật hoa trong, vòng hành tinh chính, vòng công thức giữa & ngoài)
- *   bung ra có độ nảy đàn hồi (spring bounce) khi phóng to và thu ngược về tâm khi bấm Quay về.
+ * Giữ nguyên 100% đồ họa gốc của KnowVerse (ngôi sao trung tâm, hào quang, 4 vòng quỹ đạo, 3 hành tinh mục & công thức).
  */
 .sys { width: 0; height: 0; }
 .sys-inner { position: absolute; left: 0; top: 0; width: 0; height: 0; }
@@ -12,7 +9,7 @@
   position: absolute; left: 0; top: 0; border-radius: 50%;
   transform: translate(-50%, -50%);
   pointer-events: none;
-  will-change: width, height, transform;
+  will-change: width, height, opacity;
 }
 .sys-orbit.r-inner {
   border: 1px solid color-mix(in srgb, var(--accent) 42%, rgba(255, 255, 255, .22));
@@ -83,7 +80,7 @@
 }
 .sys-halo .flare::after { width: 72%; transform: translate(-50%, -50%) rotate(90deg); }
 
-/* Viền sáng nhẹ của ngôi sao (khớp với .hub-corona ở toàn cảnh), hiện ra tương ứng khi vòng hào quang lớn thu vào */
+/* Viền sáng nhẹ của ngôi sao (khớp với .hub-corona ở toàn cảnh) */
 .sys-corona {
   position: absolute; left: 50%; top: 50%; z-index: 1;
   width: calc(88px * var(--ui)); height: calc(88px * var(--ui));

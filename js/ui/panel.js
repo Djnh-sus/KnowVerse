@@ -1,7 +1,7 @@
 /**
  * js/ui/panel.js
  * Tạo và định vị 3 Bảng rút gọn (chỉ Tiêu đề + Mô tả) neo cạnh 3 Icon Hành tinh.
- * Hỗ trợ đồng bộ hover: khi di chuột vào bảng hoặc hành tinh tương ứng, cả hai cùng phóng to.
+ * Cache kích thước bảng theo khung hình (không đọc offsetWidth/offsetHeight mỗi frame gây Forced Reflow).
  */
 (function (global) {
   'use strict';
@@ -13,17 +13,19 @@
       onOpenSection,
       onHoverSection,
     } = options;
-    const { clamp } = global.UIMotion;
+    const { clamp, getUiScale } = global.UIMotion;
     const reducedMotion = global.matchMedia('(prefers-reduced-motion: reduce)');
 
     const cards = new Map();
     let activeSubject = null;
     let isShown = false;
     let lastTime = null;
+    let lastMeasureKey = '';
 
     function buildCardsForSubject(subjectName) {
       layerEl.replaceChildren();
       cards.clear();
+      lastMeasureKey = '';
 
       const info = subjects[subjectName];
       if (!info) return;
@@ -99,8 +101,8 @@
       });
     }
 
-    function showForSubject(subjectName) {
-      if (activeSubject !== subjectName) {
+    function showForSubject(subjectName, forceRebuild = false) {
+      if (forceRebuild || activeSubject !== subjectName) {
         activeSubject = subjectName;
         buildCardsForSubject(subjectName);
       }
@@ -118,6 +120,7 @@
       isShown = false;
       activeSubject = null;
       lastTime = null;
+      lastMeasureKey = '';
       layerEl.hidden = true;
       layerEl.replaceChildren();
       cards.clear();
@@ -144,9 +147,19 @@
       lastTime = now;
       const hoverEase = reducedMotion.matches ? 1 : 1 - Math.exp(-dt * 18);
 
-      const uiScale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui')) || 1;
+      const uiScale = getUiScale();
       const isNarrow = width < 700;
       const isShort = height < 540;
+
+      // Chỉ đo kích thước thật của các thẻ khi vừa mở hoặc khi kích thước cửa sổ đổi (0 reflow ở các frame còn lại)
+      const measureKey = `${width}x${height}x${uiScale.toFixed(3)}`;
+      if (lastMeasureKey !== measureKey) {
+        lastMeasureKey = measureKey;
+        for (const entry of cards.values()) {
+          entry.w = entry.card.offsetWidth || 220 * uiScale;
+          entry.h = entry.card.offsetHeight || 88 * uiScale;
+        }
+      }
 
       const padX = Math.max(10, 16 * uiScale);
       const padTop = Math.max(54, 68 * uiScale);
@@ -158,13 +171,9 @@
         const p = planetPositions.get(key);
         if (!p) continue;
 
-        // Dùng offsetWidth/offsetHeight (kích thước chưa qua transform scale) để tránh nhảy vị trí và lặp hover
-        const w = entry.card.offsetWidth || 220 * uiScale;
-        const h = entry.card.offsetHeight || 88 * uiScale;
-        entry.w = w;
-        entry.h = h;
+        const w = entry.w;
+        const h = entry.h;
 
-        // Tính hướng và chống chạm viền theo vị trí đích ổn định (restX, restY) của hành tinh để khi môn ở sát mép dưới/trên đang bay lên không bị đẩy lệch bảng sang một bên
         const anchorPx = p.restX ?? p.x;
         const anchorPy = p.restY ?? p.y;
         const anchorFx = frame.restFocus ? frame.restFocus.x : focus.x;
@@ -193,7 +202,6 @@
             restCy = anchorPy - h * 0.5;
           }
         } else {
-          // Hành tinh dưới có nhãn "Công thức" nằm bên dưới quả cầu (~43px * uiScale từ tâm), nên đặt bảng thấp xuống để mũi bảng không đè lên chữ "Công thức"
           restCx = anchorPx - w * 0.5;
           restCy = anchorPy + Math.max(46, (isShort ? 50 : 58) * uiScale);
         }
@@ -296,7 +304,6 @@
           entry.beak.style.transform = nextBeakTransform;
         }
 
-        // Điều phối vị trí + scale mượt hoàn toàn trên GPU, không xung đột CSS transition
         const isHidden = entry.card.style.visibility === 'hidden';
         if (isHidden) {
           entry.hovered = false;

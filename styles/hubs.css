@@ -1,6 +1,6 @@
 /* styles/hubs.css
  * Khung môn học ở toàn cảnh: hình tròn gọn, chữ ở giữa + hào quang mặt trời,
- * các vệ tinh tỏa tia tròn tự nhiên (giống bản gốc second-brain), hover phóng to & bung tia ra.
+ * các vệ tinh tỏa tia tròn tự nhiên (giữ nguyên 100% đồ họa bản gốc KnowVerse).
  */
 .hub-group { width: 0; height: 0; }
 .hub-inner { position: absolute; left: 0; top: 0; width: 0; height: 0; }

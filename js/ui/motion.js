@@ -3,9 +3,7 @@
  * Hệ thống chuyển động kết hợp GSAP + Lenis + Triết lý Apple Fluid Interfaces (WWDC 2018):
  * 1. Phản hồi tức thì ngay khi nhấn (pointerdown, không chờ click).
  * 2. Luôn có thể ngắt giữa chừng (interruptible, overwrite: 'auto', bắt đầu từ giá trị thực trên màn hình).
- * 3. Lò xo chuẩn Apple:
- *    - Mặc định: critically damped (damping 1.0, response 0.36s -> 'expo.out' / custom spring).
- *    - Có quán tính / bung thẻ từ tâm: under-damped nhẹ (damping 0.8, response 0.42s -> 'back.out(1.35)').
+ * 3. Cache biến tỉ lệ --ui để các vòng lặp 60fps không bao giờ phải gọi getComputedStyle gây Forced Reflow.
  */
 (function (global) {
   'use strict';
@@ -16,16 +14,14 @@
 
   if (hasGSAP && typeof global.CustomEase !== 'undefined') {
     global.gsap.registerPlugin(global.CustomEase);
-    // Đường cong lò xo chuẩn Apple (damping = 1.0, response = 0.35s)
     global.CustomEase.create('appleSpring', 'M0,0 C0.16,1 0.3,1 1,1');
-    // Đường cong lò xo có độ nảy nhẹ khi bung từ ngôi sao/hành tinh (damping = 0.82)
     global.CustomEase.create('appleBounce', 'M0,0 C0.175,0.885 0.32,1.12 1,1');
   }
 
-  // Đồng bộ vòng lặp Lenis với gsap.ticker nếu có
   const activeLenisInstances = new Set();
   if (hasGSAP) {
-    global.gsap.ticker.lagSmoothing(500, 33);
+    // Theo chuẩn Lenis + GSAP: tắt lagSmoothing để GSAP timeline & Lenis khóa pha 1:1 với vòng lặp rAF/camera
+    global.gsap.ticker.lagSmoothing(0);
     global.gsap.ticker.add((time) => {
       const ms = time * 1000;
       for (const lenis of activeLenisInstances) {
@@ -34,9 +30,21 @@
     });
   }
 
-  /**
-   * Di chuyển / biến đổi phần tử theo nguyên lý Apple Spring (có thể ngắt bất cứ lúc nào).
-   */
+  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  let cachedUiScale = 1;
+  function setUiScale(val) {
+    const n = Number(val);
+    if (Number.isFinite(n) && n > 0) {
+      cachedUiScale = n;
+      document.documentElement.style.setProperty('--ui', n.toFixed(3));
+    }
+  }
+  function getUiScale() {
+    return cachedUiScale;
+  }
+
   function springTo(target, vars, options = {}) {
     if (!target) return null;
     const bounce = options.bounce ?? false;
@@ -57,9 +65,6 @@
     return null;
   }
 
-  /**
-   * Tạo phản hồi nhấn tức thì ngay ở pointerdown (Kill Latency - Apple Design Rule #1).
-   */
   function bindPressFeedback(root) {
     if (!root) return;
     root.addEventListener('pointerdown', (e) => {
@@ -76,9 +81,6 @@
     }, { passive: true });
   }
 
-  /**
-   * Gắn cuộn mượt Lenis cho một khung cuộn con (ví dụ danh sách bài học trong bảng Lý thuyết).
-   */
   function attachSmoothScroll(wrapperEl, contentEl) {
     if (!hasLenis || !wrapperEl || reducedMotion.matches) return null;
     try {
@@ -103,13 +105,12 @@
     }
   }
 
-  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
-  const lerp = (a, b, t) => a + (b - a) * t;
-
   global.UIMotion = {
     springTo,
     bindPressFeedback,
     attachSmoothScroll,
+    setUiScale,
+    getUiScale,
     clamp,
     lerp,
     get isReduced() { return reducedMotion.matches; },

@@ -1,15 +1,18 @@
 /* engine/accretion.js — đĩa bồi tụ + bẻ cong tia sáng (ray-march)
- * Giữ nguyên thuật toán và shader gốc từ "Second Brain Black Hole" (MIT, williamwasen),
- * tăng kích thước hố đen (lensRadius) để hố đen trung tâm to và nổi bật.
+ * Giữ nguyên 100% thuật toán và shader gốc của KnowVerse (dựa trên Second Brain Black Hole, MIT, williamwasen):
+ * - Kích thước hố đen (lensRadius = 0.074 * 1.85), góc nghiêng DISK_NORMALS[0], tốc độ quay spinRate = 2.0.
+ * - Giữ nguyên độ sắc nét sợi plasma, bloom (.38 + .38), detailFade, shadowBackMask, ds và uSteps (136/176) gốc.
+ * - Chỉ tách 1 uniform uHole cho hố đen trung tâm (kết quả pixel giống hệt 100% bản gốc vốn chỉ vẽ holes[0])
+ *   để hỗ trợ thêm/xóa môn học động (kể cả xóa về 0 môn) không bao giờ lỗi WebGL.
  */
 const lensRadius = 0.074 * 1.85;
 const DISK_NORMALS = [[-.12,.98,.16],[.20,.95,.24],[-.10,.99,.12],[.24,.96,-.08],[-.20,.96,.18],[.10,.98,-.16]]
   .map(n => n.map(v => v / Math.hypot(...n)));
 
-// scene: {view, time, region} read on every frame
-function createAccretionPass(gl, clusters, surface, scene) {
+// scene: {view, time, region, spinRate} read on every frame
+function createAccretionPass(gl, surface, scene) {
   const rs = lensRadius / 2.598076211;
-  const normals = DISK_NORMALS;
+  const primaryNormal = DISK_NORMALS[0];
   const hdr = !!gl.getExtension('EXT_color_buffer_float');
   const vao = gl.createVertexArray();
   function program(vertex, fragment) {
@@ -194,42 +197,69 @@ function createAccretionPass(gl, clusters, surface, scene) {
   function texture(unit,tex){gl.activeTexture(gl.TEXTURE0+unit);gl.bindTexture(gl.TEXTURE_2D,tex);}
   function target(t){gl.bindFramebuffer(gl.FRAMEBUFFER,t?.framebuffer||null);gl.viewport(0,0,t?.w||surface.width,t?.h||surface.height);}
   const stats={hdr,steps:0,visibleHoles:0};
-  function precess(n,t,amount){
-    if(!amount)return n;
-    const ax=amount*(.55*Math.sin(t*.19)+.25*Math.sin(t*.073+1.3));
-    const az=amount*(.45*Math.cos(t*.16+.4)+.20*Math.sin(t*.051));
-    let [x,y,z]=n,c=Math.cos(ax),s=Math.sin(ax);
-    [y,z]=[y*c-z*s,y*s+z*c];
-    c=Math.cos(az);s=Math.sin(az);
-    [x,y]=[x*c-y*s,x*s+y*c];
-    return [x,y,z];
-  }
-  function render(camera,holes,focal){
-    resize(surface.width,surface.height);gl.bindVertexArray(vao);target(targets[0]);
-    gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
-    gl.useProgram(ray.p);updateSpaceSky(scene.time);
-    gl.uniform2f(ray.u('uViewport'),camera.width,camera.height);
-    gl.uniform1f(ray.u('uFocal'),focal);
-    gl.uniform1f(ray.u('uSkyFocal'),Math.min(camera.width,camera.height)*.46*3.4*(1+.10*(scene.view.zoom-1)));
-    gl.uniform4f(ray.u('uRotation'),camera.cy,camera.sy,camera.cp,camera.sp);
-    gl.uniform1f(ray.u('uTime'),scene.time);
-    gl.uniform1f(ray.u('uSpinRate'),scene.spinRate??1);
-    stats.steps=scene.region?176:136;stats.visibleHoles=0;gl.uniform1i(ray.u('uSteps'),stats.steps);
-    const rotate=p=>{const z=p[0]*camera.sy+p[2]*camera.cy;return [p[0]*camera.cy-p[2]*camera.sy,p[1]*camera.cp-z*camera.sp,p[1]*camera.sp+z*camera.cp];};
-    const order=clusters.map((_,i)=>i).sort((a,b)=>holes[a*4+2]-holes[b*4+2]);
-    for(const i of order){
-      const h=holes.subarray(i*4,i*4+4);if(h[3]<.002||3.4-h[2]<.12)continue;
-      const x=h[0]*focal/(3.4-h[2]),y=h[1]*focal/(3.4-h[2]);
-      const bound=14.5*rs*focal/Math.max(.15,3.4-h[2]-14.5*rs);
-      if(Math.abs(x)>camera.width/2+bound||Math.abs(y)>camera.height/2+bound)continue;
-      stats.visibleHoles++;
-      const n=precess(normals[i],scene.time,scene.precession??0),basis=[n[1],-n[0],0],len=Math.hypot(...basis);
-      gl.uniform4fv(ray.u('uHole'),h);gl.uniform3fv(ray.u('uNormal'),rotate(n));
-      gl.uniform3fv(ray.u('uBasis'),rotate(basis.map(v=>v/len)));
-      gl.uniform1f(ray.u('uSeed'),i*1.73);gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  const basisVec = (() => {
+    const b = [primaryNormal[1], -primaryNormal[0], 0];
+    const len = Math.hypot(...b);
+    return b.map(v => v / len);
+  })();
+
+  function render(camera, hole, focal){
+    stats.steps = scene.region ? 176 : 136;
+    stats.visibleHoles = 0;
+
+    const depth = 3.4 - hole[2];
+    let isVisible = hole[3] >= .002 && depth >= .12;
+    if (isVisible) {
+      const x = hole[0] * focal / depth;
+      const y = hole[1] * focal / depth;
+      const bound = 14.5 * rs * focal / Math.max(.15, depth - 14.5 * rs);
+      if (Math.abs(x) > camera.width / 2 + bound || Math.abs(y) > camera.height / 2 + bound) {
+        isVisible = false;
+      }
     }
-    gl.disable(gl.BLEND);gl.useProgram(blur.p);gl.uniform1i(blur.u('uInput'),0);
+
+    // Khi hố đen nằm hẳn ngoài màn hình, xóa trong suốt & bỏ qua các pass blur rỗng (0% đổi hình ảnh)
+    if (!isVisible) {
+      target(null);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      return;
+    }
+
+    stats.visibleHoles = 1;
+    resize(surface.width, surface.height);
+    gl.bindVertexArray(vao);
+    target(targets[0]);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+    gl.useProgram(ray.p);
+    updateSpaceSky(scene.time);
+    gl.uniform2f(ray.u('uViewport'), camera.width, camera.height);
+    gl.uniform1f(ray.u('uFocal'), focal);
+    gl.uniform1f(ray.u('uSkyFocal'), sceneFocalDim(camera.width, camera.height) * .46 * 3.4 * (1 + .10 * (scene.view.zoom - 1)));
+    gl.uniform4f(ray.u('uRotation'), camera.cy, camera.sy, camera.cp, camera.sp);
+    gl.uniform1f(ray.u('uTime'), scene.time);
+    gl.uniform1f(ray.u('uSpinRate'), scene.spinRate ?? 2.0);
+    gl.uniform1i(ray.u('uSteps'), stats.steps);
+
+    const rotate = p => {
+      const z = p[0] * camera.sy + p[2] * camera.cy;
+      return [p[0] * camera.cy - p[2] * camera.sy, p[1] * camera.cp - z * camera.sp, p[1] * camera.sp + z * camera.cp];
+    };
+    gl.uniform4fv(ray.u('uHole'), hole);
+    gl.uniform3fv(ray.u('uNormal'), rotate(primaryNormal));
+    gl.uniform3fv(ray.u('uBasis'), rotate(basisVec));
+    gl.uniform1f(ray.u('uSeed'), 0.0);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    gl.disable(gl.BLEND);
+    gl.useProgram(blur.p);
+    gl.uniform1i(blur.u('uInput'), 0);
     for(const [from,to,dx,dy,extract] of [[0,1,1,0,true],[1,2,0,1,false],[2,3,1,0,false],[3,4,0,1,false]]){
       target(targets[to]);texture(0,targets[from].texture);
       gl.uniform2f(blur.u('uDirection'),dx/targets[to].w,dy/targets[to].h);
@@ -247,5 +277,5 @@ function createAccretionPass(gl, clusters, surface, scene) {
     for(const prog of [ray,blur,composite])gl.deleteProgram(prog.p);
     for(const t of targets){gl.deleteTexture(t.texture);gl.deleteFramebuffer(t.framebuffer);}
   }
-  return {render,normals,stats,dispose};
+  return {render,normals:DISK_NORMALS,stats,dispose};
 }

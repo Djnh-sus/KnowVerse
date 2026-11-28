@@ -1,7 +1,15 @@
 /* engine/sky.js — bầu trời sao procedural + dải Ngân Hà + sao băng 3D
- * Lấy nguyên bản từ "Second Brain Black Hole" (MIT, williamwasen),
- * chuyển sang script thường (không dùng ES module) để chạy trực tiếp qua file://.
+ * Nguyên bản từ "Second Brain Black Hole" (MIT, williamwasen),
+ * chuyển sang script thường (không dùng ES module) để chạy trực tiếp cả qua Vite lẫn file://.
  */
+
+// Thước tham chiếu tiêu cự thống nhất cho mọi lớp WebGL & UI:
+// - Trên màn ngang (width >= height): giữ nguyên theo height (giống 100% full cửa sổ).
+// - Khi thu hẹp cửa sổ hoặc trên điện thoại dọc: giữ tỉ lệ lớn ("to full", không bị co bé xíu) và liên tục mượt tại width = height.
+function sceneFocalDim(width, height) {
+  return Math.min(height, Math.max(width, height * 0.82));
+}
+
 // One deterministic celestial sphere, shared by unobstructed sky and bent rays.
 // Generated locally: no tiled or mirrored photograph.
 let spaceSkyTextureCanvas;
@@ -181,8 +189,13 @@ function configureSpaceSky(program, gl, unit, scene) {
   return time => {
     gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.uniform1i(sampler, unit);
-    const distance=3.4/Math.max(.5,scene.view.zoom), z=distance*Math.cos(scene.view.pitch);
-    gl.uniform3f(observer, scene.view.center[0]+z*Math.sin(scene.view.yaw), scene.view.center[1]+distance*Math.sin(scene.view.pitch), scene.view.center[2]+z*Math.cos(scene.view.yaw));
+    const distance = 3.4 / Math.max(.20, scene.view.zoom), z = distance * Math.cos(scene.view.pitch);
+    gl.uniform3f(
+      observer,
+      scene.view.center[0] + z * Math.sin(scene.view.yaw),
+      scene.view.center[1] + distance * Math.sin(scene.view.pitch),
+      scene.view.center[2] + z * Math.cos(scene.view.yaw)
+    );
     for (let i = 0; i < SPACE_METEOR_COUNT; i++) {
       const meteor = spaceMeteorEvent(i, time);
       heads.set([...meteor.head, meteor.brightness], i * 4);
@@ -239,13 +252,13 @@ function createSkyRenderer(canvas, scene) {
   const render = camera => {
     if (gl.isContextLost()) return false;
     const {width, height, cy, sy, cp, sp} = camera;
-    const key = [width, height, cy, sy, cp, sp, scene.view.zoom, window.devicePixelRatio, scene.time].join(',');
+    const key = [width, height, cy, sy, cp, sp, scene.view.zoom, scene.view.center[0], scene.view.center[1], window.devicePixelRatio, scene.time].join(',');
     if (key === previous) return true;
     previous = key;
     const dpr = Math.min(window.devicePixelRatio || 1, Math.sqrt(6000000 / Math.max(1, width * height)));
     const w = Math.max(1, Math.round(width * dpr)), h = Math.max(1, Math.round(height * dpr));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    const focal = Math.min(width, height) * .46 * 3.4 * (1 + .10 * (scene.view.zoom - 1));
+    const focal = sceneFocalDim(width, height) * .46 * 3.4 * (1 + .10 * (scene.view.zoom - 1));
     gl.useProgram(program); gl.viewport(0, 0, w, h); updateSky(scene.time);
     gl.uniform2f(scale, width / (2 * focal), height / (2 * focal));
     gl.uniform4f(rotation, cy, sy, cp, sp); gl.uniform1f(timeLocation, scene.time);

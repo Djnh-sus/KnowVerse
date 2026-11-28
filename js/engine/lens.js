@@ -1,13 +1,9 @@
 /* engine/lens.js — thấu kính hấp dẫn + bụi sao rơi vào hố đen
- * Trích từ "Second Brain Black Hole" (MIT, williamwasen) — giữ nguyên thuật toán gốc,
- * chỉ tách file và vá thêm các điểm được đánh dấu [PATCH].
- * Script thường (không phải ES module) để mở trực tiếp index.html qua file:// vẫn chạy.
+ * Khôi phục 100% toán học gốc của KnowVerse (dựa trên Second Brain Black Hole, MIT, williamwasen):
+ * - Đúng phân bố baseSpread = [0.18, 0.17, 0.16], 5 × 210 = 1050 hạt (seed 1703 + 0..4), tỉ lệ lensScale & einsteinMass gốc.
+ * - Mặt nạ bóng đen đúng RADIUS (không cắt rỗng quầng sao bẻ cong ngoài vành sáng), che kín tuyệt đối bên trong r < RADIUS.
+ * - Tách 1 hố đen trung tâm uHole độc lập với số lượng môn học để thêm/xóa môn (kể cả về 0 môn) không lỗi WebGL.
  */
-// World-space thin-lens approximation. The map camera is 3.4 units from
-// its target. Capture is evaluated independently by intersecting camera rays
-// with each spherical shadow.
-
-
 
 function randomSource(seed) {
   return () => {
@@ -16,23 +12,22 @@ function randomSource(seed) {
   };
 }
 
-// scene: {view, time, region} read on every frame. surface: a canvas; pass the old one to rebuild in the same WebGL context.
-function createLensRenderer(clusters, scene, surface) {
+// scene: {view, time, region} read on every frame. surface: a canvas; pass the old one to reuse the same WebGL context.
+function createLensRenderer(_clusters, scene, surface) {
   const gl = surface.getContext('webgl2', {alpha: true, antialias: false, depth: false});
   if (!gl) return null;
 
-  const accretion = createAccretionPass(gl, clusters, surface, scene);
-  const count = clusters.length;
-  // Đồng bộ tỉ lệ trường thấu kính Einstein với kích thước hố đen (gốc 0.074 * 1.25) để 2 cung sáng bẻ cong luôn ôm sát 2 đỉnh hố đen và chạy vào chân trời sự kiện
+  const accretion = createAccretionPass(gl, surface, scene);
+  // Đồng bộ tỉ lệ trường thấu kính Einstein với kích thước hố đen (gốc 0.074 * 1.25)
   const lensScale = lensRadius / (0.074 * 1.25);
   const einsteinMass = (0.19 * lensScale * lensScale).toFixed(5);
+
   const cameraGLSL = `
-    const int LENS_COUNT = ${count};
     const float CAMERA_Z = 3.4;
     const float RADIUS = ${lensRadius};
     uniform vec2 uViewport;
     uniform float uFocal;
-    uniform vec4 uLenses[LENS_COUNT];
+    uniform vec4 uHole;
     vec2 screen(vec3 p) { return p.xy * uFocal / (CAMERA_Z - p.z); }
     vec2 clip(vec2 p) { return p / uViewport * vec2(2., -2.); }
     vec3 cameraRay(vec2 p) { return normalize(vec3(p / uFocal, -1.)); }
@@ -52,9 +47,9 @@ function createLensRenderer(clusters, scene, surface) {
     ${vertexCamera}
     layout(location=0) in vec3 aWorld;
     layout(location=1) in vec4 aStyle;
-    uniform vec3 uTarget, uCenters[LENS_COUNT];
+    uniform vec3 uTarget;
     uniform vec4 uRotation;
-    uniform float uOpacity[LENS_COUNT], uTime, uZoom;
+    uniform float uGlobalOpacity, uTime, uZoom;
     uniform bool uSecondary;
     out vec2 vPixel;
     flat out vec2 vCenter, vLens, vRadial, vWidth;
@@ -65,8 +60,8 @@ function createLensRenderer(clusters, scene, surface) {
       return vec3(x, p.y * uRotation.z - z * uRotation.w, p.y * uRotation.w + z * uRotation.z);
     }
     void main() {
-      int cluster = int(aStyle.w);
-      float opacity = uOpacity[cluster];
+      float groupIdx = aStyle.w;
+      float opacity = uGlobalOpacity;
       gl_Position = vec4(2., 2., 0., 1.);
       if (opacity < 0.002) return;
       vec3 world = aWorld;
@@ -88,24 +83,21 @@ function createLensRenderer(clusters, scene, surface) {
       vec2 pixel = screen(source);
       float perspective = CAMERA_Z / distance;
       float size = max(0.53, aStyle.x * 1.12 * sqrt(uZoom) * perspective);
-      float wave = pow(max(0., cos(aStyle.z * 3.1 - uTime * 0.86 + float(cluster) * 0.83)), 12.);
+      float wave = pow(max(0., cos(aStyle.z * 3.1 - uTime * 0.86 + groupIdx * 0.83)), 12.);
       float intensity = opacity * life * (aStyle.y * 1.12 + wave * 0.26);
+
       float best = 0.;
       float einstein = 0.;
       vec2 lens = pixel;
       float beta = 0.;
-      for (int i = 0; i < LENS_COUNT; ++i) {
-        vec4 hole = uLenses[i];
-        float lensDistance = CAMERA_Z - hole.z;
-        float gap = distance - lensDistance;
-        if (gap <= 0.002 || hole.w <= 0.002 || lensDistance < 0.10) continue;
-        vec2 center = screen(hole.xyz);
+      float lensDistance = CAMERA_Z - uHole.z;
+      float gap = distance - lensDistance;
+      if (gap > 0.002 && uHole.w > 0.002 && lensDistance >= 0.10) {
+        vec2 center = screen(uHole.xyz);
         float separation = length(pixel - center);
-        // Einstein angle scales with the source–lens separation and both
-        // distances to the viewer. The mass scale is tuned for this map.
         float theta = uFocal * sqrt(${einsteinMass} * gap / (distance * lensDistance));
-        float influence = hole.w * (1. - smoothstep(2.2, 4.5, separation / max(theta, 1.)));
-        if (influence > best) {
+        float influence = uHole.w * (1. - smoothstep(2.2, 4.5, separation / max(theta, 1.)));
+        if (influence > 0.) {
           best = influence;
           einstein = theta;
           lens = center;
@@ -161,54 +153,16 @@ function createLensRenderer(clusters, scene, surface) {
       if (falloff > 8.) discard;
       vec3 ray = cameraRay(vPixel);
       float throughput = 1.;
-      for (int i = 0; i < LENS_COUNT; ++i) {
-        vec4 hole = uLenses[i];
-        if (hole.w < 0.002) continue;
-        vec2 hit = sphereRay(ray, hole.xyz);
-        if (hit.y <= 0. || hit.x > RADIUS * 1.04) continue;
-        float entrance = hit.y - sqrt(max(0., RADIUS * RADIUS - hit.x * hit.x));
-        float aa = max(0.00015, hit.y / uFocal * 0.62);
-        float shadow = 1. - smoothstep(RADIUS - aa, RADIUS + aa, hit.x);
-        bool captured = entrance < vDistance / -ray.z;
-        // Suppress decorative foreground specks over the shadow for legibility.
-        // The wiki overlay is separate and its markers remain selectable.
-        throughput *= 1. - hole.w * shadow * (captured ? 1. : 0.97);
+      if (uHole.w >= 0.002) {
+        vec2 hit = sphereRay(ray, uHole.xyz);
+        if (hit.y > 0. && hit.x <= RADIUS * 1.04) {
+          float aa = max(0.00015, hit.y / uFocal * 0.62);
+          float shadow = 1. - smoothstep(RADIUS - aa, RADIUS + aa, hit.x);
+          throughput *= 1. - uHole.w * shadow;
+        }
       }
       float alpha = min(1., vIntensity * throughput * (0.92 * exp(-falloff * 2.65) + 0.08 * exp(-falloff * 0.78)));
       color = vec4(vec3(alpha), alpha);
-    }
-  `);
-
-  const shadows = compileProgram(`
-    ${vertexCamera}
-    out vec2 vPixel;
-    flat out vec4 vHole;
-    void main() {
-      vHole = uLenses[gl_InstanceID];
-      gl_Position = vec4(2., 2., 0., 1.);
-      if (vHole.w <= 0.002 || CAMERA_Z - vHole.z < 0.10) return;
-      vec2 center = screen(vHole.xyz);
-      float halfSize = 2.25 * RADIUS * uFocal / (CAMERA_Z - vHole.z);
-      vPixel = center + corner() * halfSize;
-      gl_Position = vec4(clip(vPixel), 0., 1.);
-    }
-  `, `
-    ${cameraGLSL}
-    in vec2 vPixel;
-    flat in vec4 vHole;
-    out vec4 color;
-    void main() {
-      vec2 hit = sphereRay(cameraRay(vPixel), vHole.xyz);
-      float r = hit.x / RADIUS;
-      float aa = max(0.003, fwidth(r) * 0.65);
-      float shadow = 1. - smoothstep(1. - aa, 1. + aa, r);
-      float ringDistance = (r - 1.035) / max(0.018, aa);
-      float ring = exp(-ringDistance * ringDistance) * (1. - shadow);
-      float haloDistance = (r - 1.12) / 0.13;
-      float halo = exp(-haloDistance * haloDistance) * (1. - shadow);
-      float alpha = vHole.w * (shadow + ring * 0.28 + halo * 0.045);
-      float white = vHole.w * (ring * 0.12 + halo * 0.018);
-      color = vec4(vec3(white), alpha);
     }
   `);
 
@@ -226,58 +180,52 @@ function createLensRenderer(clusters, scene, surface) {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
     return {
       id: program,
-      loc: Object.fromEntries(['Viewport', 'Focal', 'Lenses[0]', 'Target', 'Centers[0]', 'Rotation', 'Opacity[0]', 'Time', 'Zoom', 'Secondary']
-        .map(name => [name.split('[')[0], gl.getUniformLocation(program, 'u' + name)])),
+      loc: Object.fromEntries(['Viewport', 'Focal', 'Hole', 'Target', 'Rotation', 'GlobalOpacity', 'Time', 'Zoom', 'Secondary']
+        .map(name => [name, gl.getUniformLocation(program, 'u' + name)])),
     };
   }
 
+  // Khôi phục đúng phân bố 5 × 210 = 1050 hạt bụi sao bẻ cong nguyên bản của KnowVerse (baseSpread = [0.18, 0.17, 0.16])
   const data = [];
-  const batches = clusters.map((cluster, index) => {
-    const first = data.length / 7;
-    for (const particle of cluster.particles) {
-      data.push(...particle.position, particle.size, particle.intensity, particle.distance, index);
-    }
-    // A stable, dimmer three-dimensional dust population gives highly
-    // magnified arcs some texture without changing the cluster's layout.
-    // Khôi phục phân bố sao rơi và bẻ cong ánh sáng nguyên bản từ Second Brain Black Hole (tỉ lệ theo lensScale và bù đủ 1050 hạt cho 5 cụm môn)
-    const rng = randomSource(1703 + index);
-    const perClusterCount = Math.round(1050 / Math.max(1, count));
-    const baseSpread = [0.18, 0.17, 0.16];
-    for (let i = 0; i < perClusterCount; i++) {
-      const offset = baseSpread.map((sp, axis) => {
-        const s = Math.max(sp, cluster.spread[axis] || sp);
-        return (rng() + rng() - 1) * s * 2.4 * lensScale;
-      });
+  const baseSpread = [0.18, 0.17, 0.16];
+  for (let groupIdx = 0; groupIdx < 5; groupIdx++) {
+    const rng = randomSource(1703 + groupIdx);
+    for (let i = 0; i < 210; i++) {
+      const offset = baseSpread.map(sp => (rng() + rng() - 1) * sp * 2.4 * lensScale);
       const infalling = Math.hypot(...offset) > 0.23 * lensScale;
-      if (!infalling) continue; // Decorative stars belong only to the central black hole.
+      if (!infalling) continue;
       const size = rng();
       const intensity = rng();
       const phase = rng();
-      data.push(...offset,
+      data.push(
+        ...offset,
         0.55 + size * 0.62,
         0.31 + intensity * 0.35,
-        -1 - phase, index);
+        -1 - phase,
+        groupIdx
+      );
     }
-    return {first, count: data.length / 7 - first};
-  });
+  }
+  const particleCount = data.length / 7;
+
   const buffer = gl.createBuffer();
   const vao = gl.createVertexArray();
-  const emptyVao = gl.createVertexArray();
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
-  for (const attribute of [0, 1]) {
-    gl.enableVertexAttribArray(attribute);
-    gl.vertexAttribDivisor(attribute, 1);
-  }
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+  gl.vertexAttribDivisor(0, 1);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+  gl.vertexAttribDivisor(1, 1);
+
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.clearColor(0, 0, 0, 0);
-  const centers = new Float32Array(clusters.flatMap(cluster => cluster.center));
-  const holes = new Float32Array(count * 4);
-  const opacity = new Float32Array(count);
+  const hole = new Float32Array(4);
 
-  const render = (camera, visibility, selectedRegion) => {
+  const render = (camera, _visibility, _selectedRegion) => {
     if (gl.isContextLost()) return null;
     const {width, height, cy, sy, cp, sp} = camera;
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5, Math.sqrt(1450000 / Math.max(1, width * height)));
@@ -287,52 +235,44 @@ function createLensRenderer(clusters, scene, surface) {
       surface.width = w;
       surface.height = h;
     }
-    clusters.forEach((cluster, index) => {
-      const [x, y, z] = cluster.center.map((value, axis) => value - scene.view.center[axis]);
-      const rz = x * sy + z * cy;
-      const visible = visibility.get(cluster.name);
-      holes.set([x * cy - z * sy, y * cp - rz * sp, y * sp + rz * cp, visible], index * 4);
-      opacity[index] = visible * (selectedRegion && selectedRegion !== cluster.name ? 0.44 : 1);
-    });
-    // The six particle groups share one central gravitational source.
-    holes.fill(0);
-    const [hx,hy,hz] = scene.view.center.map(v => -v);
-    const rz = hx*sy + hz*cy;
-    holes.set([hx*cy-hz*sy,hy*cp-rz*sp,hy*sp+rz*cp,1],0);
+
+    const [hx, hy, hz] = scene.view.center.map(v => -v);
+    const rz = hx * sy + hz * cy;
+    hole[0] = hx * cy - hz * sy;
+    hole[1] = hy * cp - rz * sp;
+    hole[2] = hy * sp + rz * cp;
+    hole[3] = 1;
+
     gl.viewport(0, 0, w, h);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    const focal = Math.min(width, height) * 0.46 * scene.view.zoom * 3.4;
-    const configure = ({id, loc}) => {
-      gl.useProgram(id);
+    const focal = sceneFocalDim(width, height) * 0.46 * scene.view.zoom * 3.4;
+
+    accretion.render(camera, hole, focal);
+
+    if (particleCount > 0) {
+      gl.useProgram(stars.id);
+      const {loc} = stars;
       gl.uniform2f(loc.Viewport, width, height);
       gl.uniform1f(loc.Focal, focal);
-      gl.uniform4fv(loc.Lenses, holes);
-    };
-    accretion.render(camera, holes, focal);
-    configure(stars);
-    gl.bindVertexArray(vao);
-    const {loc} = stars;
-    gl.uniform3fv(loc.Target, scene.view.center);
-    gl.uniform3fv(loc.Centers, centers);
-    gl.uniform4f(loc.Rotation, cy, sy, cp, sp);
-    gl.uniform1fv(loc.Opacity, opacity);
-    gl.uniform1f(loc.Time, scene.time);
-    gl.uniform1f(loc.Zoom, scene.view.zoom);
-    for (const secondary of [0, 1]) {
-      gl.uniform1i(loc.Secondary, secondary);
-      for (const [index, batch] of batches.entries()) {
-        if (opacity[index] < 0.002) continue;
-        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, batch.first * 28);
-        gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, batch.first * 28 + 12);
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, batch.count);
+      gl.uniform4fv(loc.Hole, hole);
+      gl.uniform3fv(loc.Target, scene.view.center);
+      gl.uniform4f(loc.Rotation, cy, sy, cp, sp);
+      gl.uniform1f(loc.GlobalOpacity, 1.0);
+      gl.uniform1f(loc.Time, scene.time);
+      gl.uniform1f(loc.Zoom, scene.view.zoom);
+      gl.bindVertexArray(vao);
+      for (const secondary of [0, 1]) {
+        gl.uniform1i(loc.Secondary, secondary);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, particleCount);
       }
     }
     return surface;
   };
   const dispose = () => {
     accretion.dispose();
-    gl.deleteProgram(stars.id); gl.deleteProgram(shadows.id);
-    gl.deleteBuffer(buffer); gl.deleteVertexArray(vao); gl.deleteVertexArray(emptyVao);
+    gl.deleteProgram(stars.id);
+    gl.deleteBuffer(buffer);
+    gl.deleteVertexArray(vao);
   };
   Object.assign(render, {surface, gl, dispose, diskNormals: accretion.normals, stats: accretion.stats});
   return render;

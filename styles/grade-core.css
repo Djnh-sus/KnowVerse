@@ -1,39 +1,51 @@
 /* styles/grade-core.css
- * Số khối (12) nằm ngay trong bóng đen của hố đen, luôn quay mặt về người dùng (lớp HTML phẳng trên cảnh 3D).
+ * Số khối (12) nằm trọn 100% bên trong bóng đen của hố đen, co giãn tuyến tính 1:1 theo bóng đen ở mọi mức zoom.
  * Bấm vào -> 3 lựa chọn 10 · 11 · 12 bung ra theo vòng cung quanh hố đen (GSAP, xuất phát từ tâm).
  */
 #gradeCore { width: 0; height: 0; }
 
 .core-btn {
-  --core-d: 64px;
+  --core-d: 100px;
   position: absolute; left: 0; top: 0;
   width: var(--core-d); height: var(--core-d); padding: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  border-radius: 50%; border: 1px solid transparent; background: transparent;
+  border-radius: 50%; border: 0; background: transparent; box-shadow: none;
   transform: translate(-50%, -50%);
   pointer-events: auto; color: #fff;
-  transition: border-color .25s ease, box-shadow .3s ease, transform .12s ease-out;
+  transition: transform .18s cubic-bezier(.16, 1, .3, 1);
+}
+.core-btn::before {
+  content: '';
+  position: absolute; left: 50%; top: 50%;
+  width: 100%; height: 100%;
+  min-width: 44px; min-height: 44px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
 }
 .core-btn:hover, .core-btn:focus-visible, #gradeCore.is-open .core-btn {
-  border-color: rgba(255, 238, 214, .35);
-  box-shadow: 0 0 0 6px rgba(255, 238, 214, .04), 0 0 30px rgba(255, 210, 160, .16);
+  border: 0; background: transparent; box-shadow: none; outline: none;
+  transform: translate(-50%, -50%) scale(1.06);
+}
+.core-btn:hover .core-num, #gradeCore.is-open .core-num {
+  filter: drop-shadow(0 0 12px rgba(255, 224, 182, .72));
 }
 .core-btn:active { transform: translate(-50%, -50%) scale(.94); }
 
 .core-cap {
-  font-size: max(7px, calc(var(--core-d) * .115)); font-weight: 600; letter-spacing: .18em; line-height: 1;
-  color: rgba(255, 236, 214, .7); margin-bottom: calc(var(--core-d) * .02); text-transform: uppercase;
+  font-size: calc(var(--core-d) * .112); font-weight: 600; letter-spacing: .18em; line-height: 1;
+  color: rgba(255, 236, 214, .74); margin-bottom: calc(var(--core-d) * .022); text-transform: uppercase;
 }
 .core-num {
-  font-size: max(13px, calc(var(--core-d) * .44)); font-weight: 750; line-height: .95; letter-spacing: -.04em;
+  font-size: calc(var(--core-d) * .425); font-weight: 750; line-height: .95; letter-spacing: -.04em;
   font-variant-numeric: tabular-nums;
   background: linear-gradient(180deg, #ffffff 20%, #ffe2c2 100%);
   -webkit-background-clip: text; background-clip: text; color: transparent;
   filter: drop-shadow(0 0 8px rgba(255, 214, 170, .45));
+  transition: filter .22s ease;
 }
 #gradeCore.is-small .core-cap { display: none; }
 
-/* lựa chọn khối */
+/* lựa chọn khối — giữ nguyên nền kính tối mờ bản gốc để luôn rõ chữ khi bung qua dải sáng */
 .grade-picker { position: absolute; left: 0; top: 0; width: 0; height: 0; }
 .grade-opt {
   position: absolute; left: 0; top: 0;

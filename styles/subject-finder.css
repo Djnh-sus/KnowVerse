@@ -1,0 +1,520 @@
+/* styles/subject-finder.css
+ * Nút & Bảng Tìm nhanh Môn học + Bộ chọn Phạm vi ở góc trái trên (màn hình toàn cảnh 3D).
+ * Phong cách kính tối trung tính đồng bộ với Login (.sheet), Menu tài khoản (#menu) và Cài đặt (.kv-modal-panel).
+ */
+#subjectFinder {
+  position: fixed;
+  top: var(--safe-top);
+  left: max(18px, env(safe-area-inset-left));
+  z-index: 33;
+  pointer-events: auto;
+  transition: opacity .24s ease, transform .24s cubic-bezier(.16, 1, .3, 1);
+}
+
+/* Ẩn gọn trên màn đăng nhập, chọn chế độ, Giao diện Nhẹ, khi đang ở trong môn hoặc mở modal */
+body.locked #subjectFinder,
+body.choosing-mode #subjectFinder,
+body.booting-3d #subjectFinder,
+body.lite #subjectFinder,
+body.in-subject #subjectFinder,
+body.detail-open #subjectFinder,
+body.kv-modal-open #subjectFinder {
+  display: none !important;
+}
+
+/* Nút viên thuốc góc trái trên */
+.kv-finder-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 7px 13px 7px 12px;
+  border-radius: 999px;
+  background: var(--glass-heavy, rgba(10, 13, 22, 0.78));
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  box-shadow: var(--shadow-md, 0 10px 30px rgba(0, 0, 0, 0.45)), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+  backdrop-filter: var(--blur-heavy, blur(22px) saturate(160%));
+  -webkit-backdrop-filter: var(--blur-heavy, blur(22px) saturate(160%));
+  color: var(--text, #eef1f6);
+  font-size: 13.5px;
+  font-weight: 660;
+  letter-spacing: -0.01em;
+  touch-action: manipulation;
+  transition: background .18s ease, border-color .18s ease, box-shadow .22s ease, transform .12s ease-out;
+}
+
+.kv-finder-trigger:hover,
+.kv-finder-trigger:focus-visible {
+  background: rgba(20, 24, 36, 0.86);
+  border-color: var(--line-strong, rgba(255, 255, 255, 0.32));
+  color: #ffffff;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52), 0 1px 0 rgba(255, 255, 255, 0.10) inset;
+}
+
+.kv-finder-trigger:active,
+.kv-finder-trigger.is-pressed {
+  transform: scale(0.96);
+}
+
+.kv-finder-trigger[aria-expanded="true"] {
+  background: rgba(20, 24, 36, 0.90);
+  border-color: rgba(255, 255, 255, 0.42);
+  color: #ffffff;
+}
+
+.kv-finder-icon {
+  width: 15px;
+  height: 15px;
+  color: #d6dde8;
+  flex-shrink: 0;
+  display: inline-flex;
+}
+
+.kv-finder-icon svg,
+.kv-finder-chev svg,
+.kv-finder-scope-chev svg,
+.kv-finder-search-icon svg,
+.kv-finder-clear svg,
+.kv-finder-reset svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.kv-finder-count {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text, #eef1f6);
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-finder-sep {
+  width: 1px;
+  height: 13px;
+  background: var(--line, rgba(255, 255, 255, 0.14));
+  flex-shrink: 0;
+}
+
+.kv-finder-scope-tag {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted, #9aa3b2);
+  white-space: nowrap;
+  transition: color .18s ease;
+}
+
+.kv-finder-trigger:hover .kv-finder-scope-tag,
+.kv-finder-trigger[aria-expanded="true"] .kv-finder-scope-tag {
+  color: var(--text, #eef1f6);
+}
+
+.kv-finder-chev {
+  width: 14px;
+  height: 14px;
+  color: var(--muted, #9aa3b2);
+  flex-shrink: 0;
+  display: inline-flex;
+  transition: transform .28s cubic-bezier(.22, 1, .36, 1), color .18s ease;
+}
+
+.kv-finder-trigger[aria-expanded="true"] .kv-finder-chev {
+  transform: rotate(180deg);
+  color: #ffffff;
+}
+
+/* Popover kính tối trung tính giống #menu và khung Cài đặt / Đăng nhập */
+.kv-finder-popover {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 8px);
+  z-index: 40;
+  width: min(276px, calc(100vw - 28px));
+  padding: 10px;
+  border-radius: 18px;
+  background: var(--glass-heavy, rgba(10, 13, 22, 0.78));
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  box-shadow: var(--shadow-lg, 0 24px 60px rgba(0, 0, 0, 0.55), 0 2px 0 rgba(255, 255, 255, 0.04) inset);
+  backdrop-filter: var(--blur-heavy, blur(22px) saturate(160%));
+  -webkit-backdrop-filter: var(--blur-heavy, blur(22px) saturate(160%));
+  transform-origin: top left;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--text, #eef1f6);
+}
+
+/* Khối chọn Phạm vi (kiểu accordion .kv-setting-group trong Cài đặt) */
+.kv-finder-scope {
+  border-radius: var(--radius-sm, 12px);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.045);
+  overflow: hidden;
+  transition: border-color .2s ease, background .2s ease;
+}
+
+.kv-finder-scope.is-open {
+  border-color: var(--line-strong, rgba(255, 255, 255, 0.32));
+  background: rgba(255, 255, 255, 0.065);
+}
+
+.kv-finder-scope-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8.5px 11px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: left;
+  touch-action: manipulation;
+  transition: background .16s ease;
+}
+
+.kv-finder-scope-head:hover,
+.kv-finder-scope-head:focus-visible {
+  background: rgba(255, 255, 255, 0.05);
+  outline: none;
+}
+
+.kv-finder-scope-text {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-finder-scope-prefix {
+  color: var(--muted, #9aa3b2);
+  font-weight: 560;
+}
+
+.kv-finder-scope-value {
+  color: var(--text, #eef1f6);
+  font-weight: 700;
+}
+
+.kv-finder-scope-chev {
+  width: 15px;
+  height: 15px;
+  color: var(--muted, #9aa3b2);
+  flex-shrink: 0;
+  display: inline-flex;
+  transition: transform .28s cubic-bezier(.22, 1, .36, 1), color .16s ease;
+}
+
+.kv-finder-scope.is-open .kv-finder-scope-chev {
+  transform: rotate(180deg);
+  color: #ffffff;
+}
+
+/* Hiệu ứng bung / xếp mượt cho 3 nút phạm vi */
+.kv-finder-scope-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows .3s cubic-bezier(.16, 1, .3, 1),
+    visibility 0s linear .3s;
+}
+
+.kv-finder-scope.is-open .kv-finder-scope-wrap {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition:
+    grid-template-rows .3s cubic-bezier(.16, 1, .3, 1),
+    visibility 0s linear 0s;
+}
+
+.kv-finder-scope-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.kv-finder-scope-list {
+  padding: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.10);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity .22s ease, transform .28s cubic-bezier(.16, 1, .3, 1);
+}
+
+.kv-finder-scope.is-open .kv-finder-scope-list {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.kv-finder-scope-opt {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--text, #eef1f6);
+  font-size: 13px;
+  font-weight: 620;
+  line-height: 1.25;
+  text-align: center;
+  touch-action: manipulation;
+  transition: background .15s ease, border-color .15s ease, color .15s ease, transform .1s ease-out;
+}
+
+.kv-finder-scope-opt:hover,
+.kv-finder-scope-opt:focus-visible {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: var(--line-strong, rgba(255, 255, 255, 0.32));
+  color: #ffffff;
+  outline: none;
+}
+
+.kv-finder-scope-opt:active {
+  transform: scale(0.98);
+}
+
+.kv-finder-scope-opt.is-selected {
+  background: #eef1f6;
+  border-color: #eef1f6;
+  color: #0a0d14;
+  font-weight: 700;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+.kv-finder-scope-opt.is-selected:hover,
+.kv-finder-scope-opt.is-selected:focus-visible {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #0a0d14;
+}
+
+/* Ô nhập tìm môn (đồng bộ input Login trong base.css) */
+.kv-finder-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.kv-finder-search-icon {
+  position: absolute;
+  left: 11px;
+  width: 14.5px;
+  height: 14.5px;
+  color: var(--muted, #9aa3b2);
+  pointer-events: none;
+  display: inline-flex;
+}
+
+.kv-finder-input {
+  width: 100%;
+  margin: 0;
+  padding: 9px 30px 9px 34px;
+  border-radius: var(--radius-sm, 12px);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text, #eef1f6);
+  font-size: 13.5px;
+  line-height: 1.3;
+  outline: none;
+  transition: border-color .15s ease, background .15s ease;
+}
+
+.kv-finder-input::placeholder {
+  color: var(--muted, #9aa3b2);
+}
+
+.kv-finder-input:focus {
+  border-color: rgba(255, 255, 255, 0.68);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+/* Ẩn nút clear mặc định của trình duyệt để dùng nút đồng bộ */
+.kv-finder-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.kv-finder-clear {
+  position: absolute;
+  right: 7px;
+  width: 22px;
+  height: 22px;
+  padding: 4px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--muted, #9aa3b2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .15s ease, color .15s ease;
+}
+
+.kv-finder-clear:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+/* Danh sách môn học (đồng bộ .kv-menu-item của menu tài khoản) */
+.kv-finder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: min(264px, 44dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.kv-finder-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.kv-finder-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.kv-finder-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 39px;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm, 12px);
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--text, #eef1f6);
+  font-size: 13.5px;
+  font-weight: 620;
+  text-align: left;
+  touch-action: manipulation;
+  transition: background .16s ease, border-color .16s ease, color .16s ease;
+}
+
+.kv-finder-item:hover,
+.kv-finder-item:focus-visible,
+.kv-finder-item.is-active {
+  background: rgba(255, 255, 255, 0.10);
+  border-color: var(--line-strong, rgba(255, 255, 255, 0.32));
+  color: #ffffff;
+  outline: none;
+}
+
+.kv-finder-item-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.kv-finder-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--item-accent, #eef1f6);
+  box-shadow: 0 0 8px var(--item-accent, rgba(238, 241, 246, 0.45));
+}
+
+.kv-finder-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-finder-go {
+  font-size: 12px;
+  color: var(--muted, #9aa3b2);
+  flex-shrink: 0;
+  transition: transform .16s ease, color .16s ease;
+}
+
+.kv-finder-item:hover .kv-finder-go,
+.kv-finder-item.is-active .kv-finder-go {
+  color: #ffffff;
+  transform: translateX(2px);
+}
+
+.kv-finder-empty {
+  padding: 14px 10px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--muted, #9aa3b2);
+}
+
+/* Thanh phụ: Về giữa (chỉ hiện khi đang pan/zoom lệch khỏi hố đen) */
+.kv-finder-foot {
+  padding-top: 8px;
+  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+}
+
+.kv-finder-reset {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  color: var(--text, #eef1f6);
+  font-size: 12.5px;
+  font-weight: 620;
+  touch-action: manipulation;
+  transition: background .16s ease, color .16s ease, border-color .16s ease, transform .1s ease-out;
+}
+
+.kv-finder-reset:hover,
+.kv-finder-reset:focus-visible {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: var(--line-strong, rgba(255, 255, 255, 0.32));
+  color: #ffffff;
+  outline: none;
+}
+
+.kv-finder-reset:active {
+  transform: scale(0.98);
+}
+
+.kv-finder-reset-icon {
+  width: 13px;
+  height: 13px;
+  display: inline-flex;
+  color: #d6dde8;
+}
+
+@media (max-width: 720px) {
+  #subjectFinder {
+    top: max(10px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+  }
+  .kv-finder-trigger {
+    min-height: 36px;
+    padding: 6px 10px;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .kv-finder-scope-tag {
+    font-size: 11.5px;
+  }
+}

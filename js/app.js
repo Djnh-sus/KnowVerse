@@ -1,23 +1,32 @@
 /**
  * js/app.js
- * Điều phối chính của ứng dụng Học tập:
- * - Tiêu đề "Học tập" ở giữa phía trên (bỏ Khối 12 khỏi tiêu đề).
- * - Khung môn học hình tròn + hào quang mặt trời + hành tinh bung ra khi hover.
- * - Số Khối (12) nằm trực tiếp trong lõi hố đen, bấm bung vòng 10 · 11 · 12.
- * - Khi vào môn: 3 bảng rút gọn (chỉ Tiêu đề + Mô tả) có mũi chỉa vào hành tinh + nút Quay về ở giữa phía dưới.
- * - Khi bấm vào 1 bảng: ẩn nút Quay về, phóng to bảng thành List Modal kiểu #home-panel ở giữa màn hình, nút X zoom/nảy.
+ * Điều phối chính của chế độ Không gian 3D (Hố đen):
+ * - Khung môn học hình tròn + hào quang mặt trời + vệ tinh công thức trên quỹ đạo elip bất biến.
+ * - Số Khối (12) lấp đầy 100% bóng đen hố đen, bấm bung vòng 10 · 11 · 12.
+ * - Bảng Tìm & Mở nhanh môn học ở góc trái trên (đồng bộ PC & Mobile).
+ * - Hỗ trợ Kéo (Pan) & Thu phóng (Zoom chuột giữa PC / 2 ngón Mobile), mức gần nhất = 0.86, tốc độ đĩa = 2x.
+ * - Tự động đồng bộ khi Thêm / Sửa / Xóa môn học qua bộ Hook của window.StudyData / window.KnowVerse3D.
  */
 (function () {
   'use strict';
 
   const $ = (s) => document.querySelector(s);
-  const { SUBJECTS, buildGraphFromSubjects } = window.StudyData;
-  const { clamp, bindPressFeedback } = window.UIMotion;
+  const {
+    SUBJECTS,
+    buildGraphFromSubjects,
+    addSubject,
+    updateSubject,
+    removeSubject,
+    setSubjects,
+    onSubjectsChange,
+  } = window.StudyData;
+  const { clamp, bindPressFeedback, setUiScale } = window.UIMotion;
 
   const state = {
     grade: 12,
     user: null,
     subject: null,
+    scope: 'chung',
   };
 
   let bh = null;
@@ -28,7 +37,7 @@
     const h = window.innerHeight || 768;
     const minDim = Math.min(w, h);
     const ui = clamp(minDim / 840, 0.56, 1.04);
-    document.documentElement.style.setProperty('--ui', ui.toFixed(3));
+    setUiScale(ui);
   }
   updateResponsiveScale();
   window.addEventListener('resize', updateResponsiveScale, { passive: true });
@@ -102,8 +111,8 @@
   let panelsController = null;
   let subjectSystem = null;
   let hubsController = null;
+  let subjectFinder = null;
 
-  // Modal phóng to dạng List kiểu dự án gốc (#home-panel), mở từ bảng nhỏ và hút ngược về đúng bảng nhỏ
   const detailModal = window.UIDetailModal.createDetailModal($('#detailOverlay'), {
     getAnchorElement: (sectionKey) => panelsController?.getCardElement(sectionKey),
     onOpenChange(isOpen) {
@@ -130,17 +139,21 @@
     subjectSystem?.setHoveredKey(key);
   }
 
+  function selectSubject(name) {
+    if (!name || !SUBJECTS[name]) return;
+    gradeCore.close();
+    subjectFinder?.close(true);
+    if (bh) bh.focusRegion(name);
+    else onSubjectChanged(name);
+  }
+
   panelsController = window.UIPanels.createPanelsController($('#panelLayer'), {
     onOpenSection: openSectionModal,
     onHoverSection: setLinkedHover,
   });
 
   hubsController = window.UIHubs.createHubsController($('#hubLayer'), {
-    onSelectSubject(name) {
-      gradeCore.close();
-      if (bh) bh.focusRegion(name);
-      else onSubjectChanged(name);
-    },
+    onSelectSubject: selectSubject,
   });
 
   subjectSystem = window.UISubjectSystem.createSubjectSystem(
@@ -164,6 +177,50 @@
     },
   });
 
+  if (window.UISubjectFinder) {
+    subjectFinder = window.UISubjectFinder.createSubjectFinder($('#subjectFinder'), {
+      initialScope: state.scope,
+      onSelectSubject: selectSubject,
+      onResetView: () => bh?.resetOverview?.(true),
+      onScopeChange: (scopeInfo) => {
+        state.scope = scopeInfo.key;
+      },
+    });
+    state.scope = subjectFinder.getScope();
+  }
+
+  function rebuildFallbackButtons() {
+    const list = $('#fallback');
+    if (!list || bh) return;
+    list.replaceChildren();
+    for (const name of Object.keys(SUBJECTS)) {
+      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: name });
+      b.addEventListener('click', () => selectSubject(name));
+      list.append(b);
+    }
+  }
+
+  // Đồng bộ toàn bộ 3D UI & quỹ đạo ngay khi Thêm / Sửa / Xóa môn qua StudyData hook
+  function syncSubjects(changeDetail = null) {
+    if (state.subject && !SUBJECTS[state.subject]) {
+      detailModal.close(true);
+    }
+    hubsController?.rebuild();
+    subjectFinder?.refresh();
+    if (bh) {
+      bh.update(buildGraphFromSubjects());
+    } else {
+      if (state.subject && !SUBJECTS[state.subject]) {
+        onSubjectChanged(null);
+      }
+      rebuildFallbackButtons();
+    }
+    if (changeDetail?.type === 'update' && state.subject && changeDetail.name === state.subject) {
+      subjectSystem?.refreshCurrentSubject?.();
+    }
+  }
+  onSubjectsChange(syncSubjects);
+
   function onSubjectChanged(name) {
     state.subject = name || null;
     const hint = $('#hint');
@@ -172,13 +229,14 @@
       detailModal.close(true);
       document.body.classList.remove('in-subject');
       showBackButton(false);
-      if (state.user) hint.hidden = false;
+      if (state.user && hint) hint.hidden = false;
       if (!bh) subjectSystem.hide();
       return;
     }
 
+    subjectFinder?.close(true);
     document.body.classList.add('in-subject');
-    hint.hidden = true;
+    if (hint) hint.hidden = true;
     showBackButton(!detailModal.isOpen);
   }
 
@@ -190,7 +248,6 @@
 
   $('#back').addEventListener('click', backToAll);
 
-  // Đăng nhập mẫu
   function login(name) {
     const cleanName = (name || 'Bạn').trim() || 'Bạn';
     state.user = cleanName;
@@ -219,12 +276,15 @@
     $('#hint').hidden = !!state.subject;
     $('#avatarLetter').textContent = cleanName[0].toUpperCase();
     $('#who').textContent = cleanName;
+    subjectFinder?.setVisible(true);
+    subjectFinder?.refresh();
   }
 
   function logout() {
     state.user = null;
-    detailModal.close();
+    detailModal.close(true);
     gradeCore.close();
+    subjectFinder?.setVisible(false);
     backToAll();
     $('#menu').hidden = true;
     $('#me').hidden = true;
@@ -243,14 +303,32 @@
     $('#email').focus();
   }
 
-  if (window.KnowVersePortal) {
-    // Portal điều phối đăng nhập, chọn giao diện và thanh tài khoản dùng chung
-    window.KnowVerse3D = {
-      enter: (name) => login(name),
-      setOverlayOpen: (open) => bh?.setOverlayOpen?.(open),
-      logout,
-    };
-  } else {
+  // API & Hook mở cho Portal và tính năng Quản lý Thêm/Xóa môn sau này
+  const api3D = {
+    enter: (name) => login(name),
+    setOverlayOpen: (open) => {
+      if (open) subjectFinder?.close(true);
+      bh?.setOverlayOpen?.(open);
+    },
+    logout,
+    syncSubjects,
+    focusSubject: selectSubject,
+    backToOverview: backToAll,
+    resetView: () => bh?.resetOverview?.(true),
+    addSubject,
+    updateSubject,
+    removeSubject,
+    setSubjects,
+    onSubjectsChange,
+    SEARCH_SCOPES: window.UISubjectFinder ? window.UISubjectFinder.SCOPES : [],
+    getSearchScope: () => (subjectFinder ? subjectFinder.getScope() : state.scope),
+    getSearchScopeInfo: () => (subjectFinder ? subjectFinder.getScopeInfo() : { key: state.scope, label: 'Chung' }),
+    setSearchScope: (key, opts) => (subjectFinder ? subjectFinder.setScope(key, opts) : { key: state.scope, label: 'Chung' }),
+    onSearchScopeChange: (fn) => (subjectFinder ? subjectFinder.onScopeChange(fn) : () => {}),
+  };
+  window.KnowVerse3D = api3D;
+
+  if (!window.KnowVersePortal) {
     $('#loginForm').addEventListener('submit', (e) => {
       e.preventDefault();
       login($('#email').value.split('@')[0] || 'Bạn');
@@ -280,34 +358,40 @@
 
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (detailModal.isOpen) detailModal.close();
+    if (subjectFinder?.isOpen) subjectFinder.close();
+    else if (detailModal.isOpen) detailModal.close();
     else if (gradeCore.isOpen) gradeCore.close();
     else if (!$('#menu').hidden) $('#menu').hidden = true;
     else if (state.user && state.subject) backToAll();
   });
 
-  // Bản đồ Hố đen 3D
+  // Bản đồ Hố đen 3D (spinRate = 2.0x, gần nhất = 0.86, mở khóa kéo Pan & Zoom)
   if (typeof supportsWebGL2 === 'function' && supportsWebGL2(document)) {
     bh = createBlackHole($('#scene'), buildGraphFromSubjects(), {
-      lockCamera: true,
       nativeHubs: false,
       readingPanel: false,
-      showLinks: false,     // Tắt tia nối & chấm lộn xộn; thay bằng các ngôi sao trang trí đẹp
-      horizon: true,
-      spinRate: 2.15,
-      precession: 0,
+      showLinks: false,
+      spinRate: 2.0,
+      minOverviewZoom: 0.25,
+      maxOverviewZoom: 0.86,
       tiltRange: [0.085, 0.038],
       onRegionChange: (name) => onSubjectChanged(name),
       onFrame: (frame) => {
         hubsController.updateFrame(frame);
         gradeCore.updateFrame(frame);
         subjectSystem.updateFrame(frame);
+        subjectFinder?.updateFrame(frame);
       },
-      label: 'Bản đồ vũ trụ các môn học. Bấm số khối trong hố đen để chọn khối, bấm tên môn để vào học.',
+      label: 'Bản đồ vũ trụ các môn học. Kéo để di chuyển, cuộn hoặc chụm 2 ngón để thu phóng, bấm tên môn để vào học.',
     });
 
     window.addEventListener('pointermove', (e) => {
       if (!bh || document.body.classList.contains('locked')) return;
+      if (e.pointerType && e.pointerType !== 'mouse') {
+        bh.setTilt(0, 0);
+        return;
+      }
+      if (e.buttons) return;
       const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1;
       const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1;
       bh.setTilt(nx, ny);
@@ -319,11 +403,7 @@
   } else {
     const list = $('#fallback');
     list.hidden = false;
-    for (const name of Object.keys(SUBJECTS)) {
-      const b = Object.assign(document.createElement('button'), { type: 'button', textContent: name });
-      b.addEventListener('click', () => onSubjectChanged(name));
-      list.append(b);
-    }
+    rebuildFallbackButtons();
   }
 
   $('#email').focus();

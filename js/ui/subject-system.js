@@ -1,10 +1,10 @@
 /**
  * js/ui/subject-system.js
- * Hệ sao môn học khi zoom vào (và thu lại đồng thời khi phóng camera ra lúc bấm Quay về):
- * - Không đặt scale trên root để tọa độ màn hình của hành tinh, tia SVG và mũi chỉa của bảng luôn khớp 1:1 tuyệt đối.
- * - Khi bấm phóng to vào môn: 4 vòng quỹ đạo, 3 hành tinh, các công thức và 3 bảng bung ra có độ nảy lò xo.
- * - Khi bấm Quay về: vừa lùi camera vừa hút 3 bảng vào 3 hành tinh, đồng thời thu 3 hành tinh + công thức + 4 vòng
- *   vào đúng tâm vòng tròn của môn đó trên quỹ đạo hố đen.
+ * Hệ sao môn học khi mở môn (và thu lại khi bấm Quay về):
+ * - Khôi phục 100% đồ họa & hiệu ứng bung/thu lò xo gốc của KnowVerse-main (4 vòng quỹ đạo, 3 hành tinh, công thức & 3 bảng
+ *   bung tỏa có độ nảy back.out từ tâm môn, rồi thu gọn mượt về đúng tâm môn khi đóng).
+ * - Đồng bộ vị trí (focus.x, focus.y) trực tiếp theo Camera 3D và nhân hệ số worldZoomFactor = min(1, zoom / 0.86)
+ *   cùng độ trễ nhịp bung tương ứng khi mở từ trạng thái zoom xa -> không bao giờ bị hệ môn phóng to trước hố đen.
  */
 (function (global) {
   'use strict';
@@ -13,17 +13,17 @@
     const {
       subjects = global.StudyData.SUBJECTS,
       sections = global.StudyData.SUBJECT_SECTIONS,
-      getHubPosition,
       onOpenSection,
       onHoverSection,
     } = options;
-    const { clamp } = global.UIMotion;
+    const { clamp, getUiScale } = global.UIMotion;
 
     const svgNS = 'http://www.w3.org/2000/svg';
     let currentSubject = null;
     let isRetracting = false;
     let retractFrom = null;
     let retractBaseProgress = 1;
+    let bounceTl = null;
     let root = null;
     let inner = null;
     let starEl = null;
@@ -33,7 +33,6 @@
     let svgEl = null;
     let planetNodes = [];
     let formulaOrbs = [];
-    let hoveredKey = null;
     const planetScreenCoords = new Map();
 
     const spring = {
@@ -57,49 +56,59 @@
       { cls: 'r-outer', mul: 1.54 },
     ];
 
-    // 8 góc đặt trong 3 khe thoáng giữa 3 hành tinh (-145°, -35°, 90°) và 3 bảng để không bao giờ bị bảng hoặc hành tinh đè lên
+    // 8 góc đặt trong 3 khe thoáng giữa 3 hành tinh (-145°, -35°, 90°) và 3 bảng
     const FORMULA_SPOKE_ANGLES_DEG = [-90, -112, -68, -175, 140, -5, 18, 40];
     const FORMULA_REACHES = [1.28, 1.52, 1.52, 1.30, 1.52, 1.30, 1.54, 1.30];
 
-    function triggerBounceIn(initialValues = null) {
+    function killBounceTimeline() {
+      if (bounceTl) {
+        bounceTl.kill();
+        bounceTl = null;
+      }
+      if (global.gsap) global.gsap.killTweensOf(spring);
+    }
+
+    function triggerBounceIn(initialValues = null, extraDelay = 0) {
       isRetracting = false;
       retractFrom = null;
       retractBaseProgress = 1;
-      if (global.gsap) {
-        global.gsap.killTweensOf(spring);
-        // Bắt đầu star ở 0.84 (khớp kích thước thực tế trên màn hình của vòng tròn .hub),
-        // còn halo bắt đầu ở 0.30 (nằm gọn trong lòng hình tròn .sys-label) rồi bung tỏa ra ngoài
+      killBounceTimeline();
+
+      const d = Math.max(0, extraDelay);
+      const reduced = Boolean(global.UIMotion?.isReduced);
+      if (global.gsap && !reduced) {
+        // Bắt đầu star ở 0.84 (khớp đường kính thực tế của nút tròn .hub),
+        // còn halo bắt đầu ở 0.30 rồi bung tỏa ra ngoài cùng 4 vòng & 3 hành tinh trên 1 GSAP Timeline đồng bộ
         Object.assign(
           spring,
           initialValues || { star: 0.84, halo: 0.30, r0: 0, r1: 0, r2: 0, r3: 0, p0: 0, p1: 0, p2: 0, orbs: 0, cards: 0 }
         );
 
-        global.gsap.to(spring, { star: 1, duration: 0.52, delay: 0, ease: 'appleSpring' });
-        global.gsap.to(spring, { halo: 1, duration: 0.58, delay: 0.04, ease: 'back.out(1.65)' });
-        global.gsap.to(spring, { r0: 1, duration: 0.60, delay: 0.12, ease: 'back.out(2.1)' });
-        global.gsap.to(spring, { r1: 1, duration: 0.66, delay: 0.18, ease: 'back.out(1.85)' });
-        global.gsap.to(spring, { r2: 1, duration: 0.72, delay: 0.24, ease: 'back.out(1.75)' });
-        global.gsap.to(spring, { r3: 1, duration: 0.78, delay: 0.30, ease: 'back.out(1.65)' });
-
-        global.gsap.to(spring, { p0: 1, duration: 0.70, delay: 0.20, ease: 'back.out(1.95)' });
-        global.gsap.to(spring, { p1: 1, duration: 0.72, delay: 0.26, ease: 'back.out(1.95)' });
-        global.gsap.to(spring, { p2: 1, duration: 0.74, delay: 0.32, ease: 'back.out(1.95)' });
-
-        global.gsap.to(spring, { orbs: 1, duration: 0.76, delay: 0.28, ease: 'back.out(1.75)' });
-        global.gsap.to(spring, { cards: 1, duration: 0.60, delay: 0.42, ease: 'back.out(1.8)' });
+        bounceTl = global.gsap.timeline({ defaults: { overwrite: 'auto' } });
+        bounceTl
+          .to(spring, { star: 1, duration: 0.52, ease: 'appleSpring' }, d * 0.5)
+          .to(spring, { halo: 1, duration: 0.58, ease: 'back.out(1.65)' }, 0.04 + d)
+          .to(spring, { r0: 1, duration: 0.60, ease: 'back.out(2.1)' }, 0.12 + d)
+          .to(spring, { r1: 1, duration: 0.66, ease: 'back.out(1.85)' }, 0.18 + d)
+          .to(spring, { r2: 1, duration: 0.72, ease: 'back.out(1.75)' }, 0.24 + d)
+          .to(spring, { r3: 1, duration: 0.78, ease: 'back.out(1.65)' }, 0.30 + d)
+          .to(spring, { p0: 1, duration: 0.70, ease: 'back.out(1.95)' }, 0.20 + d)
+          .to(spring, { p1: 1, duration: 0.72, ease: 'back.out(1.95)' }, 0.26 + d)
+          .to(spring, { p2: 1, duration: 0.74, ease: 'back.out(1.95)' }, 0.32 + d)
+          .to(spring, { orbs: 1, duration: 0.76, ease: 'back.out(1.75)' }, 0.28 + d)
+          .to(spring, { cards: 1, duration: 0.60, ease: 'back.out(1.8)' }, 0.42 + d);
       } else {
         Object.assign(spring, { star: 1, halo: 1, r0: 1, r1: 1, r2: 1, r3: 1, p0: 1, p1: 1, p2: 1, orbs: 1, cards: 1 });
       }
     }
 
-    function buildForSubject(subjectName) {
+    function buildForSubject(subjectName, extraDelay = 0) {
       systemLayerEl.replaceChildren();
       orbitRings = [];
       planetNodes = [];
       formulaOrbs = [];
       planetScreenCoords.clear();
       currentSubject = subjectName;
-      hoveredKey = null;
 
       const info = subjects[subjectName];
       if (!info) return;
@@ -120,7 +129,7 @@
         const rEl = document.createElement('div');
         rEl.className = `sys-orbit ${rf.cls}`;
         inner.appendChild(rEl);
-        orbitRings.push({ el: rEl, mul: rf.mul });
+        orbitRings.push({ el: rEl, mul: rf.mul, lastW: '', lastH: '', lastOp: '' });
       });
 
       starEl = document.createElement('div');
@@ -220,17 +229,18 @@
           glowLine,
           beakLine,
           baseAngleRad: sec.angleDeg * (Math.PI / 180),
+          lastTransform: '',
+          lastOpacity: '',
         });
       });
 
       root.appendChild(inner);
       systemLayerEl.appendChild(root);
 
-      triggerBounceIn();
+      triggerBounceIn(null, extraDelay);
     }
 
     function setHoveredKey(key) {
-      hoveredKey = key;
       for (const p of planetNodes) {
         const active = p.sec.key === key;
         p.btn.classList.toggle('is-linked-hover', active);
@@ -245,33 +255,46 @@
 
     function hide() {
       currentSubject = null;
-      hoveredKey = null;
       isRetracting = false;
       retractFrom = null;
       retractBaseProgress = 1;
-      if (global.gsap) global.gsap.killTweensOf(spring);
+      killBounceTimeline();
       systemLayerEl.hidden = true;
       systemLayerEl.replaceChildren();
       panelsController.hideAll();
     }
 
+    function refreshCurrentSubject() {
+      if (!currentSubject) return;
+      if (!subjects[currentSubject]) {
+        hide();
+        return;
+      }
+      buildForSubject(currentSubject, 0);
+      panelsController.showForSubject(currentSubject, true);
+    }
+
     function updateFrame(frame) {
-      const { width, height, time, region, focus, core } = frame;
+      const { width, height, time, region, focus, zoom = 0.86, defaultZoom = 0.86 } = frame;
       const rawProgress = focus ? clamp(focus.progress ?? 1, 0, 1) : 0;
 
-      if (!focus || rawProgress <= 0.004) {
+      if (!focus || rawProgress <= 0.004 || !subjects[focus.name]) {
         if (currentSubject !== null) hide();
         return;
       }
 
+      // Khi mở từ trạng thái zoom xa (< 0.86), trì hoãn nhẹ nhịp bung để camera phóng hố đen & môn tới gần đồng thời
+      const startZoom = focus.startZoom ?? zoom;
+      const zoomLag = clamp((defaultZoom - startZoom) / Math.max(0.01, defaultZoom - 0.25), 0, 1);
+      const extraDelay = zoomLag * 0.26;
+
       if (currentSubject !== focus.name) {
-        buildForSubject(focus.name);
+        buildForSubject(focus.name, extraDelay);
         panelsController.showForSubject(focus.name);
       } else if (!panelsController.isShown) {
         panelsController.showForSubject(focus.name);
       }
 
-      // Đường cong thu rút mượt: nếu bấm Quay về / Esc giữa chừng lúc chưa bung hết thì thu từ đúng tỉ lệ hiện tại (retractFrom) về 0, không bung bật ra 100%
       const smoothCollapse = (t) => {
         const c = clamp(t, 0, 1);
         return c * c * (3 - 2 * c);
@@ -296,15 +319,14 @@
         };
       };
 
-      // Khi bấm Quay về (region === null), chuyển sang trạng thái thu rút đồng bộ theo hành trình lùi camera
       if (!region && !isRetracting) {
         isRetracting = true;
         retractBaseProgress = Math.max(0.01, rawProgress);
         retractFrom = { ...spring };
         setHoveredKey(null);
-        if (global.gsap) global.gsap.killTweensOf(spring);
+        killBounceTimeline();
       } else if (region && isRetracting) {
-        triggerBounceIn(getRetractValues(rawProgress));
+        triggerBounceIn(getRetractValues(rawProgress), 0);
       }
 
       const ret = isRetracting ? getRetractValues(rawProgress) : null;
@@ -323,32 +345,35 @@
       systemLayerEl.style.opacity = '1';
       systemLayerEl.inert = rawProgress < 0.85 || isRetracting;
 
-      const uiScale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui')) || 1;
+      const uiScale = getUiScale();
       const minDim = Math.min(width, height);
       const isNarrow = width < 700;
       const isShort = height < 540;
 
-      // Đích ở màn hình toàn cảnh chính là tọa độ đã kẹp của vòng tròn môn đó trong HubsController;
-      // đích khi phóng to cố định ở tâm màn hình để đường bay thẳng mượt, không bị bẻ gãy hay trôi vị trí giữa chừng.
-      const hubPos = getHubPosition?.(focus.name) || { x: focus.x, y: focus.y };
+      // Đồng bộ vị trí trực tiếp theo Camera 3D (focus.x, focus.y) & hệ số zoom của thế giới khi đang ở khoảng zoom xa (< 0.86)
+      // - Khi mở từ zoom mặc định 0.86 -> 1.72: worldZoomFactor === 1.000 -> giống 100% hiệu ứng bung/thu gốc.
+      // - Khi mở từ zoom xa 0.25 -> 1.72: worldZoomFactor đi 0.29 -> 1.00 cùng hố đen -> không bao giờ phóng to trước hố đen.
+      const worldZoomFactor = clamp(zoom / Math.max(0.01, defaultZoom), 0.12, 1);
       const zoomedX = width * 0.5;
       const zoomedY = isShort ? height * 0.41 : height * 0.44;
-      const starX = hubPos.x + (zoomedX - hubPos.x) * rawProgress;
-      const starY = hubPos.y + (zoomedY - hubPos.y) * rawProgress;
+      const starX = focus.x;
+      const starY = focus.y;
 
-      // KHÔNG đặt scale lên root để tránh nhân đôi tỉ lệ (double-scale) làm lệch tia nối & bảng
       const nextRootTransform = `translate3d(${starX.toFixed(2)}px, ${starY.toFixed(2)}px, 0)`;
       if (root.dataset.lastTransform !== nextRootTransform) {
         root.dataset.lastTransform = nextRootTransform;
         root.style.transform = nextRootTransform;
       }
+
       if (starEl) {
-        const nextStarTransform = `translate(-50%, -50%) scale(${Math.max(0.01, kStar).toFixed(3)})`;
+        const effectiveStarScale = Math.max(0.01, kStar * worldZoomFactor);
+        const nextStarTransform = `translate(-50%, -50%) scale(${effectiveStarScale.toFixed(4)})`;
         if (starEl.dataset.lastTransform !== nextStarTransform) {
           starEl.dataset.lastTransform = nextStarTransform;
           starEl.style.transform = nextStarTransform;
         }
       }
+
       if (haloEl) {
         const haloNorm = clamp((kHalo - 0.30) / 0.70, 0, 1);
         const haloScale = Math.max(0.01, kHalo);
@@ -364,7 +389,6 @@
           haloEl.style.opacity = nextHaloOp;
         }
         if (coronaEl) {
-          // Viền sáng nhẹ (.sys-corona) hiện ra tương ứng nghịch đảo (1 - haloNorm) ngay khi vòng hào quang lớn thu vào
           const softProgress = clamp(1 - haloNorm, 0, 1);
           const softScale = 0.68 + 0.39 * softProgress;
           const softOp = 0.84 * softProgress;
@@ -381,16 +405,18 @@
         }
       }
 
-      const baseR = clamp(minDim * (isNarrow ? 0.20 : 0.185), 64 * uiScale, 150 * uiScale);
-      const planetRx = baseR;
-      const planetRy = baseR * (isShort ? 0.85 : 0.92);
-      const starRimR = 30 * uiScale;
+      const restBaseR = clamp(minDim * (isNarrow ? 0.20 : 0.185), 64 * uiScale, 150 * uiScale);
+      const restRx = restBaseR;
+      const restRy = restBaseR * (isShort ? 0.85 : 0.92);
+      const planetRx = restRx * worldZoomFactor;
+      const planetRy = restRy * worldZoomFactor;
+      const starRimR = 30 * uiScale * worldZoomFactor;
 
-      // 1. 4 vòng quỹ đạo (khi thu vào chạm mép hình tròn tâm sẽ tắt mượt để không dồn sáng gây nháy)
+      // 1. 4 vòng quỹ đạo (bung có độ nảy back.out từ tâm & thu mượt về tâm khi đóng)
       orbitRings.forEach((r, idx) => {
         const kr = Math.max(0, kRings[idx] ?? 1);
         const curRadius = planetRx * r.mul * kr;
-        const rimFade = isRetracting ? clamp((curRadius - starRimR) / (26 * uiScale), 0, 1) : 1;
+        const rimFade = isRetracting ? clamp((curRadius - starRimR) / Math.max(1, 26 * uiScale * worldZoomFactor), 0, 1) : 1;
         const wStr = `${(curRadius * 2).toFixed(1)}px`;
         const hStr = `${(planetRy * r.mul * 2 * kr).toFixed(1)}px`;
         const opStr = (clamp(kr * (isRetracting ? 1.0 : 1.4), 0, 1) * rimFade).toFixed(2);
@@ -399,7 +425,7 @@
         if (r.lastOp !== opStr) { r.lastOp = opStr; r.el.style.opacity = opStr; }
       });
 
-      // 2. Các công thức nhỏ (dao động nhẹ quanh vị trí khe thoáng, không xoay xuyên qua gầm bảng hay hành tinh)
+      // 2. Các công thức nhỏ trên vòng ngoài
       for (const orb of formulaOrbs) {
         const ko = Math.max(0, kOrbs);
         const wobbleA = Math.sin(time * 0.48 + orb.phase) * 0.035;
@@ -410,7 +436,7 @@
         const ox = Math.cos(a) * rx;
         const oy = Math.sin(a) * ry;
 
-        const s = Math.max(0.01, clamp(ko, 0, 1.25));
+        const s = Math.max(0.01, clamp(ko, 0, 1.25) * worldZoomFactor);
         const orbOp = isRetracting
           ? clamp((ko - 0.16) / 0.72, 0, 1)
           : clamp(ko * 1.25, 0, 1);
@@ -425,7 +451,7 @@
         orb.line.style.opacity = (isRetracting ? orbOp : clamp(ko, 0, 1)).toFixed(2);
       }
 
-      // 3. 3 Icon Hành tinh mục
+      // 3. 3 Icon Hành tinh mục (bung từ tâm ra vòng r-main & thu về tâm)
       for (const p of planetNodes) {
         const kp = Math.max(0, kPlanets[p.idx] ?? 1);
         let angle = p.baseAngleRad;
@@ -441,7 +467,7 @@
 
         const lx = Math.cos(angle) * planetRx * kp;
         const ly = Math.sin(angle) * planetRy * kp;
-        const pScale = Math.max(0.01, clamp(kp, 0, 1.25));
+        const pScale = Math.max(0.01, clamp(kp, 0, 1.25) * worldZoomFactor);
 
         const nextTransform = `translate3d(calc(-50% + ${lx.toFixed(2)}px), calc(-50% + ${ly.toFixed(2)}px), 0) scale(${pScale.toFixed(3)})`;
         if (p.lastTransform !== nextTransform) {
@@ -459,23 +485,24 @@
 
         const screenX = starX + lx;
         const screenY = starY + ly;
-        const restX = zoomedX + Math.cos(angle) * planetRx;
-        const restY = zoomedY + Math.sin(angle) * planetRy;
+        const restX = zoomedX + Math.cos(angle) * restRx;
+        const restY = zoomedY + Math.sin(angle) * restRy;
         planetScreenCoords.set(p.sec.key, { x: screenX, y: screenY, restX, restY, lx, ly });
       }
 
-      // 4. 3 Bảng mô tả rút gọn
+      // 4. 3 Bảng mô tả rút gọn (bung theo kCards * worldZoomFactor)
+      const effectiveCardProgress = Math.max(0, kCards) * worldZoomFactor;
       panelsController.layoutCards(
         {
           ...frame,
-          cardProgress: Math.max(0, kCards),
+          cardProgress: effectiveCardProgress,
           focus: { ...focus, x: starX, y: starY },
           restFocus: { x: zoomedX, y: zoomedY },
         },
         planetScreenCoords
       );
 
-      // 5. Tia nối từ Ngôi sao -> Hành tinh -> Mũi bảng (khớp 1:1 trên cùng hệ tọa độ màn hình)
+      // 5. Tia nối từ Ngôi sao -> Hành tinh -> Mũi bảng
       for (const p of planetNodes) {
         const coords = planetScreenCoords.get(p.sec.key);
         if (!coords) continue;
@@ -494,14 +521,14 @@
         p.glowLine.setAttribute('y2', coords.y.toFixed(1));
         p.glowLine.style.opacity = lineOp;
 
-        const tip = kCards > 0.04 ? panelsController.getCardTip(p.sec.key) : null;
+        const tip = effectiveCardProgress > 0.04 ? panelsController.getCardTip(p.sec.key) : null;
         if (tip) {
           p.beakLine.setAttribute('x1', coords.x.toFixed(1));
           p.beakLine.setAttribute('y1', coords.y.toFixed(1));
           p.beakLine.setAttribute('x2', tip.x.toFixed(1));
           p.beakLine.setAttribute('y2', tip.y.toFixed(1));
           p.beakLine.style.display = '';
-          p.beakLine.style.opacity = clamp(kCards, 0, 1).toFixed(2);
+          p.beakLine.style.opacity = clamp(effectiveCardProgress, 0, 1).toFixed(2);
         } else {
           p.beakLine.style.display = 'none';
         }
@@ -511,6 +538,7 @@
     return {
       updateFrame,
       setHoveredKey,
+      refreshCurrentSubject,
       hide,
     };
   }

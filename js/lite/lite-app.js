@@ -2517,6 +2517,16 @@
     initHeaderButtonSprings();
     initScrollHeader();
 
+    if (typeof global.StudyData?.onSubjectsChange === 'function') {
+      global.StudyData.onSubjectsChange(() => {
+        if (state.subject && !SUBJECTS[state.subject]) {
+          navigate(null, null);
+        }
+        initHomeStage();
+        render(false);
+      });
+    }
+
     $('#liteBack')?.addEventListener('click', stepBack);
 
     $('#liteGradeBtn')?.addEventListener('click', (e) => {

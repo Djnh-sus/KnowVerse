@@ -1,13 +1,11 @@
 /* engine/blackhole.js — createBlackHole(container, graph, options)
- * Trích từ "Second Brain Black Hole" (MIT, williamwasen) — giữ nguyên thuật toán gốc,
- * chỉ tách file và vá thêm các điểm được đánh dấu [PATCH].
- * Script thường (không phải ES module) để mở trực tiếp index.html qua file:// vẫn chạy.
+ * Kết hợp lõi WebGL hố đen & bầu trời gốc từ "Second Brain Black Hole" (MIT, williamwasen)
+ * với hệ sao quỹ đạo 3 tầng + sao xoáy hút + sao băng Bolide của KnowVerse:
+ * - Quỹ đạo elip chuẩn bất biến trong không gian 3D (không bị bóp méo khi thu hẹp cửa sổ hay mở trên Mobile).
+ * - Hỗ trợ Kéo (Pan 1 ngón / chuột trái) và Zoom xa gần (Chuột giữa PC / Pinch 2 ngón Mobile), gần nhất = 0.86 (cỡ chuẩn hiện tại).
+ * - Khử toàn bộ phép chiếu nút thừa, cache kích thước qua ResizeObserver và giảm cấp phát GC mỗi khung hình.
  */
-// The black-hole map as a reusable module: createBlackHole(container, graph, options).
-// Used by the standalone page (src/app.js) and the Obsidian plugin (obsidian/).
-// graph = {nodes, edges, regions}; see README "Data format".
 
-// True when this browser can draw the black hole. Hosts can show a message instead.
 let labelCount = 0;
 
 function supportsWebGL2(doc) {
@@ -16,44 +14,47 @@ function supportsWebGL2(doc) {
   return !!gl;
 }
 
-/**
- * options:
- *  onSelect(node | null, {index, idea, event})  a star (or empty space) was clicked
- *  readingPanel = true   true: a click also selects the star and flies to its group, leaving room for
- *                        a reading panel. false: clicks only call onSelect; the host shows notes itself.
- *  onRegionChange(name | null, source)  source: 'hub' | 'select' | 'api' | 'update'
- *  onCoreClick()         adds a clickable "Home" target on the black hole
- *  onFps(fps), onMotionChange(enabled)
- *  label                 accessible label for the map
- * returns {update(graph), resize(), destroy(), resetCamera(), select(i), focusRegion(name), zoomBy(f),
- *          flyHome(), setOverlayOpen(open), setMotion(on), hubButton(name), region, selected, motion, moving}
- */
 function createBlackHole(container, graph, options = {}) {
-  const {onSelect, onRegionChange, onCoreClick, onFps, onMotionChange, readingPanel = true, lockCamera = false,
-    // [PATCH] nativeHubs=false: nhãn nhóm do lớp UI tự vẽ. onFrame(frame): gọi cuối mỗi khung hình.
-    nativeHubs = true, onFrame = null, horizon = true, stretch = true, tiltRange = [.07, .045], showLinks = false,
-    label = 'Interactive 3D map of your notes. Drag to rotate, scroll to zoom.'} = options;
-  const doc = container.ownerDocument, win = doc.defaultView;
-  const events = new AbortController();
-  const on = (target, type, fn, opts = {}) => target.addEventListener(type, fn, {...opts, signal: events.signal});
-  const make = (tag, className, attrs = {}) => Object.assign(doc.createElement(tag), {className}, attrs);
+  const {
+    onSelect,
+    onRegionChange,
+    onCoreClick,
+    onFps,
+    onMotionChange,
+    readingPanel = false,
+    nativeHubs = false,
+    onFrame = null,
+    tiltRange = [0.085, 0.038],
+    showLinks = false,
+    minOverviewZoom = 0.25,
+    maxOverviewZoom = 0.86, // Gần nhất = đúng cỡ hố đen chuẩn hiện tại (0.86)
+    label = 'Bản đồ vũ trụ các môn học. Kéo để di chuyển, cuộn hoặc chụm 2 ngón để thu phóng.',
+  } = options;
 
-  // ---- DOM: sky (WebGL), lens (WebGL), signals and stars (2D), group labels, black-hole button ----
+  const doc = container.ownerDocument;
+  const win = doc.defaultView;
+  const events = new AbortController();
+  const on = (target, type, fn, opts = {}) => target.addEventListener(type, fn, { ...opts, signal: events.signal });
+  const make = (tag, className, attrs = {}) => Object.assign(doc.createElement(tag), { className }, attrs);
+  const clampVal = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  // ---- DOM: sky (WebGL), lens (WebGL), signals and stars (2D), group labels ----
   container.classList.add('sbbh');
-  const skyCanvas = make('canvas', 'sbbh-sky', {hidden: true});
+  const skyCanvas = make('canvas', 'sbbh-sky', { hidden: true });
   const signalCanvas = make('canvas', 'sbbh-signals');
   const canvas = make('canvas', 'sbbh-graph');
   const hubLayer = make('div', 'sbbh-hubs');
   skyCanvas.setAttribute('aria-hidden', 'true');
   signalCanvas.setAttribute('aria-hidden', 'true');
-  // The label is hidden text, not aria-label: apps like Obsidian turn aria-label into a hover tooltip.
-  const labelEl = make('span', 'sbbh-sr', {id: `sbbh-label-${++labelCount}`, textContent: label});
+
+  const labelEl = make('span', 'sbbh-sr', { id: `sbbh-label-${++labelCount}`, textContent: label });
   canvas.setAttribute('role', 'img');
   canvas.setAttribute('aria-labelledby', labelEl.id);
-  const core = onCoreClick ? make('button', 'sbbh-core', {type: 'button', title: 'Home'}) : null;
+
+  const core = onCoreClick ? make('button', 'sbbh-core', { type: 'button', title: 'Home' }) : null;
   if (core) {
     core.setAttribute('aria-label', 'Open Home');
-    core.append(make('span', '', {textContent: 'Home'}));
+    core.append(make('span', '', { textContent: 'Home' }));
     on(core, 'click', () => onCoreClick());
   }
   const created = [labelEl, skyCanvas, signalCanvas, canvas, hubLayer, ...(core ? [core] : [])];
@@ -61,126 +62,170 @@ function createBlackHole(container, graph, options = {}) {
   const ctx = canvas.getContext('2d');
   const signalCtx = signalCanvas.getContext('2d');
 
-  // Đặt pitch mặc định -0.19 (~-2.5° nhìn nhẹ từ trên xuống, cố định không trôi góc khi chuột ở giữa như ảnh tham chiếu)
-  const defaultView = {yaw: 0.12, pitch: -0.19, zoom: .86, center: [0, 0, 0]};
-  const view = {...defaultView};
+  // Góc nhìn chuẩn & bán kính thiên thể cố định theo đơn vị World (zoom đích 1.72 giữ nguyên bản gốc KnowVerse-main)
+  const DEFAULT_ZOOM = maxOverviewZoom;
+  const SUBJECT_FOCUS_ZOOM = 1.72;
+  const BH_WORLD_R = lensRadius;          // 0.1369 world units
+  const SYS_MAIN_WORLD_R = 0.108;
+  const SYS_STAR_WORLD_R = 0.025;
+  const SYS_HALO_WORLD_R = 0.062;
+  const SYS_PLANET_WORLD_R = 0.019;
+  const WORLD_ELLIPSE_SX = 1.29;
+  const WORLD_ELLIPSE_SY = 1.06;
+
+  // Đặt pitch = -0.215 (~3.9° nhìn chếch nhẹ từ trên xuống đĩa bồi tụ khi đặt chuột ở giữa màn hình)
+  const defaultView = { yaw: 0.12, pitch: -0.215, zoom: DEFAULT_ZOOM, center: [0, 0, 0] };
+  const view = { ...defaultView, center: [0, 0, 0] };
+
+  // Cơ sở trực chuẩn song song mặt phẳng ảnh camera (giữ depth = 0 không đổi khi kéo pan)
+  const baseCy = Math.cos(defaultView.yaw);
+  const baseSy = Math.sin(defaultView.yaw);
+  const baseCp = Math.cos(defaultView.pitch);
+  const baseSp = Math.sin(defaultView.pitch);
+  const camRight = [baseCy, 0, -baseSy];
+  const camUp = [-baseSy * baseSp, baseCp, -baseCy * baseSp];
+
+  function panUVToWorld(u, v) {
+    return [
+      camRight[0] * u + camUp[0] * v,
+      camRight[1] * u + camUp[1] * v,
+      camRight[2] * u + camUp[2] * v,
+    ];
+  }
+
+  // Trạng thái Pan & Zoom ở màn hình toàn cảnh (có nội suy mượt + lưu lại khi bay vào môn)
+  let panU = 0;
+  let panV = 0;
+  let targetPanU = 0;
+  let targetPanV = 0;
+  let targetOverviewZoom = DEFAULT_ZOOM;
+  let orbitExtentScale = 1;
+  let savedOverview = {
+    center: [0, 0, 0],
+    zoom: DEFAULT_ZOOM,
+    panU: 0,
+    panV: 0,
+  };
+
+  // Giới hạn kéo (Pan) khớp 100% khung hiển thị ở mức zoom-out tối đa:
+  // - Khi đã zoom out tối đa (z == zMin): maxPan = 0 (không bị trôi khỏi màn hình).
+  // - Khi đang zoom gần hơn (z > zMin): chỉ kéo được trong đúng phần khung hình chữ nhật nhìn thấy lúc zoom out tối đa.
+  function getEffectiveMinZoom() {
+    return minOverviewZoom / Math.max(1, Math.sqrt(orbitExtentScale));
+  }
+
+  function clampPanPair(u, v, zoomVal = targetOverviewZoom) {
+    const zMin = getEffectiveMinZoom();
+    const z = Math.max(zMin, zoomVal);
+    if (z <= zMin + 0.0005) return [0, 0];
+
+    const fDim = Math.max(1, sceneFocalDim(cachedWidth, cachedHeight) * 0.46);
+    const halfWAtMin = (cachedWidth * 0.5) / (fDim * zMin);
+    const halfHAtMin = (cachedHeight * 0.5) / (fDim * zMin);
+    const halfWCur = (cachedWidth * 0.5) / (fDim * z);
+    const halfHCur = (cachedHeight * 0.5) / (fDim * z);
+
+    const maxU = Math.max(0, halfWAtMin - halfWCur);
+    const maxV = Math.max(0, halfHAtMin - halfHCur);
+    return [
+      clampVal(u, -maxU, maxU),
+      clampVal(v, -maxV, maxV),
+    ];
+  }
+
   let region = null;
   let cameraMove = null;
   const cameraDuration = 1200;
   let selected = null;
-  let hovered = null;
-  let hoveredIdea = null;
-  let projected = [];
-  let projectedIdeas = [];
   let spin = 0;
-  let drag = null;
   let pendingFrame = false;
   let glowTime = 0;
   let lastTick = null;
   let overlayOpen = false;
   let destroyed = false;
-  let frameId = 0, pendingId = 0;
+  let frameId = 0;
+  let pendingId = 0;
   const reducedMotion = win.matchMedia('(prefers-reduced-motion: reduce)');
   let glowEnabled = !reducedMotion.matches;
-  const scene = {get view() { return view; }, get time() { return glowTime; }, get region() { return region; },
-    spinRate: options.spinRate ?? 1.9, precession: options.precession ?? .15}; // [PATCH] đĩa quay nhanh hơn + lắc nghiêng
-  // [PATCH] Nghiêng camera theo chuột (parallax) và co giãn bố cục theo tỉ lệ khung hình.
-  const tilt = {x: 0, y: 0, tx: 0, ty: 0};
-  let stretchMix = 1;                 // 1 = toàn cảnh (có co giãn), 0 = đang zoom vào một môn
-  let layout = {sx: 1, sy: 1};
-  let holeScreen = {x: 0, y: 0};
-  function computeLayout(w, h) {
-    if (!stretch) return {sx: 1, sy: 1};
-    const ratio = h / Math.max(1, w);
-    // Màn dọc (điện thoại): kéo giãn theo chiều dọc để các môn không đè lên hố đen.
-    if (ratio > 1.05) return {sx: 1, sy: Math.min(1.85, Math.max(1.12, ratio * .85))};
-    // Màn ngang: mở rộng quỹ đạo elip ngang để các môn thoáng ra xa đĩa bồi tụ của hố đen.
-    const aspect = w / Math.max(1, h);
-    if (aspect > 1.15) return {sx: Math.min(1.52, 1 + (aspect - 1.15) * .46), sy: 1.06};
-    return {sx: 1.08, sy: 1.06};
+
+  const scene = {
+    get view() { return view; },
+    get time() { return glowTime; },
+    get region() { return region; },
+    spinRate: options.spinRate ?? 2.0,
+  };
+
+  // Nghiêng camera nhẹ theo chuột (parallax)
+  const tilt = { x: 0, y: 0, tx: 0, ty: 0 };
+  const scaleAudit = [];
+
+  // Cache kích thước canvas qua ResizeObserver để không bao giờ gọi getBoundingClientRect() mỗi frame
+  let cachedWidth = Math.max(1, container.clientWidth || win.innerWidth || 1024);
+  let cachedHeight = Math.max(1, container.clientHeight || win.innerHeight || 768);
+  function refreshBounds() {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      cachedWidth = rect.width;
+      cachedHeight = rect.height;
+    }
   }
 
   const whiteGlow = glowSprite('#ffffff');
-  const whiteOrb = orbSprite('#ffffff');
 
-  // ---- graph-derived state (rebuilt by update) ----
-  let nodes, edges, regions, neighbors, pageOrbits, clusters, ideas, ideaOffsets, beadLinks, beadCount, hubs = [];
-  let clusterKey = '';
+  // ---- Dữ liệu cụm môn học (cập nhật tức thì qua update() mà không cần dựng lại WebGL) ----
+  let nodes = [];
+  let regions = {};
+  let clusters = [];
+  let hubs = [];
+
   function setGraph(next) {
-    nodes = next.nodes;
-    edges = next.edges;
-    regions = structuredClone(next.regions);
-    // One continuous disc around the Home black hole. Each group is a wedge sized by its page count,
-    // and neighbouring wedges overlap a little so the map reads as one vault, not six islands.
-    const groupOrder = ['Knowledge', 'Projects', 'Decisions', 'Reference notes', 'Reviews', 'Plans'];
-    const rankOf = name => { const i = groupOrder.indexOf(name); return i < 0 ? 99 : i; };
-    const groupNames = Object.keys(regions).sort((a, b) => rankOf(a) - rankOf(b));
-    const groupWeights = groupNames.map(name => Math.max(1, nodes.filter(n => n.region === name).length) ** .6);
-    const weightSum = groupWeights.reduce((a, b) => a + b, 0);
-    const sectors = {};
-    let sweep = -Math.PI * groupWeights[0] / weightSum;
-    groupNames.forEach((name, g) => { const width = 2 * Math.PI * groupWeights[g] / weightSum; sectors[name] = {start: sweep, width}; sweep += width; });
-    const frac = x => x - Math.floor(x);
-    pageOrbits = nodes.map((node, i) => {
-      const sector = sectors[node.region];
-      const siblings = nodes.reduce((list, n, j) => { if (n.region === node.region) list.push(j); return list; }, []);
-      const slot = siblings.indexOf(i);
-      const u = frac(.5 + slot * .7548776662), v = frac(.5 + slot * .5698402910);
-      const angle = sector.start - sector.width * .16 + sector.width * 1.32 * u;
-      const radius = .56 + .74 * Math.sqrt(v);
-      const z = (frac(Math.sin(i * 12.9898 + 4.1) * 43758.5453) - .5) * .26;
-      return [radius * Math.cos(angle), radius * Math.sin(angle) * .9, z];
+    nodes = next.nodes || [];
+    regions = structuredClone(next.regions || {});
+    const regionEntries = Object.entries(regions);
+    const total = regionEntries.length;
+    orbitExtentScale = total <= 6 ? 1 : 1 + (total - 6) * 0.115;
+
+    // Quỹ đạo elip tham số chuẩn: x(θ) = a·cos(θ), y(θ) = b·sin(θ) (khớp tỉ lệ cân đối Ảnh 1, luôn nằm gọn trong màn hình ở mọi góc quay)
+    const ELLIPSE_A = 1.24;
+    const ELLIPSE_B = 0.86;
+    const orbitA = ELLIPSE_A * orbitExtentScale;
+    const orbitB = ELLIPSE_B * orbitExtentScale;
+    const startAngle = total === 5 ? (54 * Math.PI) / 180 : -Math.PI / 2;
+
+    regionEntries.forEach(([, r], idx) => {
+      const baseAngle = Number.isFinite(r.orbitAngle)
+        ? r.orbitAngle
+        : startAngle + (idx / Math.max(1, total)) * Math.PI * 2;
+      r.orbitAngle = baseAngle;
+      r.orbitA = orbitA;
+      r.orbitB = orbitB;
+      r.orbitZ = Array.isArray(r.center) ? (r.center[2] || 0) : 0;
+      r.center = [
+        orbitA * Math.cos(baseAngle),
+        orbitB * Math.sin(baseAngle),
+        r.orbitZ,
+      ];
+      r.spread = (r.spread || [0.18, 0.18, 0.16]).map(v => v * 0.76);
+      r.extent = 0.36;
     });
-    Object.entries(regions).forEach(([name, r]) => {
-      const own = pageOrbits.filter((_, i) => nodes[i].region === name);
-      const mid = sectors[name].start + sectors[name].width / 2;
-      let center = own.length ? [0, 1, 2].map(axis => own.reduce((sum, p) => sum + p[axis], 0) / own.length) : [.92 * Math.cos(mid), .82 * Math.sin(mid), 0];
-      const xyDist = Math.hypot(center[0], center[1]);
-      if (xyDist > .001 && xyDist < .88) {
-        const push = .88 / xyDist;
-        center = [center[0] * push, center[1] * push, center[2]];
-      }
-      r.center = center;
-      r.spread = r.spread.map(v => v * .76);
-    });
-    // [PATCH] Ngôi sao chính của mỗi môn nằm đúng tâm cụm: các liên kết và bảng đều toả ra từ một ngôi sao.
-    nodes.forEach((node, i) => { if (node.isPrimaryStar && regions[node.region]) pageOrbits[i] = [...regions[node.region].center]; });
-    neighbors = nodes.map(() => []);
-    for (const [a, b] of edges) {
-      neighbors[a].push(b);
-      neighbors[b].push(a);
+
+    clusters = regionEntries.map(([name, r], index) => ({
+      name,
+      ...r,
+      particles: [],
+      phase: index * 0.83,
+      sprite: whiteGlow,
+    }));
+
+    // Giữ pan hiện tại nằm gọn trong biên mới nếu tổng số môn giảm
+    [targetPanU, targetPanV] = clampPanPair(targetPanU, targetPanV, targetOverviewZoom);
+    [panU, panV] = clampPanPair(panU, panV, view.zoom);
+    if (!region && !cameraMove) {
+      view.center = panUVToWorld(panU, panV);
     }
-    clusters = Object.entries(regions).map(([name, r], index) =>
-      ({name, ...r, particles: [], phase: index * 0.83, sprite: whiteGlow, orb: whiteOrb}));
-    // Ideas: every h2/h3 section of a page is one tiny orb fanning out from its page.
-    ideas = [];
-    nodes.forEach((node, page) => (node.ideas || []).forEach((title, k) => ideas.push({page, k, title})));
-    ideaOffsets = ideas.map(idea => {
-      const rng = seeded(idea.page * 7919 + idea.k * 104729 + 11);
-      const count = nodes[idea.page].ideas.length;
-      const y = 1 - 2 * (idea.k + .5) / count;
-      const ring = Math.sqrt(Math.max(0, 1 - y*y));
-      const angle = idea.k * 2.399963229728653 + rng() * 6.2832;
-      const reach = .03 + .11 * rng() ** 1.6;
-      return [ring*Math.cos(angle)*reach, y*reach*.85, ring*Math.sin(angle)*reach];
-    });
-    for (const cluster of clusters) {
-      let extent = .2;
-      const grow = p => { extent = Math.max(extent, Math.hypot(...p.map((v,a) => v - cluster.center[a]))); };
-      nodes.forEach((node, i) => { if (node.region === cluster.name) grow(pageOrbits[i]); });
-      ideas.forEach((idea, n) => { if (nodes[idea.page].region === cluster.name) grow(pageOrbits[idea.page].map((v,a) => v + ideaOffsets[n][a])); });
-      cluster.extent = regions[cluster.name].extent = extent;
-    }
-    // Light beads: small lights travelling along page links and idea spokes.
-    beadLinks = [
-      ...ideas.map((idea, n) => ({spoke: true, page: idea.page, idea: n})),
-      ...edges.map(([a, b]) => ({spoke: false, a, b})),
-    ];
-    beadCount = Math.min(320, beadLinks.length);
+
     buildHubs();
-    // The lens only depends on the groups, so it is rebuilt (in the same WebGL context) only when they change.
-    const key = JSON.stringify(clusters.map(c => [c.name, c.center, c.spread]));
-    if (key !== clusterKey) { clusterKey = key; buildLens(); }
+    if (!lensRenderer) buildLens();
   }
 
   // ---- WebGL renderers ----
@@ -190,54 +235,49 @@ function createBlackHole(container, graph, options = {}) {
   } catch (error) {
     console.error('Sky renderer unavailable', error);
   }
+
   let lensRenderer = null;
   let liveCamera = null;
-  let liveVisibility = null;
   function buildLens() {
-    const surface = lensRenderer?.surface;
-    lensRenderer?.dispose();
-    lensRenderer = null;
+    if (lensRenderer) return;
     try {
-      lensRenderer = createLensRenderer(clusters, scene, surface ?? doc.createElement('canvas'));
+      lensRenderer = createLensRenderer(clusters, scene, doc.createElement('canvas'));
     } catch (error) {
       console.error('Lensing unavailable', error);
     }
-    if (lensRenderer && !surface) {
+    if (lensRenderer) {
       lensRenderer.surface.className = 'sbbh-lens';
       lensRenderer.surface.setAttribute('aria-hidden', 'true');
       signalCanvas.before(lensRenderer.surface);
     }
   }
 
-  // The whole map turns slowly in its own plane around the black hole.
-  function spinPos(p) {
-    const c = Math.cos(spin), s = Math.sin(spin);
-    return [p[0]*c - p[1]*s, p[0]*s + p[1]*c, p[2]];
+  // Phương trình tham số hình elip chuẩn: x(θ) = a·cos(θ), y(θ) = b·sin(θ)
+  // Đảm bảo x²/a² + y²/b² = 1 ở mọi góc quay spin, không bao giờ vọt lệch mép trên/dưới
+  function ellipseOrbitPos(r, angleOffset = spin) {
+    const theta = r.orbitAngle + angleOffset;
+    return [
+      r.orbitA * Math.cos(theta),
+      r.orbitB * Math.sin(theta),
+      r.orbitZ || 0,
+    ];
   }
-  function pageBase(index, time = glowTime) {
-    return pageOrbits[index].map((v,axis) => v + .006*Math.sin(time*(.13+axis*.027)+index*1.71+axis*2.1));
-  }
-  function pageWorldPosition(index, time = glowTime) {
-    return spinPos(pageBase(index, time));
-  }
-  function projectPagePosition(index, camera, time = glowTime) {
-    return project(pageWorldPosition(index,time),camera);
-  }
+
   function hash(n) {
-    n = Math.imul(n ^ 61, 0x27d4eb2d); n ^= n >>> 15; n = Math.imul(n, 0x2c1b3c6d); n ^= n >>> 12;
+    n = Math.imul(n ^ 61, 0x27d4eb2d);
+    n ^= n >>> 15;
+    n = Math.imul(n, 0x2c1b3c6d);
+    n ^= n >>> 12;
     return (n >>> 0) / 4294967296;
   }
-  function seeded(seed) { return randomSource(Math.floor(hash(seed) * 4294967296)); }
-  function ideaWorldPosition(n, time = glowTime) {
-    const base = pageBase(ideas[n].page, time), o = ideaOffsets[n];
-    return spinPos(base.map((v,axis) => v + o[axis] + .003*Math.sin(time*(.21+axis*.05)+n*1.3+axis)));
+  function seeded(seed) {
+    return randomSource(Math.floor(hash(seed) * 4294967296));
   }
-  // [PATCH] 5 nâng cấp hệ sao nhỏ:
-  // 1) Phân 3 tầng chiều sâu (bụi sao xa, sao quỹ đạo vừa, và 14 sao sáng chủ đạo có tia chữ thập 4 cánh).
-  // 2) Đa sắc độ thiên văn (vàng ấm gần tâm, trắng kim cương, xanh băng, tím nhạt) + nhuộm ánh Neon theo môn học.
-  // 3) Lớp hạt sao xoáy hút dần vào hố đen (Spiral Infall) tăng tốc và rực đỏ/cam trước khi chạm chân trời sự kiện.
-  // 4) Hiệu ứng bẻ cong đường bay & vệt đuôi khi sượt qua gần hố đen (Gravitational Slingshot).
-  // 5) Sao băng Bolide tự nhiên từ nhiều hướng, có nhịp lóe sáng đầu sao và đuôi chuyển sắc.
+
+  // ---- Hệ sao gốc quay quanh hố đen (bê nguyên từ KnowVerse-main) + mở rộng sao vòng ngoài & không gian rìa ----
+  // 1) Gần hố đen (r <= 1.80): 175 smallOrbitStars + 22 infallStars gốc quay vòng / xoáy hút quanh hố đen.
+  // 2) Vành ngoài mở rộng (1.80 < r <= 3.20): 150 outerOrbitStars tiếp nối chuyển động quay Kepler quanh hố đen.
+  // 3) Vùng không gian rìa (r > 1.80 phủ tới tận mép zoom=0.25 + biên pan): sao trôi ngẫu nhiên đều diện tích, tắt hẳn ở vùng tâm hố đen.
   const STAR_PALETTES = [
     [255, 222, 172], // vàng ấm gần đĩa bồi tụ
     [244, 248, 255], // trắng kim cương
@@ -251,13 +291,14 @@ function createBlackHole(container, graph, options = {}) {
     [52, 211, 153],  // Sinh - lục bảo
     [244, 114, 182], // Tin - hồng neon
   ];
-  const smallOrbitStars = Array.from({length: 175}, (_, j) => {
+
+  // Nguyên bản 175 sao quay quanh hố đen từ KnowVerse-main.zip
+  const smallOrbitStars = Array.from({ length: 175 }, (_, j) => {
     const r = seeded(3300 + j * 47);
     const tierRoll = r();
-    // tier 0: bụi sao xa (~43%), tier 1: sao quỹ đạo tầm trung (~49%), tier 2: sao sáng chữ thập (~8%)
     const tier = tierRoll < 0.43 ? 0 : (tierRoll < 0.92 ? 1 : 2);
     const radius = 0.34 + 1.46 * Math.pow(r(), tier === 0 ? 0.65 : 0.82);
-    const tilt = (r() - 0.5) * (tier === 0 ? 0.62 : 0.50);
+    const tiltVal = (r() - 0.5) * (tier === 0 ? 0.62 : 0.50);
     const node = r() * 6.2832;
     const speedBase = (0.055 + 0.082 / Math.sqrt(radius)) * (tier === 0 ? 0.72 : (tier === 2 ? 0.88 : 1.0));
     const speed = speedBase * (r() < 0.15 ? -1 : 1);
@@ -272,7 +313,6 @@ function createBlackHole(container, graph, options = {}) {
       ? 0.24 + r() * 0.32
       : (tier === 1 ? 0.42 + r() * 0.44 : 0.76 + r() * 0.22);
 
-    // Chọn bảng màu thiên văn kết hợp ánh Neon nhẹ của môn học tương ứng vùng góc
     const palIdx = radius < 0.58 ? 0 : (r() < 0.48 ? 1 : (r() < 0.78 ? 2 : 3));
     const baseRgb = STAR_PALETTES[palIdx];
     const neonIdx = Math.floor(((node / 6.2832) * 5 + 5) % 5);
@@ -284,19 +324,160 @@ function createBlackHole(container, graph, options = {}) {
       Math.round(baseRgb[2] * (1 - neonMix) + neonRgb[2] * neonMix),
     ];
 
-    return { radius, tilt, node, speed, phase, size, tailArc, alpha, tier, rgb, twinkle: 0.9 + r() * 2.1 };
+    return {
+      radius,
+      tilt: tiltVal,
+      node,
+      speed,
+      phase,
+      size,
+      tailArc,
+      alpha,
+      tier,
+      rgb,
+      rgbCss: `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`,
+      twinkle: 0.9 + r() * 2.1,
+    };
   });
+
+  // Vành sao quay mở rộng (r ∈ [1.80, 2.55]) nối mượt quỹ đạo elip đồng trục ra rìa vùng trọng lực hố đen
+  const outerOrbitStars = Array.from({ length: 90 }, (_, j) => {
+    const r = seeded(8900 + j * 53);
+    const tierRoll = r();
+    const tier = tierRoll < 0.46 ? 0 : (tierRoll < 0.93 ? 1 : 2);
+    const radius = Math.sqrt(1.80 * 1.80 + r() * (2.55 * 2.55 - 1.80 * 1.80));
+    const tiltVal = (r() - 0.5) * (tier === 0 ? 0.42 : 0.34);
+    const node = (j / 90) * 6.2832 + (r() - 0.5) * 0.20;
+    const speedBase = (0.030 + 0.058 / Math.sqrt(radius)) * (tier === 0 ? 0.75 : (tier === 2 ? 0.88 : 1.0));
+    const speed = speedBase * (r() < 0.14 ? -1 : 1);
+    const phase = ((j * 7) % 90) / 90 * 6.2832 + (r() - 0.5) * 0.28;
+    const size = tier === 0
+      ? 0.44 + r() * 0.32
+      : (tier === 1 ? 0.76 + r() * 0.44 : 1.24 + r() * 0.42);
+    const tailArc = tier === 0
+      ? 0.022 + r() * 0.026
+      : (tier === 1 ? 0.038 + r() * 0.044 : 0.052 + r() * 0.040);
+    const alpha = tier === 0
+      ? 0.22 + r() * 0.28
+      : (tier === 1 ? 0.38 + r() * 0.40 : 0.70 + r() * 0.22);
+
+    const palIdx = r() < 0.12 ? 0 : (r() < 0.54 ? 1 : (r() < 0.82 ? 2 : 3));
+    const baseRgb = STAR_PALETTES[palIdx];
+    const neonIdx = Math.floor(((node / 6.2832) * 5 + 5) % 5);
+    const neonRgb = SUBJECT_NEON_RGB[neonIdx];
+    const neonMix = r() < 0.30 ? 0.24 : 0;
+    const rgb = [
+      Math.round(baseRgb[0] * (1 - neonMix) + neonRgb[0] * neonMix),
+      Math.round(baseRgb[1] * (1 - neonMix) + neonRgb[1] * neonMix),
+      Math.round(baseRgb[2] * (1 - neonMix) + neonRgb[2] * neonMix),
+    ];
+
+    return {
+      radius,
+      tilt: tiltVal,
+      node,
+      speed,
+      phase,
+      size,
+      tailArc,
+      alpha,
+      tier,
+      rgb,
+      rgbCss: `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`,
+      twinkle: 0.9 + r() * 2.0,
+      edgeFade: 1 - smoothRange(radius, 2.05, 2.55),
+    };
+  });
+
+  function wrapSigned(val, span) {
+    const half = span * 0.5;
+    return ((((val + half) % span) + span) % span) - half;
+  }
+
+  // Các tầng sao vùng không gian ngoài (chỉ bật ngoài r > 2.15, bay tự do không quỹ đạo, càng ra xa tâm càng thưa dần có sàn tối thiểu)
+  const OUTER_STAR_OCTAVE_SPECS = [
+    { cols: 16, rows: 9,  tileW: 6.5,  tileH: 3.7,  parallax: 1.00, zSpread: 0.20, minZoom: 0.62, fullZoom: 0.82, seedBase: 2900 },
+    { cols: 15, rows: 9,  tileW: 9.4,  tileH: 5.4,  parallax: 0.96, zSpread: 0.24, minZoom: 0.43, fullZoom: 0.64, seedBase: 3900 },
+    { cols: 16, rows: 9,  tileW: 14.8, tileH: 8.4,  parallax: 0.90, zSpread: 0.27, minZoom: 0.27, fullZoom: 0.44, seedBase: 5100 },
+    { cols: 16, rows: 9,  tileW: 18.8, tileH: 10.8, parallax: 0.82, zSpread: 0.30, minZoom: 0.00, fullZoom: 0.00, seedBase: 6300 },
+  ];
+
+  const outerStarOctaves = OUTER_STAR_OCTAVE_SPECS.map((spec) => {
+    const stars = [];
+    let idx = 0;
+    for (let row = 0; row < spec.rows; row++) {
+      for (let col = 0; col < spec.cols; col++) {
+        const r = seeded(spec.seedBase + (++idx) * 47);
+        const uNorm = (col + 0.18 + r() * 0.64) / spec.cols - 0.5;
+        const vNorm = (row + 0.18 + r() * 0.64) / spec.rows - 0.5;
+        const depthOffset = (r() - 0.5) * spec.zSpread;
+
+        const tierRoll = r();
+        const tier = tierRoll < 0.48 ? 0 : (tierRoll < 0.93 ? 1 : 2);
+        const driftAngle = r() * 6.2832;
+        const driftSpeed = (0.012 + r() * 0.024) * (tier === 0 ? 0.72 : 1.0);
+        const phase = r() * 6.2832;
+        const sparseRoll = r();
+        const wanderFreq = 0.14 + r() * 0.22;
+        const size = tier === 0
+          ? 0.42 + r() * 0.30
+          : (tier === 1 ? 0.72 + r() * 0.40 : 1.15 + r() * 0.38);
+        const tailLenWorld = (tier === 0 ? 0.014 + r() * 0.016 : (tier === 1 ? 0.024 + r() * 0.028 : 0.036 + r() * 0.028));
+        const alpha = tier === 0
+          ? 0.22 + r() * 0.26
+          : (tier === 1 ? 0.36 + r() * 0.38 : 0.68 + r() * 0.22);
+
+        const palIdx = r() < 0.10 ? 0 : (r() < 0.56 ? 1 : (r() < 0.84 ? 2 : 3));
+        const baseRgb = STAR_PALETTES[palIdx];
+        const sectorAngle = Math.atan2(vNorm, uNorm);
+        const neonIdx = Math.floor((((sectorAngle / 6.2832) + 1) * 5) % 5);
+        const neonRgb = SUBJECT_NEON_RGB[neonIdx];
+        const neonMix = r() < 0.28 ? 0.22 : 0;
+        const rgb = [
+          Math.round(baseRgb[0] * (1 - neonMix) + neonRgb[0] * neonMix),
+          Math.round(baseRgb[1] * (1 - neonMix) + neonRgb[1] * neonMix),
+          Math.round(baseRgb[2] * (1 - neonMix) + neonRgb[2] * neonMix),
+        ];
+
+        stars.push({
+          uNorm,
+          vNorm,
+          depthOffset,
+          driftAngle,
+          driftSpeed,
+          phase,
+          sparseRoll,
+          wanderFreq,
+          size,
+          tailLenWorld,
+          alpha,
+          tier,
+          rgb,
+          rgbCss: `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`,
+          twinkle: 0.9 + r() * 2.0,
+        });
+      }
+    }
+    return { ...spec, stars };
+  });
+
+  // Giữ nguyên thứ tự toán học bản gốc: tạo quỹ đạo gần tròn -> xoay nghiêng tilt & góc node -> SAU CÙNG mới kéo giãn elip ngang chung
+  // để toàn bộ 175 sao gần hố đen xoay đồng trục theo 1 đĩa elip thống nhất, không cắt chéo loạn hướng.
   function orbitStarWorld(s, angle, customRadius = s.radius) {
     const x = Math.cos(angle) * customRadius;
     const y = Math.sin(angle) * customRadius * 0.94;
     const y1 = y * Math.cos(s.tilt);
     const z1 = y * Math.sin(s.tilt);
-    const cn = Math.cos(s.node), sn = Math.sin(s.node);
-    return [x * cn - y1 * sn, x * sn + y1 * cn, z1];
+    const cn = Math.cos(s.node);
+    const sn = Math.sin(s.node);
+    return [
+      (x * cn - y1 * sn) * WORLD_ELLIPSE_SX,
+      (x * sn + y1 * cn) * WORLD_ELLIPSE_SY,
+      z1,
+    ];
   }
 
-  // Lớp hạt sao xoáy hút nhẹ vào hố đen: dùng chung tốc độ góc, kích thước, đuôi ngắn và bảng màu với smallOrbitStars để hòa làm một thể
-  const infallStars = Array.from({length: 22}, (_, j) => {
+  const infallStars = Array.from({ length: 22 }, (_, j) => {
     const r = seeded(5200 + j * 89);
     const tier = r() < 0.35 ? 0 : 1;
     const rStart = 0.48 + r() * 0.62;
@@ -328,8 +509,7 @@ function createBlackHole(container, graph, options = {}) {
     };
   });
 
-  // 3 làn sao băng chỉ bay chéo từ góc phải trên xuống dưới trái
-  const shootingStars = Array.from({length: 3}, (_, j) => {
+  const shootingStars = Array.from({ length: 3 }, (_, j) => {
     const r = seeded(7700 + j * 131);
     const rgb = r() < 0.5 ? [195, 228, 255] : [232, 240, 255];
     return {
@@ -346,26 +526,20 @@ function createBlackHole(container, graph, options = {}) {
     };
   });
 
-  // ---- group labels ----
-  const plural = n => `${n} bài`;
   function buildHubs() {
-    if (!nativeHubs) { hubs = []; hubLayer.replaceChildren(); return; } // [PATCH]
+    if (!nativeHubs) {
+      hubs = [];
+      hubLayer.replaceChildren();
+      return;
+    }
     hubs = clusters.map(cluster => {
-      const button = make('button', 'sbbh-hub', {type: 'button'});
-      const dot = make('span', 'sbbh-hub-dot');
-      dot.setAttribute('aria-hidden', 'true');
-      const name = make('span', 'sbbh-hub-name', {textContent: cluster.name});
-      const amount = ideas.filter(idea => nodes[idea.page].region === cluster.name).length;
-      const count = make('span', 'sbbh-hub-count',
-        {textContent: amount ? plural(amount, 'idea') : plural(nodes.filter(n => n.region === cluster.name).length, 'page')});
-      button.append(dot, name, count);
-      // plain listener: it goes away with the button when the labels are rebuilt
+      const button = make('button', 'sbbh-hub', { type: 'button' });
+      const name = make('span', 'sbbh-hub-name', { textContent: cluster.name });
+      button.append(name);
       button.addEventListener('click', () => {
-        select(null);
-        onSelect?.(null, {index: null, idea: null, event: null});
         focusRegion(cluster.name, 'hub');
       });
-      return {button, cluster};
+      return { button, cluster };
     });
     hubLayer.replaceChildren(...hubs.map(hub => hub.button));
   }
@@ -379,29 +553,72 @@ function createBlackHole(container, graph, options = {}) {
     return start + (target - start) * eased;
   }
 
+  function snapshotOverviewIfNeeded() {
+    if (!region && !cameraMove) {
+      savedOverview = {
+        center: [...view.center],
+        zoom: view.zoom,
+        panU,
+        panV,
+      };
+    }
+  }
+
   function focusRegion(name, source = 'api') {
+    if (name !== null && !regions[name]) return;
     if (region === name) return;
+
+    snapshotOverviewIfNeeded();
     const prevRegion = region;
     const startVisibility = new Map(clusters.map(cluster => [cluster.name, regionOpacity(cluster.name)]));
     const startHubs = hubOpacity();
     const startFocus = currentFocusProgress();
     region = name;
-    hovered = null;
-    hoveredIdea = null;
-    let destination = defaultView;
+
+    let destination;
     if (name !== null) {
-      const c = spinPos(regions[name].center);
-      // Giữ nguyên khoảng cách ngang 1.18x như cũ để không đè vào bảng, chiều dọc chỉ nhích nhẹ (0.94x thay vì 1.18x) để thấy hố đen ở rìa trên/dưới
+      const c = ellipseOrbitPos(regions[name]);
+      const isShort = cachedHeight < 540;
+      const targetYFrac = isShort ? 0.41 : 0.44;
+      const fUnitDest = Math.max(1, sceneFocalDim(cachedWidth, cachedHeight) * 0.46 * SUBJECT_FOCUS_ZOOM);
+      const offsetV = (cachedHeight * (0.5 - targetYFrac)) / fUnitDest;
       destination = {
-        center: [c[0] * 1.18, c[1] * 0.94, c[2] * 1.18],
-        zoom: 1.72,
+        yaw: defaultView.yaw,
+        pitch: defaultView.pitch,
+        center: [
+          c[0] + camUp[0] * offsetV,
+          c[1] + camUp[1] * offsetV,
+          c[2] + camUp[2] * offsetV,
+        ],
+        zoom: SUBJECT_FOCUS_ZOOM,
+      };
+    } else {
+      // Trả về đúng vị trí pan + zoom mà người dùng đang xem ở toàn cảnh trước khi mở môn
+      const [clampedU, clampedV] = clampPanPair(savedOverview.panU, savedOverview.panV, savedOverview.zoom);
+      savedOverview.panU = clampedU;
+      savedOverview.panV = clampedV;
+      savedOverview.center = panUVToWorld(clampedU, clampedV);
+      panU = targetPanU = clampedU;
+      panV = targetPanV = clampedV;
+      targetOverviewZoom = savedOverview.zoom;
+      destination = {
+        yaw: defaultView.yaw,
+        pitch: defaultView.pitch,
+        center: [...savedOverview.center],
+        zoom: savedOverview.zoom,
       };
     }
+
+    tilt.tx = 0;
+    tilt.ty = 0;
+    scaleAudit.length = 0;
     cameraMove = null;
     if (reducedMotion.matches) {
-      Object.assign(view, destination);
+      tilt.x = 0;
+      tilt.y = 0;
+      Object.assign(view, { ...destination, center: [...destination.center] });
     } else {
-      const targetView = {...view, ...destination};
+      const targetView = { ...view, ...destination, center: [...destination.center] };
       for (const angle of ['yaw', 'pitch']) {
         const delta = targetView[angle] - view[angle];
         targetView[angle] = view[angle] + Math.atan2(Math.sin(delta), Math.cos(delta));
@@ -410,28 +627,59 @@ function createBlackHole(container, graph, options = {}) {
       const span = Math.abs(targetFocus - startFocus);
       cameraMove = {
         start: performance.now(),
-        duration: Math.max(320, Math.round(cameraDuration * span)),
+        duration: Math.max(320, Math.round(cameraDuration * (span > 0.02 ? span : 0.45))),
         fraction: 0,
         fromRegion: prevRegion,
         toRegion: name,
         startFocus,
-        origin: {...view},
+        origin: { ...view, center: [...view.center] },
         destination: targetView,
         startVisibility,
         startHubs,
-        startStretch: stretchMix,
       };
     }
     onRegionChange?.(name, source);
     draw();
   }
 
-  function flyHome() {
-    const destination = {...defaultView, zoom: 1.23};
-    if (reducedMotion.matches) Object.assign(view, destination);
-    else cameraMove = {start: performance.now(), fraction: 0, origin: {...view, center: [...view.center]}, destination,
-      startVisibility: new Map(clusters.map(c => [c.name, regionOpacity(c.name)])), startHubs: hubOpacity(), startStretch: stretchMix};
+  function resetOverview(animateMove = true) {
+    targetPanU = 0;
+    targetPanV = 0;
+    targetOverviewZoom = DEFAULT_ZOOM;
+    savedOverview = { center: [0, 0, 0], zoom: DEFAULT_ZOOM, panU: 0, panV: 0 };
+
+    if (region !== null) {
+      focusRegion(null, 'api');
+      return;
+    }
+    if (!animateMove || reducedMotion.matches) {
+      panU = 0;
+      panV = 0;
+      Object.assign(view, { ...defaultView, center: [0, 0, 0] });
+      draw();
+      return;
+    }
+    cameraMove = {
+      start: performance.now(),
+      duration: 520,
+      fraction: 0,
+      fromRegion: null,
+      toRegion: null,
+      startFocus: 0,
+      origin: { ...view, center: [...view.center] },
+      destination: { ...defaultView, center: [0, 0, 0] },
+      startVisibility: new Map(clusters.map(c => [c.name, 1])),
+      startHubs: 1,
+      onDone: () => {
+        panU = 0;
+        panV = 0;
+      },
+    };
     draw();
+  }
+
+  function flyHome() {
+    resetOverview(true);
   }
 
   function glowSprite(color) {
@@ -448,52 +696,28 @@ function createBlackHole(container, graph, options = {}) {
     return sprite;
   }
 
-  function orbSprite(color) {
-    const sprite = doc.createElement('canvas');
-    sprite.width = sprite.height = 64;
-    const brush = sprite.getContext('2d');
-    const body = brush.createRadialGradient(23, 21, 2, 32, 32, 29);
-    body.addColorStop(0, '#ffffff');
-    body.addColorStop(0.14, '#ffffff');
-    body.addColorStop(0.38, color);
-    body.addColorStop(0.80, color + 'a8');
-    body.addColorStop(1, '#242424');
-    brush.beginPath();
-    brush.arc(32, 32, 29, 0, Math.PI * 2);
-    brush.fillStyle = body;
-    brush.fill();
-    brush.strokeStyle = color;
-    brush.lineWidth = 1.4;
-    brush.stroke();
-    return sprite;
-  }
-
-  function glowWave(distance, phase) {
-    return Math.max(0, Math.cos(distance * 3.1 - glowTime * 0.86 + phase)) ** 12;
-  }
-
-  // [PATCH] Chiếu 3D -> 2D rồi giãn quanh tâm hố đen (tâm hố đen không đổi nên khớp với lớp WebGL).
-  function project(position, camera) {
-    const p = rawProject(position, camera);
-    if (stretchMix <= 0 || (layout.sx === 1 && layout.sy === 1)) return p;
-    const sx = 1 + (layout.sx - 1) * stretchMix, sy = 1 + (layout.sy - 1) * stretchMix;
-    p.x = holeScreen.x + (p.x - holeScreen.x) * sx;
-    p.y = holeScreen.y + (p.y - holeScreen.y) * sy;
-    return p;
-  }
-  function rawProject(position, camera) {
-    const x = position[0] - view.center[0];
-    const y = position[1] - view.center[1];
-    const z = position[2] - view.center[2];
-    const {cy, sy, cp, sp, width, height} = camera;
+  function projectWithView(position, camera, customView) {
+    const x = position[0] - customView.center[0];
+    const y = position[1] - customView.center[1];
+    const z = position[2] - customView.center[2];
+    const { cy, sy, cp, sp, width, height, focalDim } = camera;
     const rx = x * cy - z * sy;
     const rz = x * sy + z * cy;
     const ry = y * cp - rz * sp;
     const depth = y * sp + rz * cp;
-    const perspective = 3.4 / (3.4 - depth);
-    const scale = Math.min(width, height) * 0.46 * view.zoom * perspective;
-    return {x: width / 2 + rx * scale, y: height / 2 + ry * scale, depth,
-            perspective};
+    const safeDenom = Math.max(0.18, 3.4 - depth);
+    const perspective = 3.4 / safeDenom;
+    const scale = focalDim * 0.46 * customView.zoom * perspective;
+    return {
+      x: width / 2 + rx * scale,
+      y: height / 2 + ry * scale,
+      depth,
+      perspective,
+    };
+  }
+
+  function project(position, camera) {
+    return projectWithView(position, camera, view);
   }
 
   function smoothRange(value, start, end) {
@@ -520,9 +744,13 @@ function createBlackHole(container, graph, options = {}) {
 
   function draw() {
     if (destroyed) return;
-    const {width, height} = canvas.getBoundingClientRect();
+    const width = cachedWidth;
+    const height = cachedHeight;
+    const focalDim = sceneFocalDim(width, height);
     const dpr = win.devicePixelRatio || 1;
-    const pxWidth = Math.round(width * dpr), pxHeight = Math.round(height * dpr);
+    const pxWidth = Math.max(1, Math.round(width * dpr));
+    const pxHeight = Math.max(1, Math.round(height * dpr));
+
     if (canvas.width !== pxWidth || canvas.height !== pxHeight) {
       canvas.width = pxWidth;
       canvas.height = pxHeight;
@@ -530,176 +758,165 @@ function createBlackHole(container, graph, options = {}) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    // [PATCH] co giãn bố cục + nghiêng theo chuột
-    layout = computeLayout(width, height);
-    const stretchTarget = region ? 0 : 1;
-    if (cameraMove && cameraMove.startStretch !== undefined) {
-      const f = cameraMove.fraction, e = f ** 3 * (10 - 15 * f + 6 * f ** 2);
-      stretchMix = cameraMove.startStretch + (stretchTarget - cameraMove.startStretch) * e;
-    } else stretchMix = stretchTarget;
-    const yaw = view.yaw + tilt.x, pitch = view.pitch + tilt.y;
-    const camera = {width, height, cy: Math.cos(yaw), sy: Math.sin(yaw), cp: Math.cos(pitch), sp: Math.sin(pitch)};
-    holeScreen = rawProject([0, 0, 0], camera);
-    skyCanvas.hidden = !skyRenderer?.(camera);
     if (signalCanvas.width !== pxWidth || signalCanvas.height !== pxHeight) {
       signalCanvas.width = pxWidth;
       signalCanvas.height = pxHeight;
-      signalCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
-    const points = nodes.map((node, i) => {
-      const point = projectPagePosition(i, camera);
-      return {...point, i, radius: (4 + Math.sqrt(node.degree) * .8) * point.perspective};
-    });
-    const ideaPoints = ideas.map((idea, n) => ({...project(ideaWorldPosition(n), camera), n, i: idea.page}));
+    signalCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const yaw = view.yaw + tilt.x;
+    const pitch = view.pitch + tilt.y;
+    const camera = {
+      width,
+      height,
+      focalDim,
+      cy: Math.cos(yaw),
+      sy: Math.sin(yaw),
+      cp: Math.cos(pitch),
+      sp: Math.sin(pitch),
+    };
+
+    skyCanvas.hidden = !skyRenderer?.(camera);
+
     const visibility = new Map(clusters.map(cluster => [cluster.name, regionOpacity(cluster.name)]));
     liveCamera = camera;
-    liveVisibility = visibility;
-    const lensLayer = lensRenderer?.(camera, visibility, nodes[selected]?.region);
-    hubLayer.classList.remove('sbbh-lensed');
+    const lensLayer = lensRenderer?.(camera, visibility, null);
+
     if (core) {
-      const home = project([0,0,0],camera);
-      const size = Math.max(44,2*lensRadius*Math.min(width,height)*.46*view.zoom*home.perspective);
-      core.style.left = home.x+'px'; core.style.top = home.y+'px'; core.style.width = size+'px'; core.style.height = size+'px';
-      core.hidden = !!region||!!cameraMove||overlayOpen;
-    }
-    drawParticles(camera, visibility, !!lensLayer);
-
-    const adjacent = new Set(neighbors[selected] || []);
-    const focusOf = i => selected === null ? 1 : i === selected ? 1 : adjacent.has(i) ? .7 : .32;
-    if (showLinks) {
-      // Spokes from each page to its ideas: the thin star shapes.
-      for (const cluster of clusters) {
-        const opacity = visibility.get(cluster.name);
-        if (!opacity) continue;
-        const quiet = new Path2D(), lit = new Path2D();
-        for (const p of ideaPoints) {
-          if (nodes[p.i].region !== cluster.name) continue;
-          const from = points[p.i], path = p.i === selected || p.i === hovered ? lit : quiet;
-          path.moveTo(from.x, from.y);
-          path.lineTo(p.x, p.y);
-        }
-        ctx.lineWidth = .6;
-        ctx.strokeStyle = '#d4d4d4';
-        ctx.globalAlpha = opacity * (selected === null ? .17 : .07);
-        ctx.stroke(quiet);
-        ctx.lineWidth = .9;
-        ctx.strokeStyle = '#ffffff';
-        ctx.globalAlpha = opacity * .6;
-        ctx.stroke(lit);
-      }
-      // Links between pages.
-      for (const [a, b] of edges) {
-        const opacity = Math.min(visibility.get(nodes[a].region), visibility.get(nodes[b].region));
-        if (opacity === 0) continue;
-        const active = a === selected || b === selected;
-        ctx.beginPath();
-        ctx.moveTo(points[a].x, points[a].y);
-        ctx.lineTo(points[b].x, points[b].y);
-        ctx.strokeStyle = active ? '#ffffff' : '#bdbdbd';
-        ctx.globalAlpha = opacity * (active ? .62 : selected === null ? .075 : .035);
-        ctx.lineWidth = active ? 1.1 : .55;
-        ctx.stroke();
-      }
+      const home = project([0, 0, 0], camera);
+      const size = Math.max(44, 2 * lensRadius * focalDim * 0.46 * view.zoom * home.perspective);
+      core.style.left = home.x + 'px';
+      core.style.top = home.y + 'px';
+      core.style.width = size + 'px';
+      core.style.height = size + 'px';
+      core.hidden = !!region || !!cameraMove || overlayOpen;
     }
 
-    drawMotion(camera, points, ideaPoints, visibility);
-    // The GPU surface is visible directly. Keep page markers and labels crisp
-    // on this separate overlay, without copying GPU pixels into Canvas each frame.
+    drawMotion(camera);
     if (lensLayer) maskShadows(ctx, camera);
 
-    projected = [];
-    projectedIdeas = [];
-    hovered = null;
-    hoveredIdea = null;
-
-    ctx.globalAlpha = 1;
     const hubLight = hubOpacity();
-    hubLayer.hidden = hubLight === 0 || overlayOpen;
-    hubLayer.inert = !!cameraMove || !!region;
-    hubLayer.style.opacity = hubLight;
-    if (hubLight > 0) positionHubs(camera);
-    const ideaLabel = hoveredIdea === null ? null : projectedIdeas.find(p => p.n === hoveredIdea);
-    const label = ideaLabel || projected.find(point => point.i === (hovered ?? selected));
-    if (label && !cameraMove) {
-      const font = '-apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif';
-      const name = ideaLabel ? ideas[hoveredIdea].title : nodes[label.i].title;
-      const sub = ideaLabel ? nodes[label.i].title : '';
-      ctx.font = '500 12px ' + font;
-      let box = ctx.measureText(name).width;
-      ctx.font = '400 11px ' + font;
-      if (sub) box = Math.max(box, ctx.measureText(sub).width);
-      box = Math.min(width - 12, box + 24);
-      const tall = sub ? 42 : 28;
-      const lift = ideaLabel ? 12 : label.radius;
-      const x = Math.min(Math.max(6, label.x - box / 2), width - box - 6);
-      const y = Math.max(4, Math.min(height - tall - 4, label.y - lift - tall - 8));
-      ctx.beginPath();
-      ctx.roundRect(x, y, box, tall, 12);
-      ctx.fillStyle = 'rgba(18, 18, 20, .86)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, .14)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.fillStyle = '#efefef';
-      ctx.font = '500 12px ' + font;
-      ctx.fillText(name, x + 12, y + 18, box - 24);
-      if (sub) {
-        ctx.fillStyle = '#9a9a9a';
-        ctx.font = '400 11px ' + font;
-        ctx.fillText(sub, x + 12, y + 33, box - 24);
-      }
+    hubLayer.hidden = !nativeHubs || hubLight === 0 || overlayOpen;
+    if (nativeHubs && hubLight > 0) {
+      hubLayer.inert = !!cameraMove || !!region;
+      hubLayer.style.opacity = hubLight;
+      positionHubs(camera);
     }
-    emitFrame(camera, hubLight); // [PATCH]
+
+    emitFrame(camera, hubLight);
   }
 
-  // [PATCH] Gửi vị trí màn hình của hố đen, các môn và ngôi sao đang zoom (cả chiều bay vào lẫn chiều thu về).
   function emitFrame(camera, hubLight) {
     if (!onFrame) return;
     const home = project([0, 0, 0], camera);
-    const unit = Math.min(camera.width, camera.height) * .46 * view.zoom;
+    const unit = camera.focalDim * 0.46 * view.zoom;
     const f = cameraMove ? cameraMove.fraction : 1;
     const activeSubject = region || (cameraMove ? (cameraMove.toRegion || cameraMove.fromRegion) : null);
     const focusProgress = currentFocusProgress();
 
-    const hYaw = defaultView.yaw + tilt.x, hPitch = defaultView.pitch + tilt.y;
-    const hCy = Math.cos(hYaw), hSy = Math.sin(hYaw), hCp = Math.cos(hPitch), hSp = Math.sin(hPitch);
-    const homeUnit = Math.min(camera.width, camera.height) * .46 * defaultView.zoom;
+    // Tọa độ toàn cảnh thực tế (bám đúng pan + zoom ở toàn cảnh, và giữ ổn định làm mốc bàn giao khi bay vào/thu về)
+    const ovView = (!region && !cameraMove)
+      ? view
+      : { center: savedOverview.center, zoom: savedOverview.zoom };
+    const ovZoomRatio = ovView.zoom / DEFAULT_ZOOM;
+    const ovUnit = camera.focalDim * 0.46 * ovView.zoom;
+    const ovCoreProj = projectWithView([0, 0, 0], camera, ovView);
     const homeCore = {
-      x: camera.width / 2,
-      y: camera.height / 2,
-      r: lensRadius * homeUnit,
+      x: ovCoreProj.x,
+      y: ovCoreProj.y,
+      r: lensRadius * ovUnit * ovCoreProj.perspective,
     };
 
+    const coreRadiusPx = BH_WORLD_R * unit * home.perspective;
+    const refOverviewUnit = Math.max(1, camera.focalDim * 0.46 * DEFAULT_ZOOM);
+    const restFocusUnit = Math.max(1, camera.focalDim * 0.46 * SUBJECT_FOCUS_ZOOM);
     let focus = null;
     if (activeSubject && regions[activeSubject]) {
-      const q = project(spinPos(regions[activeSubject].center), camera);
-      focus = {name: activeSubject, x: q.x, y: q.y, perspective: q.perspective, progress: focusProgress};
+      const q = project(ellipseOrbitPos(regions[activeSubject]), camera);
+      const subUnit = unit * q.perspective;
+      const camScale = subUnit / restFocusUnit;
+      focus = {
+        name: activeSubject,
+        x: q.x,
+        y: q.y,
+        perspective: q.perspective,
+        progress: focusProgress,
+        startZoom: savedOverview.zoom,
+        camScale,
+        starR: SYS_STAR_WORLD_R * subUnit,
+        haloR: SYS_HALO_WORLD_R * subUnit,
+        ringR: SYS_MAIN_WORLD_R * subUnit,
+        planetR: SYS_PLANET_WORLD_R * subUnit,
+        restRingR: SYS_MAIN_WORLD_R * restFocusUnit,
+      };
+
+      // Log kiểm chứng tỉ lệ (bán kính hố đen) / (bán kính vòng hệ môn) trên mọi frame lúc mở môn & đóng môn
+      if (cameraMove && (cameraMove.toRegion || cameraMove.fromRegion)) {
+        const ratio = coreRadiusPx / Math.max(0.0001, focus.ringR);
+        const baseRatio = scaleAudit.length ? scaleAudit[0].ratio : ratio;
+        const driftPct = ((ratio - baseRatio) / baseRatio) * 100;
+        const sample = {
+          mode: cameraMove.toRegion ? 'open' : 'close',
+          subject: activeSubject,
+          fraction: Number(f.toFixed(4)),
+          zoom: Number(view.zoom.toFixed(4)),
+          bhRadiusPx: Number(coreRadiusPx.toFixed(3)),
+          sysRingRadiusPx: Number(focus.ringR.toFixed(3)),
+          ratio: Number(ratio.toFixed(5)),
+          driftPct: Number(driftPct.toFixed(4)),
+        };
+        scaleAudit.push(sample);
+        if (typeof console !== 'undefined' && console.debug) {
+          console.debug(
+            `[ScaleCheck] ${sample.mode} "${sample.subject}" f=${sample.fraction} zoom=${sample.zoom} bhR=${sample.bhRadiusPx}px sysR=${sample.sysRingRadiusPx}px ratio=${sample.ratio} drift=${sample.driftPct}%`
+          );
+        }
+      }
     }
+
     onFrame({
-      width: camera.width, height: camera.height, time: glowTime, region,
-      moving: !!cameraMove, fraction: f, focusProgress, hubOpacity: hubLight,
-      unit, core: {x: home.x, y: home.y, r: lensRadius * unit * home.perspective, perspective: home.perspective},
+      width: camera.width,
+      height: camera.height,
+      focalDim: camera.focalDim,
+      time: glowTime,
+      region,
+      moving: !!cameraMove,
+      fraction: f,
+      focusProgress,
+      hubOpacity: hubLight,
+      zoom: view.zoom,
+      defaultZoom: DEFAULT_ZOOM,
+      subjectFocusZoom: SUBJECT_FOCUS_ZOOM,
+      zoomRatio: view.zoom / DEFAULT_ZOOM,
+      overviewZoom: ovView.zoom,
+      overviewZoomRatio: ovZoomRatio,
+      isOverviewTransformed: Math.hypot(panU, panV) > 0.02 || Math.abs(view.zoom - DEFAULT_ZOOM) > 0.015,
+      unit,
+      core: {
+        x: home.x,
+        y: home.y,
+        r: coreRadiusPx,
+        perspective: home.perspective,
+      },
       homeCore,
-      layout: {sx: 1 + (layout.sx - 1) * stretchMix, sy: 1 + (layout.sy - 1) * stretchMix},
       hubs: clusters.map(c => {
-        const pos = spinPos(c.center);
+        const pos = ellipseOrbitPos(c);
         const q = project(pos, camera);
-        const rx = pos[0] * hCy - pos[2] * hSy;
-        const rz = pos[0] * hSy + pos[2] * hCy;
-        const ry = pos[1] * hCp - rz * hSp;
-        const hDepth = pos[1] * hSp + rz * hCp;
-        const hPersp = 3.4 / (3.4 - hDepth);
-        const hScale = homeUnit * hPersp;
-        const homeX = homeCore.x + rx * hScale * layout.sx;
-        const homeY = homeCore.y + ry * hScale * layout.sy;
+        const ovQ = (!region && !cameraMove) ? q : projectWithView(pos, camera, ovView);
+        const qUnit = unit * q.perspective;
         return {
           name: c.name,
           x: q.x,
           y: q.y,
-          homeX,
-          homeY,
-          homeDepth: hDepth,
-          homePerspective: hPersp,
+          overviewScale: qUnit / refOverviewUnit,
+          starR: SYS_STAR_WORLD_R * qUnit,
+          haloR: SYS_HALO_WORLD_R * qUnit,
+          ringR: SYS_MAIN_WORLD_R * qUnit,
+          planetR: SYS_PLANET_WORLD_R * qUnit,
+          homeX: ovQ.x,
+          homeY: ovQ.y,
+          homeDepth: ovQ.depth,
+          homePerspective: ovQ.perspective,
           depth: q.depth,
           perspective: q.perspective,
         };
@@ -708,65 +925,30 @@ function createBlackHole(container, graph, options = {}) {
     });
   }
 
+  // Che bóng đen trung tâm đúng bán kính gốc (1.00 * lensRadius)
   function maskShadows(context, camera) {
+    const p = project([0, 0, 0], camera);
+    const maskR = lensRadius * camera.focalDim * 0.46 * view.zoom * p.perspective;
+    if (p.x + maskR < 0 || p.x - maskR > camera.width || p.y + maskR < 0 || p.y - maskR > camera.height) return;
     context.save();
     context.globalCompositeOperation = 'destination-out';
-    const p = project([0,0,0], camera);
-    context.globalAlpha=1;
+    context.globalAlpha = 1;
     context.beginPath();
-    context.arc(p.x,p.y,lensRadius*Math.min(camera.width,camera.height)*.46*view.zoom*p.perspective,0,Math.PI*2);
+    context.arc(p.x, p.y, maskR, 0, Math.PI * 2);
     context.fill();
     context.restore();
   }
 
-  // Vệt sao băng bay từ góc phải trên xuống dưới trái + vòng chân trời sự kiện.
-  function drawMotion(camera, points, ideaPoints, visibility) {
-    const scale = win.devicePixelRatio || 1;
-    signalCtx.clearRect(0, 0, signalCanvas.width / scale, signalCanvas.height / scale);
+  function drawMotion(camera) {
+    signalCtx.clearRect(0, 0, camera.width, camera.height);
     signalCtx.globalCompositeOperation = 'lighter';
     signalCtx.fillStyle = '#ffffff';
     signalCtx.strokeStyle = '#ffffff';
-    if (showLinks) {
-      for (let j = 0; j < beadCount; j++) {
-        const duration = 2.6 + 2.8 * hash(j * 3 + 1);
-        const t = glowTime / duration + hash(j * 3 + 2);
-        const cycle = Math.floor(t), f = t - cycle;
-        const link = beadLinks[Math.floor(hash(j * 7919 + cycle * 104729) * beadLinks.length)];
-        let start, end, opacity, touches;
-        if (link.spoke) {
-          opacity = visibility.get(nodes[link.page].region);
-          [start, end] = hash(j + cycle * 31) < .5 ? [points[link.page], ideaPoints[link.idea]] : [ideaPoints[link.idea], points[link.page]];
-          touches = link.page === selected;
-        } else {
-          opacity = Math.min(visibility.get(nodes[link.a].region), visibility.get(nodes[link.b].region));
-          [start, end] = hash(j + cycle * 31) < .5 ? [points[link.a], points[link.b]] : [points[link.b], points[link.a]];
-          touches = link.a === selected || link.b === selected;
-        }
-        if (!opacity) continue;
-        const alpha = opacity * Math.sin(Math.PI * f) * (selected === null || touches ? .85 : .2);
-        const x = start.x + (end.x - start.x) * f, y = start.y + (end.y - start.y) * f;
-        const back = Math.max(0, f - .08);
-        signalCtx.globalAlpha = alpha * .45;
-        signalCtx.lineWidth = .8;
-        signalCtx.beginPath();
-        signalCtx.moveTo(start.x + (end.x - start.x) * back, start.y + (end.y - start.y) * back);
-        signalCtx.lineTo(x, y);
-        signalCtx.stroke();
-        signalCtx.globalAlpha = alpha * .55;
-        signalCtx.drawImage(whiteGlow, x - 5, y - 5, 10, 10);
-        signalCtx.globalAlpha = alpha;
-        signalCtx.beginPath();
-        signalCtx.arc(x, y, .95, 0, Math.PI * 2);
-        signalCtx.fill();
-      }
-    }
 
-    // [PATCH] Hệ sao nhỏ nâng cấp: 3 tầng chiều sâu, đa sắc độ + ánh Neon môn học, bẻ cong thấu kính hấp dẫn, sao xoáy hút & sao băng Bolide
     const starVis = region ? 0.52 : 1;
     const bhCenter = project([0, 0, 0], camera);
-    const bhScreenR = Math.max(18, lensRadius * Math.min(camera.width, camera.height) * 0.46 * view.zoom * bhCenter.perspective);
+    const bhScreenR = Math.max(18, lensRadius * camera.focalDim * 0.46 * view.zoom * bhCenter.perspective);
 
-    // Uốn cong quỹ đạo sao khi bay sượt qua gần vành hố đen (Gravitational Slingshot)
     const deflectPoint = (pt) => {
       const dx = pt.x - bhCenter.x;
       const dy = pt.y - bhCenter.y;
@@ -783,15 +965,18 @@ function createBlackHole(container, graph, options = {}) {
     };
 
     signalCtx.lineCap = 'round';
-    for (let i = 0; i < smallOrbitStars.length; i++) {
-      const s = smallOrbitStars[i];
+    const zoomRatio = clampVal(view.zoom / DEFAULT_ZOOM, 0.25, 1.0);
+    const zoomLodScale = Math.pow(zoomRatio, 0.36);
+    const zoomLodAlpha = 0.64 + 0.36 * zoomRatio;
+
+    const drawOrbitStar = (s, lodMul) => {
       const headA = s.phase + s.speed * glowTime;
       const dir = Math.sign(s.speed);
       const midA = headA - dir * s.tailArc * 0.5;
       const tailA = headA - dir * s.tailArc;
 
       const rawH = project(orbitStarWorld(s, headA), camera);
-      if (rawH.x < -40 || rawH.x > camera.width + 40 || rawH.y < -40 || rawH.y > camera.height + 40) continue;
+      if (rawH.x < -40 || rawH.x > camera.width + 40 || rawH.y < -40 || rawH.y > camera.height + 40) return;
       const rawM = project(orbitStarWorld(s, midA), camera);
       const rawT = project(orbitStarWorld(s, tailA), camera);
 
@@ -800,11 +985,11 @@ function createBlackHole(container, graph, options = {}) {
       const t = deflectPoint(rawT);
 
       const tw = 0.68 + 0.32 * Math.sin(glowTime * s.twinkle + s.phase);
-      const alpha = Math.min(1, s.alpha * tw * starVis * h.boost);
-      const r = s.size * Math.sqrt(rawH.perspective);
+      const alpha = Math.min(1, s.alpha * tw * starVis * lodMul * zoomLodAlpha * h.boost);
+      if (alpha <= 0.012) return;
+      const r = s.size * Math.sqrt(rawH.perspective) * zoomLodScale;
       const [cr, cg, cb] = s.rgb;
 
-      // Đuôi cong mượt với sắc độ sao & ánh Neon
       const grad = signalCtx.createLinearGradient(t.x, t.y, h.x, h.y);
       grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
       grad.addColorStop(0.55, `rgba(${cr}, ${cg}, ${cb}, ${(alpha * 0.32).toFixed(3)})`);
@@ -818,16 +1003,14 @@ function createBlackHole(container, graph, options = {}) {
       signalCtx.quadraticCurveTo(m.x, m.y, h.x, h.y);
       signalCtx.stroke();
 
-      // Hào quang & đầu sao
       signalCtx.globalAlpha = alpha * (s.tier === 2 ? 0.65 : 0.45);
       const halo = r * (s.tier === 2 ? 4.2 : 3.1);
       signalCtx.drawImage(whiteGlow, h.x - halo, h.y - halo, halo * 2, halo * 2);
 
-      // Tầng 2 (Sao chủ đạo): vẽ thêm 4 cánh chữ thập mảnh lấp lánh (4-Point Star Flare)
       if (s.tier === 2) {
         const spike = r * (3.6 + 1.8 * tw);
         signalCtx.globalAlpha = alpha * 0.58;
-        signalCtx.strokeStyle = `rgb(${cr}, ${cg}, ${cb})`;
+        signalCtx.strokeStyle = s.rgbCss;
         signalCtx.lineWidth = 0.75;
         signalCtx.beginPath();
         signalCtx.moveTo(h.x - spike, h.y);
@@ -838,39 +1021,164 @@ function createBlackHole(container, graph, options = {}) {
       }
 
       signalCtx.globalAlpha = alpha;
-      signalCtx.fillStyle = s.tier === 0 ? `rgb(${cr}, ${cg}, ${cb})` : '#ffffff';
+      signalCtx.fillStyle = s.tier === 0 ? s.rgbCss : '#ffffff';
       signalCtx.beginPath();
       signalCtx.arc(h.x, h.y, r, 0, Math.PI * 2);
       signalCtx.fill();
+    };
+
+    // 1) Nguyên bản 175 sao quay quanh hố đen (r ∈ [0.34, 1.80]): ở zoom mặc định (0.86) giữ nguyên 100%, khi zoom xa giữ rõ dòng xoáy quanh tâm
+    for (let i = 0; i < smallOrbitStars.length; i++) {
+      const slot = i % 5;
+      const orbitLod = (slot === 0) ? 1 : smoothRange(view.zoom, 0.25 + slot * 0.10, Math.min(0.85, 0.45 + slot * 0.10));
+      if (orbitLod <= 0.01) continue;
+      drawOrbitStar(smallOrbitStars[i], orbitLod);
     }
 
-    // Lớp hạt sao xoáy hút nhẹ vào hố đen: lấy 3 điểm đầu-giữa-đuôi trên CÙNG quỹ đạo để đuôi thẳng theo hướng bay vào, màu & tốc độ hòa quyện với sao xung quanh
+    // 2) 90 sao quay vòng mở rộng (r ∈ [1.80, 2.55]) đồng trục nối mượt từ vùng quỹ đạo ra không gian tự do
+    for (let i = 0; i < outerOrbitStars.length; i++) {
+      const slot = i % 6;
+      const orbitLod = (slot === 0) ? 1 : smoothRange(view.zoom, 0.25 + slot * 0.085, Math.min(0.84, 0.43 + slot * 0.085));
+      if (orbitLod <= 0.01) continue;
+      const s = outerOrbitStars[i];
+      drawOrbitStar(s, orbitLod * s.edgeFade);
+    }
+
+    // 3) Vùng không gian ngoài (r > 2.15): sao bay hỗn loạn tự do không quỹ đạo, càng ra xa hố đen càng thưa dần (có sàn tối thiểu phủ kín 4 góc)
+    const camCenterU = view.center[0] * camRight[0] + view.center[1] * camRight[1] + view.center[2] * camRight[2];
+    const camCenterV = view.center[0] * camUp[0] + view.center[1] * camUp[1] + view.center[2] * camUp[2];
+    const camDepthNormal = [baseCp * baseSy, baseSp, baseCp * baseCy];
+    const aspectCover = Math.max(1, (camera.width / Math.max(1, camera.focalDim)) / 1.78);
+    const aspectCoverH = Math.max(1, camera.height / Math.max(1, camera.focalDim));
+
+    const starPlaneToWorld = (u, v, dOff) => [
+      camRight[0] * u + camUp[0] * v + camDepthNormal[0] * dOff,
+      camRight[1] * u + camUp[1] * v + camDepthNormal[1] * dOff,
+      camRight[2] * u + camUp[2] * v + camDepthNormal[2] * dOff,
+    ];
+
+    for (let octIdx = 0; octIdx < outerStarOctaves.length; octIdx++) {
+      const oct = outerStarOctaves[octIdx];
+      const octLod = oct.fullZoom > 0 ? smoothRange(view.zoom, oct.minZoom, oct.fullZoom) : 1;
+      if (octLod <= 0.01) continue;
+
+      const effTileW = oct.tileW * aspectCover;
+      const effTileH = oct.tileH * aspectCoverH;
+      const anchorU = camCenterU * oct.parallax;
+      const anchorV = camCenterV * oct.parallax;
+      const baseU = camCenterU * (1 - oct.parallax);
+      const baseV = camCenterV * (1 - oct.parallax);
+      const stars = oct.stars;
+
+      for (let i = 0; i < stars.length; i++) {
+        const s = stars[i];
+        const heading = s.driftAngle + Math.sin(glowTime * s.wanderFreq + s.phase) * 0.42;
+        const ux = Math.cos(heading);
+        const uy = Math.sin(heading) * 0.86;
+        const drift = glowTime * s.driftSpeed;
+        const localU = wrapSigned(s.uNorm * effTileW + Math.cos(s.driftAngle) * drift - anchorU, effTileW);
+        const localV = wrapSigned(s.vNorm * effTileH + Math.sin(s.driftAngle) * 0.86 * drift - anchorV, effTileH);
+        const headU = baseU + anchorU + localU;
+        const headV = baseV + anchorV + localV;
+
+        // Tuyệt đối KHÔNG lọt vào vùng giữa gần hố đen (rHole <= 2.15): vùng giữa chỉ có sao quay theo quỹ đạo
+        const rHole = Math.hypot(headU / WORLD_ELLIPSE_SX, headV / WORLD_ELLIPSE_SY);
+        const outerMask = smoothRange(rHole, 2.15, 2.75);
+        if (outerMask <= 0.01) continue;
+
+        // Càng ra xa hố đen càng thưa dần (giữ sàn tối thiểu ~46% ở mép xa nhất để không để mảng trống)
+        const farNorm = clampVal((rHole - 2.3) / 7.2, 0, 1);
+        const keepCutoff = 1.0 - 0.54 * farNorm;
+        const radialSparse = smoothRange(keepCutoff - s.sparseRoll, -0.06, 0.14);
+        if (radialSparse <= 0.01) continue;
+
+        const rawH = project(starPlaneToWorld(headU, headV, s.depthOffset), camera);
+        if (rawH.x < -36 || rawH.x > camera.width + 36 || rawH.y < -36 || rawH.y > camera.height + 36) continue;
+
+        const tailSpan = s.tailLenWorld * (0.68 + 0.32 * zoomRatio);
+        const midU = headU - ux * tailSpan * 0.5;
+        const midV = headV - uy * tailSpan * 0.5;
+        const tailU = headU - ux * tailSpan;
+        const tailV = headV - uy * tailSpan;
+
+        const rawM = project(starPlaneToWorld(midU, midV, s.depthOffset), camera);
+        const rawT = project(starPlaneToWorld(tailU, tailV, s.depthOffset), camera);
+
+        const farScale = 1 - 0.18 * farNorm;
+        const farAlpha = 1 - 0.22 * farNorm;
+        const tw = 0.68 + 0.32 * Math.sin(glowTime * s.twinkle + s.phase);
+        const alpha = Math.min(1, s.alpha * tw * starVis * octLod * outerMask * radialSparse * zoomLodAlpha * farAlpha);
+        if (alpha <= 0.012) continue;
+        const r = s.size * Math.sqrt(rawH.perspective) * zoomLodScale * farScale;
+        const [cr, cg, cb] = s.rgb;
+
+        const grad = signalCtx.createLinearGradient(rawT.x, rawT.y, rawH.x, rawH.y);
+        grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
+        grad.addColorStop(0.55, `rgba(${cr}, ${cg}, ${cb}, ${(alpha * 0.30).toFixed(3)})`);
+        grad.addColorStop(1, `rgba(255, 255, 255, ${(alpha * 0.80).toFixed(3)})`);
+
+        signalCtx.globalAlpha = 1;
+        signalCtx.strokeStyle = grad;
+        signalCtx.lineWidth = Math.max(0.45, r * 0.82);
+        signalCtx.beginPath();
+        signalCtx.moveTo(rawT.x, rawT.y);
+        signalCtx.quadraticCurveTo(rawM.x, rawM.y, rawH.x, rawH.y);
+        signalCtx.stroke();
+
+        signalCtx.globalAlpha = alpha * (s.tier === 2 ? 0.62 : 0.42);
+        const halo = r * (s.tier === 2 ? 4.0 : 3.0);
+        signalCtx.drawImage(whiteGlow, rawH.x - halo, rawH.y - halo, halo * 2, halo * 2);
+
+        if (s.tier === 2) {
+          const spike = r * (3.4 + 1.6 * tw);
+          signalCtx.globalAlpha = alpha * 0.54;
+          signalCtx.strokeStyle = s.rgbCss;
+          signalCtx.lineWidth = 0.72;
+          signalCtx.beginPath();
+          signalCtx.moveTo(rawH.x - spike, rawH.y);
+          signalCtx.lineTo(rawH.x + spike, rawH.y);
+          signalCtx.moveTo(rawH.x, rawH.y - spike * 0.85);
+          signalCtx.lineTo(rawH.x, rawH.y + spike * 0.85);
+          signalCtx.stroke();
+        }
+
+        signalCtx.globalAlpha = alpha;
+        signalCtx.fillStyle = s.tier === 0 ? s.rgbCss : '#ffffff';
+        signalCtx.beginPath();
+        signalCtx.arc(rawH.x, rawH.y, r, 0, Math.PI * 2);
+        signalCtx.fill();
+      }
+    }
+
     const infallState = (s, p) => {
       const accel = p >= 0 ? Math.pow(p, 1.35) : p * 0.25;
       const radius = s.rStart - (s.rStart - s.rEnd) * accel;
       const angle = s.baseAngle + s.dir * (p * 1.45 + (p >= 0 ? 0.55 * p * p : 0));
       return { radius, angle };
     };
+    const infallZoomAlpha = 0.54 + 0.46 * zoomRatio;
     for (let i = 0; i < infallStars.length; i++) {
       const s = infallStars[i];
+      const infallLod = (i % 4 === 0) ? 1 : smoothRange(view.zoom, 0.25 + (i % 4) * 0.14, 0.44 + (i % 4) * 0.14);
+      if (infallLod <= 0.01) continue;
       const prog = ((glowTime / s.cycleDur + s.phase) % 1 + 1) % 1;
       const pH = infallState(s, prog);
       const rawH = project(orbitStarWorld(s, pH.angle, pH.radius), camera);
       if (rawH.x < -40 || rawH.x > camera.width + 40 || rawH.y < -40 || rawH.y > camera.height + 40) continue;
+
+      const fadeIn = smoothRange(prog, 0.0, 0.16);
+      const fadeOut = 1 - smoothRange(prog, 0.86, 0.995);
+      const tw = 0.72 + 0.28 * Math.sin(glowTime * s.twinkle + s.baseAngle);
+      const alpha = s.alpha * fadeIn * fadeOut * tw * starVis * infallZoomAlpha * infallLod;
+      if (alpha <= 0.01) continue;
 
       const pM = infallState(s, prog - s.tailDt * 0.5);
       const pT = infallState(s, prog - s.tailDt);
       const rawM = project(orbitStarWorld(s, pM.angle, pM.radius), camera);
       const rawT = project(orbitStarWorld(s, pT.angle, pT.radius), camera);
 
-      const fadeIn = smoothRange(prog, 0.0, 0.16);
-      const fadeOut = 1 - smoothRange(prog, 0.86, 0.995);
-      const tw = 0.72 + 0.28 * Math.sin(glowTime * s.twinkle + s.baseAngle);
-      const alpha = s.alpha * fadeIn * fadeOut * tw * starVis;
-      if (alpha <= 0.01) continue;
-
       const [cr, cg, cb] = s.rgb;
-      const r = s.size * Math.sqrt(rawH.perspective);
+      const r = s.size * Math.sqrt(rawH.perspective) * zoomLodScale;
 
       const grad = signalCtx.createLinearGradient(rawT.x, rawT.y, rawH.x, rawH.y);
       grad.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, 0)`);
@@ -895,7 +1203,6 @@ function createBlackHole(container, graph, options = {}) {
       signalCtx.fill();
     }
 
-    // Sao băng chỉ bay chéo từ góc phải trên xuống dưới trái, lóe nhẹ (Bolide) ở giữa đường bay
     const diag = Math.hypot(camera.width, camera.height);
     for (let i = 0; i < shootingStars.length; i++) {
       const m = shootingStars[i];
@@ -962,67 +1269,7 @@ function createBlackHole(container, graph, options = {}) {
 
     signalCtx.globalAlpha = 1;
     signalCtx.globalCompositeOperation = 'source-over';
-    if (lensRenderer && liveCamera) maskShadows(signalCtx, liveCamera, liveVisibility);
-  }
-
-  function drawParticles(camera, visibility, lensed) {
-    if (lensed) return;
-    const {width, height} = camera;
-    const zoomScale = Math.sqrt(view.zoom);
-    ctx.globalCompositeOperation = 'lighter';
-
-    for (const cluster of clusters) {
-      const visible = visibility.get(cluster.name);
-      if (visible === 0) continue;
-      const center = project(spinPos(cluster.center), camera);
-      const dimmed = selected !== null && nodes[selected].region !== cluster.name;
-      const radius = Math.min(width, height) * 0.29 * view.zoom * center.perspective;
-      const ambient = ctx.createRadialGradient(center.x, center.y, 0, center.x, center.y, radius);
-      ambient.addColorStop(0, '#ffffff12');
-      ambient.addColorStop(0.38, '#ffffff06');
-      ambient.addColorStop(1, '#ffffff00');
-      ctx.globalAlpha = visible * (dimmed ? 0.45 : 1) * (0.70 + 0.30 * Math.sin(glowTime * 0.58 + cluster.phase) ** 2);
-      ctx.fillStyle = ambient;
-      ctx.fillRect(center.x - radius, center.y - radius, radius * 2, radius * 2);
-    }
-
-    for (const cluster of clusters) {
-      const visible = visibility.get(cluster.name);
-      if (visible === 0) continue;
-      const dimmed = selected !== null && nodes[selected].region !== cluster.name;
-      const opacity = visible * (dimmed ? 0.44 : 1);
-      const cores = Array.from({length: 5}, () => new Path2D());
-      const highlights = new Path2D();
-      for (const particle of cluster.particles) {
-        const {x, y, perspective} = project(particle.position, camera);
-        const radius = Math.max(0.65, particle.size * perspective * zoomScale);
-        const wave = glowWave(particle.distance, cluster.phase);
-        const halo = radius * (2.8 + wave * 3.5);
-        if (x < -halo || x > width + halo || y < -halo || y > height + halo) continue;
-        ctx.globalAlpha = opacity * (0.20 + wave * 0.75);
-        ctx.drawImage(cluster.sprite, x - halo, y - halo, halo * 2, halo * 2);
-
-        const coreRing = cores[Math.min(4, Math.floor((particle.intensity * 0.55 + wave * 0.45) * 5))];
-        coreRing.moveTo(x + radius, y);
-        coreRing.arc(x, y, radius, 0, 2 * Math.PI);
-        if (radius > 1.25) {
-          const hx = x - radius * 0.25, hy = y - radius * 0.3;
-          highlights.moveTo(hx + radius * 0.30, hy);
-          highlights.arc(hx, hy, radius * 0.30, 0, 2 * Math.PI);
-        }
-      }
-      ctx.fillStyle = '#ffffff';
-      cores.forEach((path, i) => {
-        ctx.globalAlpha = opacity * Math.min(1, 0.53 + i * 0.15);
-        ctx.fill(path);
-      });
-      ctx.fillStyle = '#ffffff';
-      ctx.globalAlpha = opacity * 0.75;
-      ctx.fill(highlights);
-    }
-
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = 'source-over';
+    if (lensRenderer && liveCamera) maskShadows(signalCtx, liveCamera);
   }
 
   function queueDraw() {
@@ -1035,150 +1282,338 @@ function createBlackHole(container, graph, options = {}) {
   }
 
   function positionHubs(camera) {
-    for (const {button, cluster} of hubs) {
-      const point = project(spinPos(cluster.center), camera);
-      button.style.left = Math.min(camera.width - 60, Math.max(60, point.x)) + 'px';
-      button.style.top = Math.min(camera.height - 70, Math.max(70, point.y)) + 'px';
+    for (const { button, cluster } of hubs) {
+      const point = project(ellipseOrbitPos(cluster), camera);
+      button.style.left = point.x + 'px';
+      button.style.top = point.y + 'px';
       button.style.zIndex = Math.round(point.depth * 100 + 100);
-      const radius = lensRadius * Math.min(camera.width, camera.height) * 0.46 * view.zoom * point.perspective;
-      const hitSize = Math.max(44, radius * 2);
-      button.style.setProperty('--shadow-size', 2 * radius + 'px');
-      button.style.setProperty('--hub-hit', hitSize + 'px');
-      button.style.setProperty('--hub-label-y', Math.max(41, hitSize / 2 + radius + 7) + 'px');
     }
   }
 
-  function select(index) {
-    selected = index;
-    hovered = null;
-    hoveredIdea = null;
-    if (index !== null) focusRegion(nodes[index].region, 'select');
-    draw();
-  }
-  function clearSelection() {
-    if (selected === null) return;
-    select(null);
-    onSelect?.(null, {index: null, idea: null, event: null});
+  // ---- Bộ điều khiển Kéo (Pan) & Zoom (Chuột giữa PC + Pinch 2 ngón Mobile) ----
+  function canInteractOverview() {
+    if (region !== null || cameraMove || overlayOpen) return false;
+    const cl = doc.body.classList;
+    if (
+      cl.contains('locked') ||
+      cl.contains('choosing-mode') ||
+      cl.contains('booting-3d') ||
+      cl.contains('lite') ||
+      cl.contains('detail-open') ||
+      cl.contains('kv-modal-open')
+    ) {
+      return false;
+    }
+    return true;
   }
 
-  function pick(event) {
-    if (cameraMove) return null;
-    const rect = canvas.getBoundingClientRect();
-    const x = event.clientX - rect.left, y = event.clientY - rect.top;
-    let best = null;
-    for (const p of projected) {
-      const d = Math.hypot(p.x - x, p.y - y);
-      if (d <= p.radius + 4 && (!best || d < best.d)) best = {d, page: p.i, idea: null};
-    }
-    for (const p of projectedIdeas) {
-      const d = Math.hypot(p.x - x, p.y - y);
-      if (d <= 6 && (!best || d < best.d - 1)) best = {d, page: p.i, idea: p.n};
-    }
-    return best;
-  }
-  function zoom(factor) {
-    if (cameraMove) return;
-    view.zoom = Math.max(0.55, Math.min(3.25, view.zoom * factor));
-    draw();
+  function isIgnoredChromeTarget(target) {
+    if (!target || typeof target.closest !== 'function') return false;
+    return Boolean(
+      target.closest('#top, #subjectFinder, #login, #detailOverlay, .kv-portal-overlay, #back, #liteShell, #toast')
+    );
   }
 
-  on(canvas, 'pointerdown', event => {
-    if (cameraMove || drag || event.button !== 0) return;
-    drag = {id: event.pointerId, x: event.clientX, y: event.clientY, moved: false, hit: pick(event)};
-    canvas.setPointerCapture(event.pointerId);
-  });
-  on(canvas, 'pointermove', event => {
-    if (drag) {
-      if (event.pointerId !== drag.id) return;
-      if (lockCamera) return; // chế độ khóa camera: không cho kéo xoay
-      const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
-      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
-      view.yaw += dx * 0.008;
-      view.pitch += dy * 0.008;
-      Object.assign(drag, {x: event.clientX, y: event.clientY, moved: true});
-      hovered = null;
-      hoveredIdea = null;
-      canvas.classList.add('dragging');
-    } else {
-      const hit = pick(event);
-      hovered = hit?.page ?? null;
-      hoveredIdea = hit?.idea ?? null;
+  function applyZoomAroundPoint(factor, screenX, screenY, immediate = false) {
+    if (!canInteractOverview()) return;
+    const baseZoom = immediate ? view.zoom : targetOverviewZoom;
+    const zMin = getEffectiveMinZoom();
+    const nextZoom = clampVal(baseZoom * factor, zMin, maxOverviewZoom);
+    if (Math.abs(nextZoom - baseZoom) < 0.0001) return;
+
+    const fScale = sceneFocalDim(cachedWidth, cachedHeight) * 0.46;
+    const offX = screenX - cachedWidth * 0.5;
+    const offY = screenY - cachedHeight * 0.5;
+    const baseU = immediate ? panU : targetPanU;
+    const baseV = immediate ? panV : targetPanV;
+
+    const rawU = baseU + offX / (fScale * baseZoom) - offX / (fScale * nextZoom);
+    const rawV = baseV + offY / (fScale * baseZoom) - offY / (fScale * nextZoom);
+    const [clampedU, clampedV] = clampPanPair(rawU, rawV, nextZoom);
+
+    targetOverviewZoom = nextZoom;
+    targetPanU = clampedU;
+    targetPanV = clampedV;
+
+    if (immediate || reducedMotion.matches) {
+      view.zoom = nextZoom;
+      panU = clampedU;
+      panV = clampedV;
+      view.center = panUVToWorld(panU, panV);
     }
     queueDraw();
-  });
-  function endDrag(event) {
-    if (drag?.id !== event.pointerId) return;
-    const clicked = event.type === 'pointerup' && !drag.moved;
-    const hit = drag.hit;
-    drag = null;
-    canvas.classList.remove('dragging');
-    if (!clicked) return;
-    const index = hit?.page ?? null;
-    if (readingPanel) select(index);
-    onSelect?.(index === null ? null : nodes[index], {index, idea: hit?.idea != null ? ideas[hit.idea] : null, event});
   }
-  on(canvas, 'pointerup', endDrag);
-  on(canvas, 'pointercancel', endDrag);
-  on(canvas, 'lostpointercapture', endDrag);
-  on(canvas, 'pointerleave', () => { hovered = null; hoveredIdea = null; draw(); });
-  on(canvas, 'wheel', event => {
-    event.preventDefault();
-    if (lockCamera) return; // chế độ khóa camera: không cho cuộn zoom
-    zoom(Math.exp(-Math.max(-180, Math.min(180, event.deltaY)) * 0.0025));
-  }, {passive: false});
+
+  function zoom(factor) {
+    applyZoomAroundPoint(factor, cachedWidth * 0.5, cachedHeight * 0.5, false);
+  }
+
+  const activePointers = new Map();
+  let gestureMoved = false;
+  let prevSingle = null;
+  let prevPinch = null;
+  let suppressClickUntil = 0;
+
+  function clearGestureState() {
+    activePointers.clear();
+    gestureMoved = false;
+    prevSingle = null;
+    prevPinch = null;
+    container.classList.remove('dragging');
+  }
+
+  function getTwoPointers() {
+    const it = activePointers.values();
+    return [it.next().value, it.next().value];
+  }
+
+  on(doc, 'pointerdown', (event) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    if (!canInteractOverview() || isIgnoredChromeTarget(event.target)) return;
+
+    activePointers.set(event.pointerId, {
+      id: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      x: event.clientX,
+      y: event.clientY,
+    });
+
+    if (activePointers.size === 1) {
+      gestureMoved = false;
+      prevSingle = { x: event.clientX, y: event.clientY };
+      prevPinch = null;
+    } else if (activePointers.size >= 2) {
+      // Bắt đầu chụm/tách 2 ngón (pinch-to-zoom): khóa click ngay để không bấm nhầm môn học
+      gestureMoved = true;
+      suppressClickUntil = performance.now() + 280;
+      container.classList.add('dragging');
+      const [p1, p2] = getTwoPointers();
+      prevPinch = {
+        mx: (p1.x + p2.x) * 0.5,
+        my: (p1.y + p2.y) * 0.5,
+        dist: Math.max(8, Math.hypot(p2.x - p1.x, p2.y - p1.y)),
+      };
+    }
+  });
+
+  on(doc, 'pointermove', (event) => {
+    const rec = activePointers.get(event.pointerId);
+    if (!rec) return;
+    if (!canInteractOverview()) {
+      clearGestureState();
+      return;
+    }
+
+    rec.x = event.clientX;
+    rec.y = event.clientY;
+
+    if (activePointers.size >= 2) {
+      const [p1, p2] = getTwoPointers();
+      const mx = (p1.x + p2.x) * 0.5;
+      const my = (p1.y + p2.y) * 0.5;
+      const dist = Math.max(8, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+
+      if (prevPinch) {
+        const fUnit = Math.max(1, sceneFocalDim(cachedWidth, cachedHeight) * 0.46 * view.zoom);
+        const dmx = mx - prevPinch.mx;
+        const dmy = my - prevPinch.my;
+        let nextU = panU - dmx / fUnit;
+        let nextV = panV - dmy / fUnit;
+
+        const ratio = dist / prevPinch.dist;
+        const nextZoom = clampVal(view.zoom * ratio, getEffectiveMinZoom(), maxOverviewZoom);
+        const fScale = sceneFocalDim(cachedWidth, cachedHeight) * 0.46;
+        const offX = mx - cachedWidth * 0.5;
+        const offY = my - cachedHeight * 0.5;
+        nextU += offX / (fScale * view.zoom) - offX / (fScale * nextZoom);
+        nextV += offY / (fScale * view.zoom) - offY / (fScale * nextZoom);
+
+        const [clampedU, clampedV] = clampPanPair(nextU, nextV, nextZoom);
+        view.zoom = targetOverviewZoom = nextZoom;
+        panU = targetPanU = clampedU;
+        panV = targetPanV = clampedV;
+        view.center = panUVToWorld(panU, panV);
+        suppressClickUntil = performance.now() + 260;
+        queueDraw();
+      }
+      prevPinch = { mx, my, dist };
+      return;
+    }
+
+    // 1 ngón hoặc chuột trái: kiểm tra ngưỡng kéo 6px để phân biệt rõ Bấm chọn vs Kéo Pan (trừ mượt đúng 6px ngưỡng để không mất hành trình vuốt nhanh)
+    if (!gestureMoved) {
+      const distFromStart = Math.hypot(rec.x - rec.startX, rec.y - rec.startY);
+      if (distFromStart < 6) return;
+      gestureMoved = true;
+      const ux = (rec.x - rec.startX) / distFromStart;
+      const uy = (rec.y - rec.startY) / distFromStart;
+      prevSingle = { x: rec.startX + ux * 6, y: rec.startY + uy * 6 };
+      container.classList.add('dragging');
+    }
+
+    if (prevSingle) {
+      const dx = rec.x - prevSingle.x;
+      const dy = rec.y - prevSingle.y;
+      prevSingle = { x: rec.x, y: rec.y };
+      const fUnit = Math.max(1, sceneFocalDim(cachedWidth, cachedHeight) * 0.46 * view.zoom);
+      const [clampedU, clampedV] = clampPanPair(panU - dx / fUnit, panV - dy / fUnit, view.zoom);
+      panU = targetPanU = clampedU;
+      panV = targetPanV = clampedV;
+      view.center = panUVToWorld(panU, panV);
+      suppressClickUntil = performance.now() + 200;
+      queueDraw();
+    }
+  });
+
+  function handlePointerRelease(event) {
+    if (!activePointers.has(event.pointerId)) return;
+    if (gestureMoved) {
+      suppressClickUntil = Math.max(suppressClickUntil, performance.now() + 180);
+    }
+    activePointers.delete(event.pointerId);
+
+    if (activePointers.size === 1) {
+      // Còn 1 ngón chạm sau khi nhấc ngón thứ 2: đặt lại mốc đơn để không bị giật bước nhảy
+      const remaining = activePointers.values().next().value;
+      prevSingle = { x: remaining.x, y: remaining.y };
+      prevPinch = null;
+    } else if (activePointers.size === 0) {
+      gestureMoved = false;
+      prevSingle = null;
+      prevPinch = null;
+      container.classList.remove('dragging');
+    }
+  }
+
+  on(doc, 'pointerup', handlePointerRelease);
+  on(doc, 'pointercancel', handlePointerRelease);
+  on(win, 'blur', clearGestureState);
+
+  // Chặn click phát sinh ngay sau khi vừa kéo pan hoặc pinch 2 ngón trên nút môn / nút khối
+  on(
+    doc,
+    'click',
+    (event) => {
+      if (performance.now() < suppressClickUntil && !isIgnoredChromeTarget(event.target)) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+      }
+    },
+    { capture: true }
+  );
+
+  // Chuột giữa / con lăn trên PC để zoom xa gần
+  on(
+    doc,
+    'wheel',
+    (event) => {
+      if (!canInteractOverview() || isIgnoredChromeTarget(event.target)) return;
+      event.preventDefault();
+      const delta = clampVal(event.deltaY, -180, 180);
+      const factor = Math.exp(-delta * 0.0022);
+      applyZoomAroundPoint(factor, event.clientX, event.clientY, false);
+    },
+    { passive: false }
+  );
+
   on(reducedMotion, 'change', event => {
     glowEnabled = !event.matches;
     lastTick = null;
     onMotionChange?.(glowEnabled);
   });
+
   let mapVisible = true;
   const visibilityWatch = new win.IntersectionObserver(entries => {
     mapVisible = entries[0].isIntersecting;
     lastTick = null;
   });
   visibilityWatch.observe(canvas);
-  const sizeWatch = new win.ResizeObserver(() => draw());
+
+  const sizeWatch = new win.ResizeObserver(() => {
+    refreshBounds();
+    if (!region && !cameraMove) {
+      [targetPanU, targetPanV] = clampPanPair(targetPanU, targetPanV, targetOverviewZoom);
+      [panU, panV] = clampPanPair(panU, panV, view.zoom);
+      view.center = panUVToWorld(panU, panV);
+    } else if (region && !cameraMove && regions[region]) {
+      const c = ellipseOrbitPos(regions[region]);
+      const isShort = cachedHeight < 540;
+      const targetYFrac = isShort ? 0.41 : 0.44;
+      const fUnitDest = Math.max(1, sceneFocalDim(cachedWidth, cachedHeight) * 0.46 * SUBJECT_FOCUS_ZOOM);
+      const offsetV = (cachedHeight * (0.5 - targetYFrac)) / fUnitDest;
+      view.center = [
+        c[0] + camUp[0] * offsetV,
+        c[1] + camUp[1] * offsetV,
+        c[2] + camUp[2] * offsetV,
+      ];
+    }
+    draw();
+  });
   sizeWatch.observe(canvas);
 
-  const fpsMeter = {frames: 0, since: null};
+  const fpsMeter = { frames: 0, since: null };
   function countFrame(now) {
     fpsMeter.frames++;
     fpsMeter.since ??= now;
     if (now - fpsMeter.since < 500) return;
-    onFps?.(Math.round(fpsMeter.frames * 1000 / (now - fpsMeter.since)));
-    fpsMeter.frames = 0; fpsMeter.since = now;
+    onFps?.(Math.round((fpsMeter.frames * 1000) / (now - fpsMeter.since)));
+    fpsMeter.frames = 0;
+    fpsMeter.since = now;
   }
+
   function animate(now) {
     if (destroyed) return;
     countFrame(now);
+
     if (cameraMove) {
-      const {start, duration, origin, destination} = cameraMove;
+      const { start, duration, origin, destination, onDone } = cameraMove;
       const fraction = Math.max(0, Math.min(1, (now - start) / (duration || cameraDuration)));
       cameraMove.fraction = fraction;
       const eased = fraction ** 3 * (10 - 15 * fraction + 6 * fraction ** 2);
       const mix = (from, to) => from + (to - from) * eased;
       view.zoom = mix(origin.zoom, destination.zoom);
-      // Nội suy tâm camera có bù tỉ lệ zoom để vị trí hố đen trên màn hình di chuyển đồng thời 1:1 với môn học ngay từ frame đầu
       const oWeight = (1 - eased) * origin.zoom;
       const dWeight = eased * destination.zoom;
       const invZoom = 1 / Math.max(0.001, view.zoom);
       view.center = origin.center.map((value, axis) => (value * oWeight + destination.center[axis] * dWeight) * invZoom);
       view.yaw = mix(origin.yaw, destination.yaw);
       view.pitch = mix(origin.pitch, destination.pitch);
-      if (fraction === 1) cameraMove = null;
+      if (fraction === 1) {
+        cameraMove = null;
+        onDone?.();
+      }
       if (!glowEnabled || doc.hidden || !mapVisible) queueDraw();
+    } else if (!region) {
+      // Làm mượt quán tính zoom con lăn chuột ở toàn cảnh
+      const zoomDiff = targetOverviewZoom - view.zoom;
+      const panUDiff = targetPanU - panU;
+      const panVDiff = targetPanV - panV;
+      if (Math.abs(zoomDiff) > 0.0002 || Math.abs(panUDiff) > 0.0002 || Math.abs(panVDiff) > 0.0002) {
+        const k = reducedMotion.matches ? 1 : 0.22;
+        view.zoom += zoomDiff * k;
+        panU += panUDiff * k;
+        panV += panVDiff * k;
+        if (Math.abs(targetOverviewZoom - view.zoom) <= 0.0002) view.zoom = targetOverviewZoom;
+        if (Math.abs(targetPanU - panU) <= 0.0002) panU = targetPanU;
+        if (Math.abs(targetPanV - panV) <= 0.0002) panV = targetPanV;
+        view.center = panUVToWorld(panU, panV);
+        if (!glowEnabled || doc.hidden || !mapVisible) queueDraw();
+      }
     }
+
     if (glowEnabled && !doc.hidden && mapVisible) {
       if (lastTick === null) lastTick = now;
       const step = Math.max(0, Math.min(0.1, (now - lastTick) / 1000));
       glowTime += step;
-      const ease = 1 - Math.exp(-step * 4.5); // [PATCH] nghiêng mượt về phía con trỏ
+      const ease = 1 - Math.exp(-step * 4.5);
       tilt.x += (tilt.tx - tilt.x) * ease;
       tilt.y += (tilt.ty - tilt.y) * ease;
-      if (!region && selected === null && !drag && !cameraMove && !overlayOpen) spin += step * .035;
+      if (!region && selected === null && activePointers.size === 0 && !cameraMove && !overlayOpen) {
+        spin += step * 0.035;
+      }
       lastTick = now;
-      // One frame rebuilds moving page positions, hit targets, connection
-      // endpoints, sky, and plasma with the same time value.
       if (!pendingFrame) draw();
     } else {
       lastTick = null;
@@ -1186,47 +1621,71 @@ function createBlackHole(container, graph, options = {}) {
     frameId = win.requestAnimationFrame(animate);
   }
 
+  refreshBounds();
   setGraph(graph);
   releaseSpaceSkyCanvas();
   draw();
   frameId = win.requestAnimationFrame(animate);
 
   return {
-    // New notes, links or groups: keeps the WebGL contexts and camera, swaps the data.
     update(next) {
-      const path = selected === null ? null : nodes[selected]?.path;
+      const wasActiveDeleted = region !== null && (!next.regions || !next.regions[region]);
       setGraph(next);
-      selected = path == null ? null : nodes.findIndex(n => n.path === path);
-      if (selected < 0) selected = null;
-      hovered = null;
-      hoveredIdea = null;
-      if (region !== null && !regions[region]) { region = null; cameraMove = null; Object.assign(view, defaultView); onRegionChange?.(null, 'update'); }
+      if (wasActiveDeleted) {
+        region = null;
+        cameraMove = null;
+        const [cu, cv] = clampPanPair(savedOverview.panU, savedOverview.panV, savedOverview.zoom);
+        panU = targetPanU = cu;
+        panV = targetPanV = cv;
+        view.zoom = targetOverviewZoom = savedOverview.zoom;
+        view.yaw = defaultView.yaw;
+        view.pitch = defaultView.pitch;
+        view.center = panUVToWorld(cu, cv);
+        onRegionChange?.(null, 'update');
+      }
       draw();
     },
-    resize: () => draw(),
+    resize: () => {
+      refreshBounds();
+      draw();
+    },
     resetCamera() {
-      if (region) { clearSelection(); focusRegion(null, 'api'); return; }
-      clearSelection();
-      cameraMove = null;
-      Object.assign(view, defaultView);
+      resetOverview(true);
+    },
+    resetOverview,
+    select: (index) => {
+      selected = index;
+      if (index !== null && nodes[index]) focusRegion(nodes[index].region, 'select');
       draw();
     },
-    select,
     focusRegion: name => focusRegion(name, 'api'),
     zoomBy: zoom,
     flyHome,
-    // [PATCH] nx, ny trong [-1, 1]: vị trí con trỏ so với giữa màn hình
     setTilt(nx, ny) {
+      if (cameraMove) {
+        tilt.tx = 0;
+        tilt.ty = 0;
+        return;
+      }
       tilt.tx = Math.max(-1, Math.min(1, nx)) * tiltRange[0];
       tilt.ty = Math.max(-1, Math.min(1, ny)) * tiltRange[1];
     },
-    setOverlayOpen(open) { overlayOpen = open; draw(); },
-    setMotion(enabled) { glowEnabled = enabled; lastTick = null; },
+    getScaleAudit: () => [...scaleAudit],
+    setOverlayOpen(open) {
+      overlayOpen = open;
+      if (open) clearGestureState();
+      draw();
+    },
+    setMotion(enabled) {
+      glowEnabled = enabled;
+      lastTick = null;
+    },
     hubButton: name => hubs.find(hub => hub.cluster.name === name)?.button,
     get region() { return region; },
     get selected() { return selected; },
     get motion() { return glowEnabled; },
     get moving() { return !!cameraMove; },
+    get zoom() { return view.zoom; },
     destroy() {
       if (destroyed) return;
       destroyed = true;
@@ -1247,7 +1706,7 @@ function createBlackHole(container, graph, options = {}) {
       }
       skyRenderer = lensRenderer = null;
       hubs = [];
-      container.classList.remove('sbbh');
+      container.classList.remove('sbbh', 'dragging');
     },
   };
 }

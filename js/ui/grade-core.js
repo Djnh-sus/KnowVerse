@@ -1,8 +1,8 @@
 /**
  * js/ui/grade-core.js
- * Hiển thị số Khối (12) nằm ngay bên trong bóng đen của Hố đen, luôn hướng thẳng về phía người dùng.
- * Khi bấm vào tâm hố đen: 3 lựa chọn (10 Sắp mở · 11 Sắp mở · 12 Đang mở) bung ra quanh vành chân trời sự kiện
- * bằng hiệu ứng lò xo Apple (xuất phát từ đúng tâm hố đen và thu về lại tâm khi đóng).
+ * Hiển thị số Khối (12) gắn liền với tâm Hố đen:
+ * - Đường kính nút (.core-btn) phủ kín 100% vùng bóng đen thực tế (2.04 * core.r, chạm đúng mép trong vành photon).
+ * - Khi người dùng Pan hoặc Zoom xa gần: nút Khối và cả vòng chọn 10 · 11 · 12 di chuyển & co giãn 1:1 cùng Hố đen.
  */
 (function (global) {
   'use strict';
@@ -14,7 +14,7 @@
       onChangeGrade,
       onLockedGrade,
     } = options;
-    const { springTo, clamp } = global.UIMotion;
+    const { clamp, getUiScale } = global.UIMotion;
 
     let currentGrade = initialGrade;
     let isOpen = false;
@@ -24,7 +24,6 @@
     root.id = 'gradeCore';
     root.className = 'pin';
 
-    // Nút số khối nằm trong tâm hố đen
     const coreBtn = document.createElement('button');
     coreBtn.type = 'button';
     coreBtn.className = 'core-btn';
@@ -42,12 +41,10 @@
 
     coreBtn.append(capEl, numEl);
 
-    // Vòng lựa chọn 10 - 11 - 12 bung quanh chân trời sự kiện
     const picker = document.createElement('div');
     picker.className = 'grade-picker';
     picker.hidden = true;
 
-    // Góc bố trí 3 khối quanh vành trên của hố đen (-145°, -90°, -35°)
     const anglesDeg = [-145, -90, -35];
     const optButtons = grades.map((item, idx) => {
       const btn = document.createElement('button');
@@ -72,7 +69,6 @@
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         if (!item.active) {
-          // Hiệu ứng lắc đàn hồi khi bấm vào khối Sắp mở (10, 11)
           if (global.gsap) {
             global.gsap.fromTo(press, { x: -5 }, { x: 0, duration: 0.42, ease: 'elastic.out(1.4, 0.3)' });
           }
@@ -89,9 +85,11 @@
     root.append(picker, coreBtn);
     layerEl.appendChild(root);
 
-    function targetRingRadius() {
-      const uiScale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui')) || 1;
-      return Math.max(lastRadius * 1.62, 68 * uiScale);
+    function computeOptionMetrics() {
+      const uiScale = getUiScale();
+      const ringR = Math.max(28, lastRadius * 1.95);
+      const optScale = clamp(lastRadius / Math.max(24, 52 * uiScale), 0.28, 1.25);
+      return { ringR, optScale };
     }
 
     function open() {
@@ -101,21 +99,21 @@
       coreBtn.setAttribute('aria-expanded', 'true');
       picker.hidden = false;
 
-      const R = targetRingRadius();
+      const { ringR, optScale } = computeOptionMetrics();
       optButtons.forEach(({ btn, angleRad }, i) => {
-        const tx = Math.cos(angleRad) * R;
-        const ty = Math.sin(angleRad) * R;
+        const tx = Math.cos(angleRad) * ringR;
+        const ty = Math.sin(angleRad) * ringR;
         if (global.gsap) {
           global.gsap.killTweensOf(btn);
           global.gsap.fromTo(
             btn,
-            { xPercent: -50, yPercent: -50, x: 0, y: 0, scale: 0.25, opacity: 0 },
+            { xPercent: -50, yPercent: -50, x: 0, y: 0, scale: 0.2 * optScale, opacity: 0 },
             {
               xPercent: -50,
               yPercent: -50,
               x: tx,
               y: ty,
-              scale: 1,
+              scale: optScale,
               opacity: 1,
               duration: 0.48,
               delay: i * 0.035,
@@ -124,7 +122,7 @@
             }
           );
         } else {
-          btn.style.transform = `translate3d(calc(-50% + ${tx}px), calc(-50% + ${ty}px), 0)`;
+          btn.style.transform = `translate3d(calc(-50% + ${tx}px), calc(-50% + ${ty}px), 0) scale(${optScale})`;
           btn.style.opacity = '1';
         }
       });
@@ -143,10 +141,10 @@
             yPercent: -50,
             x: 0,
             y: 0,
-            scale: 0.25,
+            scale: 0.2,
             opacity: 0,
             duration: 0.28,
-             ease: 'appleSpring',
+            ease: 'appleSpring',
             overwrite: 'auto',
             onComplete: () => {
               if (!isOpen && i === optButtons.length - 1) picker.hidden = true;
@@ -185,7 +183,15 @@
     function updateFrame(frame) {
       const { core, focusProgress = 0, region } = frame;
       const overviewProgress = clamp(1 - focusProgress, 0, 1);
-      const show = overviewProgress > 0.02;
+      const show = overviewProgress > 0.004;
+
+      lastRadius = Math.max(1, core.r);
+      // Nút tâm KHỐI trong suốt hoàn toàn, ôm khít đúng 2.0 * core.r (bóng đen thực tế của hố đen) và co giãn 1:1 theo World
+      const diameter = Math.max(2, core.r * 2.0);
+      root.style.transform = `translate3d(${core.x.toFixed(2)}px, ${core.y.toFixed(2)}px, 0)`;
+      root.classList.toggle('is-small', diameter < 38);
+      coreBtn.style.setProperty('--core-d', `${diameter.toFixed(2)}px`);
+
       layerEl.hidden = !show;
       layerEl.inert = !!region || overviewProgress < 0.85;
       if (!show) {
@@ -193,22 +199,18 @@
         return;
       }
 
-      layerEl.style.opacity = '1';
-      lastRadius = Math.max(26, core.r);
-      const diameter = clamp(core.r * 1.92, 46, 175);
+      layerEl.style.opacity = overviewProgress.toFixed(3);
 
-      root.style.transform = `translate3d(${core.x.toFixed(1)}px, ${core.y.toFixed(1)}px, 0) scale(${overviewProgress.toFixed(3)})`;
-      root.classList.toggle('is-small', diameter < 56);
-      coreBtn.style.setProperty('--core-d', `${diameter.toFixed(1)}px`);
-
-      // Nếu đang mở vòng chọn khối và cửa sổ co giãn, cập nhật bán kính các nút chọn khối
+      // Bám sát theo hố đen ngay cả khi người dùng đang zoom / kéo pan lúc vòng chọn khối đang mở
       if (isOpen && !global.gsap?.isTweening(optButtons[0].btn)) {
-        const R = targetRingRadius();
+        const { ringR, optScale } = computeOptionMetrics();
         for (const { btn, angleRad } of optButtons) {
-          const tx = Math.cos(angleRad) * R;
-          const ty = Math.sin(angleRad) * R;
+          const tx = Math.cos(angleRad) * ringR;
+          const ty = Math.sin(angleRad) * ringR;
           if (global.gsap) {
-            global.gsap.set(btn, { xPercent: -50, yPercent: -50, x: tx, y: ty });
+            global.gsap.set(btn, { xPercent: -50, yPercent: -50, x: tx, y: ty, scale: optScale });
+          } else {
+            btn.style.transform = `translate3d(calc(-50% + ${tx}px), calc(-50% + ${ty}px), 0) scale(${optScale})`;
           }
         }
       }
