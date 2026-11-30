@@ -1,65 +1,96 @@
-# KnowVerse — Knowledge Universe
+# KnowVerse
 
-**KnowVerse** là nền tảng học tập trực tuyến và lưu trữ học liệu dành cho học sinh THPT (**Khối 10 · 11 · 12**), lấy cảm hứng từ vũ trụ tri thức với hai chế độ giao diện hoạt động độc lập: **Không gian 3D (Hố đen)** và **Giao diện Nhẹ (2D)**.
+KnowVerse là nền tảng học tập và chia sẻ học liệu bậc THPT (Khối 10, 11, 12) cho 5 môn Toán, Lý, Hóa, Sinh và Tin. Học sinh có thể tra cứu lý thuyết, làm bài tự luyện và đóng góp tài liệu theo từng môn; giáo viên và người quản lý sẽ kiểm duyệt trước khi bài hiển thị công khai.
 
----
+Bản chạy thử trực tuyến: https://knowverse-rho.vercel.app/
 
-## Giới thiệu
+## Hai chế độ hiển thị
 
-KnowVerse tổ chức kiến thức của 5 môn học trọng tâm bậc THPT (**Toán học, Vật lý, Hóa học, Sinh học, Tin học**) thành các cụm tri thức trực quan. Người dùng có thể tự do khám phá học liệu theo từng khối lớp, tra cứu nhanh công thức, chuyên đề, bài tập hoặc đóng góp tài liệu lên hệ thống.
+Sau khi đăng nhập, hệ thống hỏi người dùng chọn một trong hai giao diện rồi ghi nhớ cho suốt phiên đó. Khi cần, bạn có thể đổi qua lại trong mục Cài đặt mà không phải đăng nhập lại.
 
-Ngay sau khi đăng nhập, người dùng có thể lựa chọn trải nghiệm phù hợp với thiết bị của mình và chuyển đổi qua lại bất kỳ lúc nào trong phần **Cài đặt**:
+- Không gian 3D (Hố đen) dựng bằng WebGL2 và Canvas 2D. Tâm hố đen dùng để chọn khối lớp (hoặc hiện tên lớp khi chuyển sang phạm vi Lớp), xung quanh là 5 cụm môn học quay theo quỹ đạo elip. Người dùng có thể kéo di chuyển, thu phóng và dùng bảng tìm nhanh môn học ở góc trái trên.
+- Giao diện Nhẹ (2D) dùng bố cục thẻ phẳng, tải riêng phần CSS và JavaScript nhẹ hơn và không khởi tạo WebGL để chạy ổn trên máy cấu hình thấp. Trong phần Cài đặt có nút chọn mức chuyển động Đầy đủ hoặc Nhanh.
 
-- **Không gian 3D (Hố đen):** Mô phỏng vũ trụ 3D thời gian thực bằng WebGL2 & Canvas 2D với hố đen trung tâm (chọn Khối 10 · 11 · 12), đĩa bồi tụ, thấu kính hấp dẫn, bầu trời Ngân Hà và 5 hệ sao môn học quay quanh quỹ đạo.
-- **Giao diện Nhẹ (2D):** Giao diện 2D hiện đại, gọn nhẹ, tối ưu tốc độ phản hồi và tiết kiệm tài nguyên phần cứng với chủ đề màu neon riêng biệt cho từng môn học.
+Tài nguyên của hai chế độ được `js/portal.js` nạp theo lựa chọn nên Giao diện Nhẹ không phải gánh mã nguồn 3D.
 
----
+## Hiện đã có gì
 
-## Tính năng nổi bật
+- Đăng nhập bằng Google OAuth (PKCE) hoặc Email và mật khẩu qua Supabase Auth. Tài khoản đăng nhập lần đầu bằng Google phải chọn tên hiển thị và đặt thêm mật khẩu.
+- Gửi email xác nhận đăng ký và đặt lại mật khẩu bằng tiếng Việt qua SMTP (cách thiết lập nằm trong `supabase/AUTH_SETUP.md`).
+- Khung giao diện đầy đủ cho cả Không gian 3D và Giao diện Nhẹ trên máy tính lẫn điện thoại, gồm màn hình tổng quan 5 môn, màn hình phân hệ (Lý thuyết, Tự luyện, Tóm tắt và công thức), bảng danh sách chi tiết, hồ sơ tài khoản và cài đặt.
+- Bộ chọn phạm vi xem theo Chung, Trường và Lớp trên cả hai giao diện, tự đồng bộ giữa 3D và Giao diện Nhẹ qua `localStorage`. Khi chọn phạm vi Lớp, chọn khối sẽ tạm tắt và hiển thị tên lớp. Phần này hiện dùng dữ liệu mẫu để kiểm thử giao diện trước khi nối bảng dữ liệu mới.
+- Cơ sở dữ liệu lõi trên Supabase đã tạo 15 bảng, phân quyền RLS và khởi tạo sẵn 5 môn cho 3 khối (chi tiết lịch sử áp dụng nằm trong `supabase/MIGRATIONS.md`).
 
-- **Hệ thống học liệu theo Khối & Môn:**
-  - Hỗ trợ 3 khối lớp (**Khối 10, Khối 11, Khối 12**) và 5 môn học (**Toán, Lý, Hóa, Sinh, Tin**).
-  - Mỗi môn học được chia thành các phân hệ trực quan (chuyên đề lý thuyết, công thức trọng tâm, bài tập vận dụng, đề ôn luyện và tài liệu tham khảo).
-- **Hai chế độ hiển thị tách biệt tài nguyên:**
-  - Cơ chế nạp động (`portal.js`) chỉ tải CSS/JS của chế độ mà người dùng đã chọn, đảm bảo Giao diện Nhẹ không phải gánh tài nguyên WebGL 3D và tự động ghi nhớ chế độ hiển thị trong suốt phiên đăng nhập.
-- **Tương tác & Chuyển động mượt mà:**
-  - Chuyển cảnh camera 3D có chiều sâu khi đi từ toàn cảnh vũ trụ vào từng hệ sao môn học.
-  - Hoạt ảnh giao diện chuẩn xác với **GSAP**, **CustomEase**, **GSAP Flip** kết hợp cuộn mượt **Lenis**.
-- **Tài khoản & Đóng góp học liệu:**
-  - Hỗ trợ đăng ký/đăng nhập qua Email & Mật khẩu hoặc Google OAuth (đồng bộ mật khẩu ngay lần đầu đăng nhập Google).
-  - Xác nhận email khi đăng ký và Quên mật khẩu qua thư (SMTP tùy chỉnh, link mở được cả ở thiết bị khác). Cách cấu hình: `supabase/AUTH_SETUP.md`.
-  - Quản lý hồ sơ cá nhân, vai trò người dùng và danh sách bài đăng đóng góp thông qua nền tảng **Supabase**.
+## Đang phát triển
 
----
+Các phần dưới đây đã có thiết kế dữ liệu hoặc điểm chờ trong giao diện và đang được triển khai tiếp:
 
-## Công nghệ sử dụng
+- Đổ danh sách bài học và bài đóng góp thật từ Supabase lên giao diện theo đúng khối và phạm vi đang chọn.
+- Trang đọc bài có mục lục tự động, hỗ trợ hình ảnh và công thức Toán, Lý (phân số, căn, tích phân, mũ và chỉ số dưới).
+- Trình soạn thảo kết hợp giữa soạn trực quan và Markdown để người dùng tự chỉnh bài trước khi gửi duyệt; hỗ trợ nhập từ `.md`, `.json`, `.docx`, `.html` hoặc dán văn bản (bỏ `.txt` và `.pdf`), kèm bộ quét lỗi dữ liệu và bước chuyển đổi sang `.json` bằng khung prompt thủ công hoặc Gemini phía máy chủ.
+- Hệ thống tự luyện cho phép chọn một bộ đề cụ thể hoặc trộn ngẫu nhiên từ ngân hàng câu hỏi của bài, lưu lịch sử làm bài và tổng hợp câu sai để ôn lại.
+- Mở rộng cơ sở dữ liệu và trang quản lý cho mô hình Trường, Lớp, giáo viên quản lý trường, người quản lý môn và giáo viên lớp; bổ sung mục Bài tập lớp, duyệt bài trên web hoặc qua liên kết trong email, chấm điểm 1 đến 5 sao cho bản đóng góp và mục phản hồi trong Cài đặt.
 
-| Thành phần | Công nghệ |
+## Công nghệ
+
+| Phần | Sử dụng |
 |---|---|
-| **Giao diện & Đồ họa** | HTML5, CSS3, Vanilla JavaScript (ES6+), WebGL2 & GLSL Shaders, Canvas 2D |
-| **Hoạt ảnh & Cuộn trang** | GSAP (`gsap.min.js`, `CustomEase`, `Flip`, `ScrollTrigger`, `Draggable`), Lenis Smooth Scroll |
-| **Backend & Xác thực** | Supabase (`@supabase/supabase-js`: Auth, PostgreSQL RLS, Storage) |
-| **Công cụ Build** | Vite |
+| Giao diện và đồ họa | HTML5, CSS3, Vanilla JavaScript, WebGL2 (GLSL), Canvas 2D |
+| Chuyển động và cuộn trang | GSAP (`gsap.min.js`, `CustomEase`, `Draggable`, `InertiaPlugin`, `ScrollTrigger`), Lenis |
+| Backend và xác thực | Supabase (`@supabase/supabase-js`: Auth, PostgreSQL RLS, Storage) |
+| Đóng gói và triển khai | Vite, Vercel |
 
----
+Thư mục `js/`, `styles/` và `vendor/` giữ dạng classic script và được `vite.config.js` chép nguyên vào `dist/` khi build. Phần kết nối Supabase nằm ở `src/main.js` dưới dạng ES module.
+
+## Chạy thử trên máy
+
+Yêu cầu máy đã cài Node.js (khuyến nghị bản LTS).
+
+1. Cài các gói phụ thuộc:
+
+```bash
+npm install
+```
+
+2. Sao chép `.env.example` thành `.env.local` rồi điền khóa của dự án Supabase:
+
+```env
+VITE_SUPABASE_URL=https://<project-ref>.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=<publishable-key>
+
+# Chỉ dùng phía máy chủ (Edge Function / serverless), không thêm tiền tố VITE_
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.8-flash
+```
+
+3. Khởi chạy máy chủ phát triển hoặc build bản phát hành:
+
+```bash
+npm run dev
+npm run build
+npm run preview
+```
+
+Khi cần xem nhanh phần giao diện mẫu không qua đăng nhập Supabase, bạn có thể mở trực tiếp `index.html` bằng trình duyệt. Để dùng đăng nhập thật, xác nhận email và dữ liệu từ Supabase, hãy chạy qua `npm run dev`.
 
 ## Cấu trúc thư mục
 
 ```text
 KnowVerse/
-├── index.html              # Khung giao diện hợp nhất (Màn hình đăng nhập, Khung 3D, Giao diện Nhẹ 2D)
-├── vite.config.js          # Cấu hình đóng gói Vite
-├── package.json            # Khai báo thư viện và script dự án
+├── index.html          Khung HTML dùng chung cho đăng nhập, chế độ 3D và Giao diện Nhẹ
+├── package.json        Khai báo thư viện và lệnh npm
+├── vite.config.js      Cấu hình build Vite và chép nguyên js/, styles/, vendor/ sang dist/
+├── .env.example        Mẫu biến môi trường cần khai báo vào .env.local
 ├── src/
-│   └── main.js             # Kết nối xác thực & dữ liệu người dùng với Supabase
+│   └── main.js         Xác thực Supabase (Google OAuth, Email/mật khẩu, hồ sơ profiles)
 ├── js/
-│   ├── portal.js           # Điều phối đăng nhập, chọn/chuyển đổi giao diện (3D ↔ 2D), hồ sơ & cài đặt
-│   ├── subjects-data.js    # Dữ liệu khối lớp, môn học và cấu trúc phân mục dùng chung
-│   ├── app.js              # Điều phối trạng thái và tương tác ở chế độ Không gian 3D
-│   ├── engine/             # Lõi đồ họa 3D (bầu trời sao, đĩa bồi tụ, thấu kính hấp dẫn, hố đen)
-│   ├── ui/                 # Các thành phần giao diện bám tọa độ 3D (hubs, chọn khối, hệ sao môn, modal)
-│   └── lite/               # Toàn bộ logic, chủ đề màu và biểu tượng của Giao diện Nhẹ 2D
-├── styles/                 # Hệ thống stylesheet tách riêng cho khung chung, chế độ 3D và Giao diện Nhẹ
-├── vendor/                 # Các thư viện hoạt ảnh đóng gói sẵn (GSAP, CustomEase, Flip, Lenis...)
-└── supabase/               # Cơ sở dữ liệu (schema.sql, seed.sql, migrations) và cấu hình gửi thư (AUTH_SETUP.md, email-templates/)
+│   ├── portal.js       Điều phối đăng nhập, chọn/đổi chế độ 3D và Nhẹ, hồ sơ, cài đặt
+│   ├── subjects-data.js Dữ liệu khối, môn, phân hệ và bộ hook cập nhật môn động
+│   ├── app.js          Điều phối trạng thái ở chế độ Không gian 3D
+│   ├── engine/         Lõi 3D WebGL2 và Canvas 2D (sky, accretion, lens, blackhole)
+│   ├── ui/             Các lớp UI bám tọa độ 3D (hubs, grade-core, subject-finder, subject-system, panel, detail-modal)
+│   └── lite/           Toàn bộ logic, màu chủ đề và icon của Giao diện Nhẹ 2D
+├── styles/             Stylesheet tách riêng cho nền chung, portal, 3D và Giao diện Nhẹ
+├── vendor/             Các thư viện chuyển động đóng gói sẵn (GSAP, Lenis)
+└── supabase/           Hợp đồng dữ liệu (schema.sql, seed.sql, MIGRATIONS.md) và hướng dẫn email (AUTH_SETUP.md, email-templates/)
 ```
