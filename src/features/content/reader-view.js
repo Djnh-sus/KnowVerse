@@ -1,0 +1,984 @@
+// src/features/content/reader-view.js — Màn Đọc bài (kiến thức, tóm tắt, file HTML artifact, bài đăng lớp) + Chấm sao + Báo lỗi + Hồ sơ tác giả.
+import { getMe } from '../../app/session.js';
+import { translateError } from '../../app/errors.js';
+import { isMissingSchemaError } from '../../app/capabilities.js';
+import { buildSubjectPageVars } from '../../app/subject-backdrop.js';
+import { buildContentRoutePath } from '../../app/content-router.js';
+import { renderDoc, renderArtifact, resolveStorageSignedUrl } from '../editor/doc.js';
+import { recordLocalView, isLocalFavorite, checkFavoriteStatus, toggleFavoriteContribution } from './history-store.js';
+import { h, clearEl, formatDate, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
+import { openOverlay, openConfirmDialog, attachScopedLenis } from '../../ui/modal.js';
+import { showToast } from '../../ui/toast.js';
+
+export function buildSubjectAccentVars(subjectName) {
+  return buildSubjectPageVars(subjectName);
+}
+
+export async function openPublicProfileCard(userId, fallbackName = 'Thành viên') {
+  if (!userId || !window.KV_SB) return;
+  const sb = window.KV_SB;
+
+  openOverlay({
+    title: 'Hồ sơ thành viên',
+    size: 'narrow',
+    renderBody(body) {
+      body.appendChild(renderStateBox('loading', 'Đang tải hồ sơ...'));
+
+      (async () => {
+        let card = null;
+        const rpcRes = await sb.rpc('profile_card', { p_user: userId });
+        if (!rpcRes.error && rpcRes.data) {
+          card = rpcRes.data;
+        } else if (isMissingSchemaError(rpcRes.error)) {
+          const pRes = await sb
+            .from('profiles')
+            .select('id, display_name, avatar_path, role, created_at')
+            .eq('id', userId)
+            .maybeSingle();
+          if (pRes.data) {
+            card = {
+              user_id: pRes.data.id,
+              display_name: pRes.data.display_name,
+              avatar_path: pRes.data.avatar_path,
+              bio: null,
+              is_teacher: false,
+              joined_at: pRes.data.created_at,
+              approved_posts: 0,
+              avg_rating: null,
+              school_name: null,
+            };
+          }
+        }
+
+        clearEl(body);
+        if (!card) {
+          body.appendChild(renderStateBox('error', 'Không tìm thấy hồ sơ người dùng này.'));
+          return;
+        }
+
+        const name = card.display_name || fallbackName;
+        const initialChar = (Array.from(String(name).trim())[0] || 'B').toUpperCase();
+        const avatarBox = h('div', { className: 'kv-profile-avatar' }, initialChar);
+        if (card.avatar_path) {
+          const mountAvt = (url) => {
+            const img = h('img', {
+              src: url,
+              alt: name,
+              style: { width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' },
+            });
+            img.onerror = () => {
+              avatarBox.replaceChildren();
+              avatarBox.textContent = initialChar;
+            };
+            avatarBox.replaceChildren(img);
+          };
+          const syncUrl = window.KV_PROFILE?.getCachedAvatarUrlSync?.(card.avatar_path);
+          if (syncUrl) {
+            mountAvt(syncUrl);
+          } else {
+            const resolver = window.KV_PROFILE?.resolveAvatarUrl
+              ? window.KV_PROFILE.resolveAvatarUrl(card.avatar_path)
+              : resolveStorageSignedUrl('avatars', card.avatar_path);
+            Promise.resolve(resolver)
+              .then((url) => {
+                if (url && avatarBox.isConnected) mountAvt(url);
+              })
+              .catch(() => {});
+          }
+        }
+
+        const pills = [];
+        const roleBadges = Array.isArray(card.role_badges) ? card.role_badges : [];
+        if (roleBadges.length > 0) {
+          roleBadges.forEach((b) => {
+            if (b?.label) {
+              pills.push(
+                h('span', { className: 'kv-role-chip', dataset: { roleKind: b.kind || '' } }, b.label)
+              );
+            }
+          });
+        } else {
+          if (card.is_teacher) {
+            pills.push(
+              h(
+                'span',
+                { className: 'kv-role-chip', dataset: { roleKind: 'teacher' } },
+                card.school_name ? `Giáo viên · ${card.school_name}` : 'Giáo viên'
+              )
+            );
+          }
+          if (card.school_name) pills.push(h('span', { className: 'kv-chip' }, card.school_name));
+        }
+        pills.push(h('span', { className: 'kv-chip' }, `Tham gia: ${formatDate(card.joined_at)}`));
+
+        const statsRow = h(
+          'div',
+          { className: 'kv-stat-grid', style: { marginTop: '14px' } },
+          h(
+            'div',
+            { className: 'kv-stat-box' },
+            h('span', { className: 'kv-stat-val' }, String(card.approved_posts ?? 0)),
+            h('span', { className: 'kv-stat-lbl' }, 'Bài đã duyệt')
+          ),
+          h(
+            'div',
+            { className: 'kv-stat-box' },
+            h('span', { className: 'kv-stat-val' }, card.avg_rating != null ? `★ ${Number(card.avg_rating).toFixed(1)}` : 'Chưa có'),
+            h('span', { className: 'kv-stat-lbl' }, 'Sao trung bình')
+          )
+        );
+
+        await swapLoadingToContent(body, () => {
+          body.append(
+            h(
+              'div',
+              { className: 'kv-profile-card', style: { marginBottom: '0' } },
+              avatarBox,
+              h(
+                'div',
+                { className: 'kv-profile-info' },
+                h('h3', { className: 'kv-profile-name' }, name),
+                card.bio
+                  ? h('p', { className: 'kv-app-desc', style: { marginBottom: '8px' } }, card.bio)
+                  : h('p', { className: 'kv-app-meta', style: { marginBottom: '8px' } }, 'Chưa có giới thiệu.'),
+                h('div', { className: 'kv-pill-row' }, pills)
+              )
+            ),
+            statsRow
+          );
+        });
+      })();
+    },
+  });
+}
+
+export function openReportContributionDialog({ contributionId = null, questionId = null, title = '' }) {
+  const me = getMe();
+  const sb = window.KV_SB;
+  if (!me?.id || !sb) {
+    showToast('Bạn cần đăng nhập.');
+    return;
+  }
+
+  openConfirmDialog({
+    title: questionId ? 'Báo lỗi câu hỏi' : 'Báo lỗi / báo cáo bài viết',
+    message: title ? `Nội dung: ${title}` : 'Mô tả ngắn gọn lỗi kiến thức, công thức hỏng hoặc nội dung không phù hợp (1–1000 ký tự).',
+    confirmText: 'Gửi báo cáo',
+    inputLabel: 'Lý do báo lỗi',
+    inputPlaceholder: 'Ví dụ: Công thức ở mục 2 sai dấu, đáp án câu 3 bị nhầm...',
+    inputRequired: true,
+    async onConfirm(reason) {
+      const clean = String(reason || '').trim().slice(0, 1000);
+      const payload = {
+        reporter_id: me.id,
+        reason: clean,
+        contribution_id: questionId ? null : contributionId,
+        question_id: questionId || null,
+      };
+      const { error } = await sb.from('reports').insert(payload);
+      if (error) {
+        throw new Error(translateError(error));
+      }
+      showToast('Đã gửi báo lỗi. Cảm ơn bạn!');
+      return true;
+    },
+  });
+}
+
+function canModerateContribution(me, meta) {
+  if (!me || !meta) return false;
+  if (me.isAdmin) return true;
+  if (meta.visibility === 'private') return false;
+
+  const scope = meta.scope || 'public';
+  const schoolId = meta.school_id || null;
+  const classId = meta.class_id || null;
+  const subjectId = meta.subject_id || meta.lessons?.subject_id || null;
+
+  if (scope === 'school' || scope === 'class') {
+    if (schoolId && me.managedSchoolIds?.includes(schoolId)) return true;
+    if (
+      schoolId &&
+      subjectId &&
+      me.schoolSubjectEntries?.some((e) => e.school_id === schoolId && e.subject_id === subjectId)
+    ) {
+      return true;
+    }
+  }
+  if (scope === 'class' && classId && Array.isArray(me.classes)) {
+    if (me.classes.some((c) => c.class_id === classId && c.my_role === 'homeroom')) return true;
+    if (
+      subjectId &&
+      me.classes.some((c) => c.class_id === classId && c.my_role === 'subject_teacher' && c.subject_id === subjectId)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function createArtifactLoadingVeil(parentEl) {
+  const mountedAt = Date.now();
+  const veilEl = h(
+    'div',
+    { className: 'kv-artifact-veil' },
+    renderStateBox('loading', 'Đang tải trang tương tác...')
+  );
+  parentEl?.appendChild(veilEl);
+
+  let settled = false;
+  let safetyTimer = 0;
+  let holdTimer = 0;
+  let removeTimer = 0;
+  let raf1 = 0;
+  let raf2 = 0;
+
+  const clearTimers = () => {
+    clearTimeout(safetyTimer);
+    clearTimeout(holdTimer);
+    clearTimeout(removeTimer);
+    if (raf1) cancelAnimationFrame(raf1);
+    if (raf2) cancelAnimationFrame(raf2);
+    safetyTimer = 0;
+    holdTimer = 0;
+    removeTimer = 0;
+    raf1 = 0;
+    raf2 = 0;
+  };
+
+  const fadeOutNow = () => {
+    if (settled) return;
+    settled = true;
+    clearTimers();
+    if (!veilEl.isConnected) return;
+    veilEl.classList.add('is-out');
+    removeTimer = setTimeout(() => {
+      veilEl.remove();
+    }, 360);
+  };
+
+  return {
+    armSafetyTimeout(ms = 4500) {
+      clearTimeout(safetyTimer);
+      safetyTimer = setTimeout(fadeOutNow, ms);
+    },
+    reveal() {
+      if (settled) return;
+      clearTimeout(safetyTimer);
+      const waitHold = Math.max(0, 290 - (Date.now() - mountedAt));
+      holdTimer = setTimeout(() => {
+        raf1 = requestAnimationFrame(() => {
+          raf2 = requestAnimationFrame(fadeOutNow);
+        });
+      }, waitHold);
+    },
+    destroy() {
+      settled = true;
+      clearTimers();
+      veilEl.remove();
+    },
+  };
+}
+
+function buildArtifactFloatBar(modal) {
+  const barEl = h(
+    'div',
+    { className: 'kv-artifact-float-bar', hidden: true },
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'kv-app-btn is-ghost is-sm',
+        onClick: () => modal.requestClose(),
+      },
+      '← Quay lại'
+    ),
+    h(
+      'button',
+      {
+        type: 'button',
+        className: 'kv-app-btn is-ghost is-sm',
+        onClick: () => {
+          modal.panel.classList.remove('is-bar-hidden');
+          barEl.hidden = true;
+        },
+      },
+      'Hiện thanh'
+    )
+  );
+  return barEl;
+}
+
+export function openContributionReader(cardInfo, context = {}) {
+  const sb = window.KV_SB;
+  const me = getMe();
+  if (!sb) return;
+
+  const {
+    subjectId = cardInfo.subject_id || null,
+    subjectName = '',
+    lessonTitle = '',
+    kind = cardInfo.kind || 'knowledge',
+    onRated = null,
+    onModerated = null,
+  } = context;
+
+  const contributionId = cardInfo.contribution_id || cardInfo.contributionId;
+  const initialRevisionId = cardInfo.revision_id || cardInfo.revisionId;
+  const initialIsArtifact = kind === 'artifact';
+
+  openOverlay({
+    title: cardInfo.title || 'Đọc bài',
+    subtitle: [subjectName, lessonTitle].filter(Boolean).join(' · '),
+    size: 'page',
+    subjectPill: subjectName,
+    routePath: buildContentRoutePath('contribution', contributionId),
+    accentVars: buildSubjectAccentVars(subjectName),
+    renderBody(body, modal) {
+      const stage = h('div', { className: 'kv-manage-stage kv-reader-stage' });
+      const scrollWrap = h('div', { className: 'kv-manage-scroll', 'data-lenis-prevent': '' });
+      const host = h('div', { className: 'kv-reader-host' });
+      scrollWrap.appendChild(host);
+      stage.appendChild(scrollWrap);
+      body.appendChild(stage);
+
+      let artifactVeil = null;
+      if (initialIsArtifact) {
+        modal.setArtifactFullscreen(true);
+        artifactVeil = createArtifactLoadingVeil(modal.overlay);
+        artifactVeil.armSafetyTimeout(5500);
+      } else {
+        host.appendChild(renderStateBox('loading', 'Đang mở nội dung bài...'));
+      }
+
+      let lenisCtrl = null;
+      let artifactCleanup = null;
+      let floatBarEl = null;
+
+      modal.onCleanup(() => {
+        lenisCtrl?.destroy?.();
+        artifactCleanup?.();
+        artifactVeil?.destroy?.();
+        floatBarEl?.remove?.();
+      });
+
+      (async () => {
+        try {
+          let revId = initialRevisionId;
+          let authorId = cardInfo.author_id || cardInfo.authorId || null;
+          let actualKind = kind;
+          let contribMeta = null;
+          let rev = null;
+
+          const fetchContribMeta = async () => {
+            if (!contributionId) return null;
+            let res = await sb
+              .from('contributions')
+              .select('id, subject_id, author_id, kind, scope, school_id, class_id, visibility, state, published_revision_id, lessons(subject_id)')
+              .eq('id', contributionId)
+              .maybeSingle();
+            if (res.error && isMissingSchemaError(res.error)) {
+              res = await sb
+                .from('contributions')
+                .select('id, author_id, kind, published_revision_id')
+                .eq('id', contributionId)
+                .maybeSingle();
+            }
+            return res.data || null;
+          };
+
+          if (revId) {
+            const [revRes, cData] = await Promise.all([
+              sb
+                .from('revisions')
+                .select('id, contribution_id, title, body, reviewed_at')
+                .eq('id', revId)
+                .maybeSingle(),
+              fetchContribMeta(),
+            ]);
+            if (revRes.error || !revRes.data) throw revRes.error || new Error('not_found');
+            rev = revRes.data;
+            contribMeta = cData;
+            if (cData) {
+              authorId = authorId || cData.author_id || null;
+              actualKind = cData.kind || actualKind;
+            }
+          } else {
+            contribMeta = await fetchContribMeta();
+            if (contribMeta) {
+              revId = contribMeta.published_revision_id;
+              authorId = authorId || contribMeta.author_id || null;
+              actualKind = contribMeta.kind || actualKind;
+            }
+            if (!revId) {
+              artifactVeil?.destroy?.();
+              artifactVeil = null;
+              modal.setArtifactFullscreen(false);
+              clearEl(host);
+              host.appendChild(renderStateBox('error', 'Bài này hiện chưa có phiên bản công khai.'));
+              return;
+            }
+            const { data: revData, error: revErr } = await sb
+              .from('revisions')
+              .select('id, contribution_id, title, body, reviewed_at')
+              .eq('id', revId)
+              .maybeSingle();
+            if (revErr || !revData) throw revErr || new Error('not_found');
+            rev = revData;
+          }
+
+          modal.setTitle(rev.title || cardInfo.title || 'Bài học', [subjectName, lessonTitle].filter(Boolean).join(' · '));
+
+          // Ghi nhận 1 lượt xem (server tự bỏ qua nếu tác giả tự mở)
+          if (contributionId) {
+            Promise.resolve(sb.rpc('record_view', { p_contribution: contributionId })).catch(() => {});
+            recordLocalView({
+              contributionId,
+              revisionId: rev.id,
+              title: rev.title,
+              kind: actualKind,
+              subjectName,
+              lessonTitle,
+              authorName: cardInfo.author_name || '',
+            });
+          }
+
+          // Thanh thông tin tác giả + thao tác Yêu thích / Báo lỗi / Kiểm duyệt theo ma trận 2.4
+          const authorName = cardInfo.author_name || 'Ẩn danh';
+          const authorBtn = authorId
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'kv-author-link',
+                  onClick: () => openPublicProfileCard(authorId, authorName),
+                },
+                `Tác giả: ${authorName}`
+              )
+            : h('span', { className: 'kv-app-meta' }, `Tác giả: ${authorName}`);
+
+          let favState = isLocalFavorite(contributionId);
+          const favBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: `kv-app-btn is-ghost is-sm${favState ? ' is-fav-on' : ''}`,
+              onClick: async () => {
+                favBtn.disabled = true;
+                try {
+                  favState = await toggleFavoriteContribution({
+                    contributionId,
+                    revisionId: rev.id,
+                    title: rev.title,
+                    kind: actualKind,
+                    subjectName,
+                    lessonTitle,
+                  });
+                  favBtn.classList.toggle('is-fav-on', favState);
+                  favBtn.textContent = favState ? '★ Đã yêu thích' : '☆ Yêu thích';
+                  showToast(favState ? 'Đã lưu vào mục Yêu thích' : 'Đã bỏ khỏi Yêu thích');
+                } finally {
+                  favBtn.disabled = false;
+                }
+              },
+            },
+            favState ? '★ Đã yêu thích' : '☆ Yêu thích'
+          );
+
+          if (contributionId) {
+            checkFavoriteStatus(contributionId)
+              .then((on) => {
+                favState = Boolean(on);
+                if (favBtn.isConnected) {
+                  favBtn.classList.toggle('is-fav-on', favState);
+                  favBtn.textContent = favState ? '★ Đã yêu thích' : '☆ Yêu thích';
+                }
+              })
+              .catch(() => {});
+          }
+
+          const reportBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: 'kv-app-btn is-ghost is-sm',
+              onClick: () => openReportContributionDialog({ contributionId, title: rev.title }),
+            },
+            'Báo lỗi'
+          );
+
+          const isOwnPost = Boolean(me?.id && authorId && me.id === authorId);
+          const canMod =
+            Boolean(contributionId && contribMeta && !isOwnPost) &&
+            canModerateContribution(me, {
+              ...contribMeta,
+              subject_id: subjectId || contribMeta.subject_id || contribMeta.lessons?.subject_id || null,
+            });
+
+          const modHideBtn = canMod
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'kv-app-btn is-ghost is-sm',
+                  onClick: () => {
+                    const nextHidden = contribMeta.state !== 'hidden';
+                    openConfirmDialog({
+                      title: nextHidden ? 'Ẩn bài viết này?' : 'Hiện lại bài viết này?',
+                      message: nextHidden
+                        ? `Ẩn "${rev.title || 'bài viết này'}" khỏi danh sách hiển thị?`
+                        : `Hiện lại "${rev.title || 'bài viết này'}" cho người học?`,
+                      confirmText: nextHidden ? 'Ẩn bài' : 'Hiện lại',
+                      danger: nextHidden,
+                      onConfirm: async () => {
+                        const { error: sErr } = await sb.rpc('set_contribution_state', {
+                          p_contribution: contributionId,
+                          p_state: nextHidden ? 'hidden' : 'active',
+                        });
+                        if (sErr) {
+                          showToast(translateError(sErr));
+                          return false;
+                        }
+                        showToast(nextHidden ? 'Đã ẩn bài viết.' : 'Đã hiện lại bài viết.');
+                        onModerated?.();
+                        modal.close();
+                        return true;
+                      },
+                    });
+                  },
+                },
+                contribMeta.state === 'hidden' ? 'Hiện lại' : 'Ẩn bài'
+              )
+            : null;
+
+          const modDelBtn = canMod
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'kv-app-btn is-danger is-sm',
+                  onClick: () => {
+                    openConfirmDialog({
+                      title: 'Xóa bài viết này?',
+                      message: `Xóa "${rev.title || 'bài viết này'}" khỏi phạm vi quản lý? Thao tác không thể hoàn tác.`,
+                      confirmText: 'Xóa bài',
+                      danger: true,
+                      onConfirm: async () => {
+                        const { error: dErr } = await sb.rpc('delete_contribution', {
+                          p_contribution: contributionId,
+                        });
+                        if (dErr) {
+                          showToast(translateError(dErr));
+                          return false;
+                        }
+                        showToast('Đã xóa bài viết.');
+                        onModerated?.();
+                        modal.close();
+                        return true;
+                      },
+                    });
+                  },
+                },
+                'Xóa bài'
+              )
+            : null;
+
+          const isArtifactView = actualKind === 'artifact' || (rev.body && typeof rev.body.html === 'string');
+
+          // Thanh chấm sao 1–5 (ẩn với chính tác giả)
+          let currentMyStars = Number(cardInfo.my_stars) || 0;
+
+          const buildStarPicker = (compact = false) => {
+            if (isOwnPost || !contributionId) return null;
+            const starWrap = h('div', { className: 'kv-star-picker', role: 'radiogroup', 'aria-label': 'Chấm sao bài viết' });
+            const starLabel = compact
+              ? null
+              : h(
+                  'span',
+                  { className: 'kv-app-meta' },
+                  currentMyStars > 0 ? `Bạn đã chấm ${currentMyStars}/5 sao` : 'Chấm sao đánh giá bài viết này:'
+                );
+
+            const starBtns = [1, 2, 3, 4, 5].map((starVal) =>
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: `kv-star-pick-btn${starVal <= currentMyStars ? ' is-lit' : ''}`,
+                  'aria-label': `${starVal} sao`,
+                  onClick: async () => {
+                    starBtns.forEach((b) => { b.disabled = true; });
+                    try {
+                      const { error: rateErr } = await sb.rpc('rate_contribution', {
+                        p_contribution: contributionId,
+                        p_stars: starVal,
+                      });
+                      if (rateErr) throw rateErr;
+                      currentMyStars = starVal;
+                      starBtns.forEach((b, idx) => b.classList.toggle('is-lit', idx + 1 <= currentMyStars));
+                      if (starLabel) starLabel.textContent = `Bạn đã chấm ${currentMyStars}/5 sao`;
+                      showToast(`Đã chấm ${starVal} sao!`);
+                      onRated?.(starVal);
+                    } catch (err) {
+                      showToast(translateError(err));
+                    } finally {
+                      starBtns.forEach((b) => { b.disabled = false; });
+                    }
+                  },
+                },
+                '★'
+              )
+            );
+
+            starWrap.append(...starBtns);
+            return compact ? starWrap : { starLabel, starWrap };
+          };
+
+          if (isArtifactView) {
+            modal.setArtifactFullscreen(true);
+            if (!artifactVeil) {
+              artifactVeil = createArtifactLoadingVeil(modal.overlay);
+            }
+            artifactVeil.armSafetyTimeout(4500);
+
+            const compactStars = buildStarPicker(true);
+            const hideBarBtn = h(
+              'button',
+              {
+                type: 'button',
+                className: 'kv-app-btn is-ghost is-sm',
+                onClick: () => {
+                  modal.panel.classList.add('is-bar-hidden');
+                  if (floatBarEl) floatBarEl.hidden = false;
+                },
+              },
+              'Toàn trang'
+            );
+
+            modal.setHeaderExtra(authorBtn, compactStars, favBtn, reportBtn, modHideBtn, modDelBtn, hideBarBtn);
+            floatBarEl = buildArtifactFloatBar(modal);
+
+            clearEl(body);
+            const artifactHost = h('div', { className: 'kv-artifact-full-host' });
+            body.append(artifactHost, floatBarEl);
+            artifactCleanup = renderArtifact(rev.body, artifactHost, {
+              fullscreen: true,
+              onLoad: () => artifactVeil?.reveal(),
+            });
+            return;
+          }
+
+          if (artifactVeil) {
+            artifactVeil.destroy();
+            artifactVeil = null;
+            modal.setArtifactFullscreen(false);
+          }
+
+          const metaBar = h(
+            'div',
+            { className: 'kv-reader-meta-bar' },
+            h(
+              'div',
+              { className: 'kv-reader-meta-left' },
+              authorBtn,
+              rev.reviewed_at ? h('span', { className: 'kv-app-meta' }, `· Cập nhật ${formatDate(rev.reviewed_at)}`) : null
+            ),
+            h('div', { className: 'kv-reader-meta-actions' }, favBtn, reportBtn, modHideBtn, modDelBtn)
+          );
+
+          const tocSlot = h('nav', { className: 'kv-reader-toc', 'aria-label': 'Mục lục bài viết', hidden: true });
+          const articleEl = h('article', { className: 'kv-reader-article' });
+
+          const { headings } = renderDoc(rev.body, articleEl);
+          if (headings.length >= 2) {
+            tocSlot.hidden = false;
+            tocSlot.appendChild(h('span', { className: 'kv-reader-toc-label' }, 'Mục lục:'));
+            for (const hd of headings) {
+              tocSlot.appendChild(
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: `kv-reader-toc-item is-h${hd.level}`,
+                    onClick: () => {
+                      const targetEl = articleEl.querySelector(`#${hd.id}`);
+                      if (!targetEl) return;
+                      if (lenisCtrl?.instance) {
+                        lenisCtrl.instance.scrollTo(targetEl, { offset: -12, duration: 0.45 });
+                      } else {
+                        targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }
+                    },
+                  },
+                  hd.text
+                )
+              );
+            }
+          }
+
+          const ratingBar = h('div', { className: 'kv-reader-rating-bar' });
+          if (isOwnPost) {
+            ratingBar.appendChild(h('span', { className: 'kv-app-meta' }, 'Đây là bài đóng góp của bạn.'));
+          } else {
+            const picked = buildStarPicker(false);
+            if (picked) ratingBar.append(picked.starLabel, picked.starWrap);
+          }
+
+          await swapLoadingToContent(host, () => {
+            host.append(metaBar, tocSlot, articleEl, ratingBar);
+            lenisCtrl = attachScopedLenis(scrollWrap, host);
+          });
+        } catch (err) {
+          artifactVeil?.destroy?.();
+          artifactVeil = null;
+          modal.setArtifactFullscreen(false);
+          if (!host.isConnected) {
+            clearEl(body);
+            body.appendChild(stage);
+          }
+          clearEl(host);
+          host.appendChild(renderStateBox('error', translateError(err)));
+        }
+      })();
+    },
+  });
+}
+
+export function openClassPostReader(post, subjectName = '') {
+  openOverlay({
+    title: post.title || 'Thông báo lớp',
+    subtitle: post.due_at ? `${subjectName} · Hạn nộp: ${formatDateTime(post.due_at)}` : subjectName,
+    size: 'page',
+    subjectPill: subjectName,
+    routePath: buildContentRoutePath('class_post', post?.id),
+    accentVars: buildSubjectAccentVars(subjectName),
+    renderBody(body, modal) {
+      const stage = h('div', { className: 'kv-manage-stage' });
+      const scrollWrap = h('div', { className: 'kv-manage-scroll', 'data-lenis-prevent': '' });
+      const host = h('div', { className: 'kv-reader-host' });
+      const articleEl = h('article', { className: 'kv-reader-article' });
+
+      if (post.body) {
+        renderDoc(post.body, articleEl);
+      } else {
+        articleEl.appendChild(h('p', { className: 'kv-app-desc' }, 'Không có mô tả chi tiết.'));
+      }
+
+      host.appendChild(articleEl);
+
+      if (post.contribution_id) {
+        host.appendChild(
+          h(
+            'div',
+            { className: 'kv-app-actions-end', style: { marginTop: '16px' } },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'kv-app-btn is-primary',
+                onClick: async () => {
+                  const sb = window.KV_SB;
+                  if (!sb) return;
+                  const { data } = await sb
+                    .from('contributions')
+                    .select('id, subject_id, lesson_id, kind, published_revision_id, author_id')
+                    .eq('id', post.contribution_id)
+                    .maybeSingle();
+                  if (!data?.published_revision_id) {
+                    showToast('Tài liệu đính kèm chưa sẵn sàng.');
+                    return;
+                  }
+                  if (data.kind === 'quiz') {
+                    window.KV_CONTENT?.openQuizSet?.({
+                      contributionId: data.id,
+                      revisionId: data.published_revision_id,
+                      subjectId: data.subject_id || null,
+                      lessonId: data.lesson_id,
+                      title: post.title,
+                      subjectName,
+                    });
+                  } else {
+                    openContributionReader(
+                      {
+                        contribution_id: data.id,
+                        revision_id: data.published_revision_id,
+                        author_id: data.author_id,
+                        title: post.title,
+                        kind: data.kind,
+                      },
+                      { subjectId: data.subject_id || null, subjectName }
+                    );
+                  }
+                },
+              },
+              'Mở bài đính kèm'
+            )
+          )
+        );
+      }
+
+      scrollWrap.appendChild(host);
+      stage.appendChild(scrollWrap);
+      body.appendChild(stage);
+
+      const lenisCtrl = attachScopedLenis(scrollWrap, host);
+      modal.onCleanup(() => lenisCtrl?.destroy?.());
+    },
+  });
+}
+
+export async function openContributionById(contributionId, { preferQuiz = false } = {}) {
+  const sb = window.KV_SB;
+  const cleanId = String(contributionId || '').trim();
+  if (!sb || !cleanId) return false;
+  try {
+    const { data, error } = await sb
+      .from('contributions')
+      .select(
+        'id, subject_id, lesson_id, kind, author_id, published_revision_id, subjects!contributions_subject_id_fkey(name), lessons(title, subjects(name)), profiles!contributions_author_id_fkey(display_name), revisions!revisions_contribution_id_fkey(id, title)'
+      )
+      .eq('id', cleanId)
+      .maybeSingle();
+    if (error || !data) {
+      showToast(translateError(error, 'Không tìm thấy bài viết hoặc bạn không có quyền xem.'));
+      return false;
+    }
+    const revs = Array.isArray(data.revisions) ? data.revisions : [];
+    const pub = revs.find((r) => r.id === data.published_revision_id) || revs[0];
+    const subjectName = data.subjects?.name || data.lessons?.subjects?.name || '';
+    const lessonTitle = data.lessons?.title || '';
+    const title = pub?.title || 'Bài viết';
+
+    if (data.kind === 'quiz' || preferQuiz) {
+      window.KV_CONTENT?.openQuizSet?.({
+        title,
+        subjectId: data.subject_id || null,
+        subjectName,
+        lessonId: data.lesson_id || null,
+        lessonTitle,
+        contributionId: data.id,
+        revisionId: data.published_revision_id || pub?.id || null,
+      });
+    } else {
+      openContributionReader(
+        {
+          contribution_id: data.id,
+          revision_id: data.published_revision_id || pub?.id || null,
+          subject_id: data.subject_id || null,
+          author_id: data.author_id || null,
+          author_name: data.profiles?.display_name || 'Ẩn danh',
+          title,
+          kind: data.kind,
+        },
+        {
+          subjectId: data.subject_id || null,
+          subjectName,
+          lessonTitle,
+          kind: data.kind,
+        }
+      );
+    }
+    return true;
+  } catch (err) {
+    showToast(translateError(err, 'Không mở được bài viết này.'));
+    return false;
+  }
+}
+
+export async function openContributionByCode(rawCode) {
+  const sb = window.KV_SB;
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!sb || !code) return false;
+  try {
+    const { data, error } = await sb.rpc('get_contribution_by_code', { p_code: code });
+    if (error || !data) {
+      showToast(translateError(error, 'Mã bài không đúng hoặc không còn hiệu lực.'));
+      return false;
+    }
+    if (data.kind === 'quiz') {
+      window.KV_CONTENT?.openQuizSet?.({
+        title: data.title,
+        subjectId: data.subject_id || null,
+        subjectName: data.subject_name || '',
+        lessonTitle: data.lesson_title || 'Chung của môn',
+        lessonId: data.lesson_id || null,
+        contributionId: data.contribution_id,
+        revisionId: data.revision_id,
+      });
+    } else {
+      openContributionReader(
+        {
+          contribution_id: data.contribution_id,
+          revision_id: data.revision_id,
+          title: data.title,
+          author_name: data.author_name,
+          kind: data.kind,
+        },
+        {
+          subjectId: data.subject_id || null,
+          subjectName: data.subject_name || '',
+          lessonTitle: data.lesson_title || 'Chung của môn',
+          kind: data.kind,
+        }
+      );
+    }
+    return true;
+  } catch (err) {
+    showToast(translateError(err, 'Không mở được bài từ mã này.'));
+    return false;
+  }
+}
+
+export function openContributionByCodeDialog() {
+  openOverlay({
+    id: 'kvOpenByCodeOverlay',
+    title: 'Mở bài bằng mã chia sẻ',
+    subtitle: 'Nhập mã 8 ký tự do tác giả cung cấp để mở bài không công khai',
+    size: 'medium',
+    renderBody(body, modal) {
+      const inp = h('input', {
+        type: 'text',
+        className: 'kv-app-input',
+        maxLength: 16,
+        placeholder: 'Ví dụ: AB12CD34',
+        style: { textTransform: 'uppercase' },
+      });
+      const errEl = h('p', { className: 'kv-app-err', hidden: true });
+      const openBtn = h('button', { type: 'submit', className: 'kv-app-btn is-primary' }, 'Mở bài');
+      const form = h(
+        'form',
+        {
+          className: 'kv-app-stack',
+          onSubmit: async (e) => {
+            e.preventDefault();
+            errEl.hidden = true;
+            const code = inp.value.trim().toUpperCase();
+            if (!code) {
+              errEl.textContent = 'Hãy nhập mã bài.';
+              errEl.hidden = false;
+              inp.focus();
+              return;
+            }
+            openBtn.disabled = true;
+            try {
+              const ok = await openContributionByCode(code);
+              if (ok) modal.close(true);
+            } finally {
+              openBtn.disabled = false;
+            }
+          },
+        },
+        h('label', { className: 'kv-app-field' }, h('span', { className: 'kv-app-label' }, 'Mã bài chia sẻ'), inp),
+        errEl,
+        h(
+          'div',
+          { className: 'kv-app-actions-end' },
+          h('button', { type: 'button', className: 'kv-app-btn is-ghost', onClick: () => modal.close() }, 'Hủy'),
+          openBtn
+        )
+      );
+      body.appendChild(form);
+      requestAnimationFrame(() => inp.focus());
+    },
+  });
+}

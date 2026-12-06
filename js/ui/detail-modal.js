@@ -1,11 +1,10 @@
 /**
  * js/ui/detail-modal.js
- * Bảng phóng to ở giữa màn hình kiểu #home-panel của dự án gốc:
- * - Không làm mờ khung bảng (opacity của bảng luôn = 1) cả khi mở ra lẫn khi thu lại.
- * - Khi bấm mở: chiếc bảng nhỏ biến đổi kích thước (left, top, width, height, padding, radius),
- *   chữ tiêu đề + mô tả đổi trực tiếp sang nội dung chi tiết và bung danh sách List ra.
- * - Khi bấm X thu lại: đổi chữ mô tả và cỡ chữ trực tiếp về dạng bảng nhỏ, thu gọn phần danh sách
- *   và co chính xác khung bảng (opacity = 1) về khớp 100% vị trí chiếc bảng nhỏ cạnh hành tinh.
+ * Bảng phóng to ở giữa màn hình cho 3 mục của môn học trong chế độ 3D:
+ * - Giữ nguyên độ đặc khung bảng (opacity = 1) suốt hành trình mở ra và thu lại.
+ * - Nội suy hoàn toàn trên GPU (transform: translate3d + scale + bù tỉ lệ chữ & chrome) trên 1 GSAP timeline duy nhất,
+ *   có thể ngắt / đảo chiều mượt ở mọi thời điểm, không gây layout reflow hay nhảy bố cục.
+ * - Khi đóng, bám theo tọa độ thực từng frame của thẻ nhỏ (.sec-card) và hỗ trợ close(true) ngay cả khi đang thu.
  */
 (function (global) {
   'use strict';
@@ -15,7 +14,11 @@
       subjects = global.StudyData.SUBJECTS,
       sections = global.StudyData.SUBJECT_SECTIONS,
       getSectionItems = global.StudyData.getSectionItems,
+      hasAssignedTeacher = global.StudyData.hasAssignedTeacher,
+      canManageTeacherContent = global.StudyData.canManageTeacherContent,
       getAnchorElement,
+      getScopeInfo,
+      getCurrentUser,
       onOpenChange,
       onItemSelect,
       onUploadClick,
@@ -24,11 +27,18 @@
 
     let isOpen = false;
     let isClosing = false;
+    let notifiedOpen = false;
     let currentSubject = null;
     let currentSection = null;
+    let currentSource = 'community';
     let activeAnchorEl = null;
     let lenisCtrl = null;
     let currentItems = [];
+    let syncModalStateFn = null;
+    let savedSyncModalStateFn = null;
+    let activeTl = null;
+    let activePanelEl = null;
+    let activeBackdropEl = null;
 
     function destroyLenis() {
       if (lenisCtrl) {
@@ -43,49 +53,304 @@
       activeAnchorEl = null;
     }
 
+    function notifyOpenChange(nextOpen, payload) {
+      const flag = Boolean(nextOpen);
+      if (notifiedOpen === flag) return;
+      notifiedOpen = flag;
+      onOpenChange?.(flag, payload);
+    }
+
+    function applyPanelTheme(panelEl, info) {
+      if (!panelEl || !info) return;
+      const accent = info.accent || '#7dd3fc';
+      const accentDark = info.accentDark || info.colors?.dark || accent;
+      const glow = info.glow || 'rgba(125, 211, 252, 0.34)';
+      const glowDark = info.glowDark || glow;
+      const btnGrad = info.theme?.btnGrad || `linear-gradient(135deg, ${accent}, ${accentDark})`;
+      const onAccent = info.theme?.onAccent || '#060913';
+      panelEl.style.setProperty('--accent', accent);
+      panelEl.style.setProperty('--accent-dark', accentDark);
+      panelEl.style.setProperty('--glow', glow);
+      panelEl.style.setProperty('--glow-dark', glowDark);
+      panelEl.style.setProperty('--btn-grad', btnGrad);
+      panelEl.style.setProperty('--on-accent', onAccent);
+    }
+
     /**
-     * Đọc thông số hình học & kiểu chữ trực tiếp từ chiếc bảng nhỏ (.sec-card)
-     * để bảng lớn biến hình khớp từng pixel mà không cần làm mờ.
+     * Đọc thông số hình học & kiểu chữ hiển thị thực tế của chiếc bảng nhỏ (.sec-card),
+     * quy đổi đúng theo hệ số scale hiện tại (hover/nhấn) để frame 0 khớp từng pixel không giật.
      */
     function readCompactSpec(anchorEl) {
-      if (!anchorEl) return null;
+      if (!anchorEl || !anchorEl.isConnected) return null;
       const rect = anchorEl.getBoundingClientRect();
       if (rect.width < 10 || rect.height < 10) return null;
+      const offsetW = anchorEl.offsetWidth || rect.width;
+      const cardScale = Math.max(0.5, Math.min(1.5, rect.width / Math.max(1, offsetW)));
       const cs = getComputedStyle(anchorEl);
       const titleEl = anchorEl.querySelector('.sec-card-title');
       const descEl = anchorEl.querySelector('.sec-card-desc');
-      const titleCs = titleEl ? getComputedStyle(titleEl) : null;
-      const descCs = descEl ? getComputedStyle(descEl) : null;
+      const titleRect = titleEl ? titleEl.getBoundingClientRect() : rect;
+      const descRect = descEl ? descEl.getBoundingClientRect() : rect;
+      const titlePx = (titleEl ? parseFloat(getComputedStyle(titleEl).fontSize) || 16 : 16) * cardScale;
+      const descPx = (descEl ? parseFloat(getComputedStyle(descEl).fontSize) || 12.5 : 12.5) * cardScale;
+      const radius = (parseFloat(cs.borderTopLeftRadius) || 16) * cardScale;
 
       return {
         left: rect.left,
         top: rect.top,
         width: rect.width,
         height: rect.height,
-        padding: cs.padding,
-        borderRadius: cs.borderRadius,
-        titleFontSize: titleCs ? titleCs.fontSize : '16px',
-        titleMarginBottom: titleCs ? titleCs.marginBottom : '5px',
-        descFontSize: descCs ? descCs.fontSize : '12.5px',
+        radius,
+        titlePx,
+        descPx,
+        titleMultiLine: titleRect.height > titlePx * 1.65,
+        descMultiLine: descRect.height > descPx * 1.75,
+        titleLeft: titleRect.left - rect.left,
+        titleTop: titleRect.top - rect.top,
+        descLeft: descRect.left - rect.left,
+        descTop: descRect.top - rect.top,
       };
     }
 
-    function renderRows(listEl, items, query) {
+    function measurePanelMorphRest(panel, rectOverride) {
+      if (!panel) return null;
+      const h2 = panel.querySelector('#detailTitle');
+      const desc = panel.querySelector('.detail-desc');
+      if (!h2 || !desc) return null;
+      const targetRect = rectOverride || panel.getBoundingClientRect();
+      const h2Rect = h2.getBoundingClientRect();
+      const descRect = desc.getBoundingClientRect();
+      const baseRadius = parseFloat(getComputedStyle(panel).borderTopLeftRadius) || 22;
+
+      panel._morphRest = {
+        targetRect,
+        baseRadius,
+        h2,
+        desc,
+        pills: panel.querySelector('.detail-pills'),
+        closeBtn: panel.querySelector('.detail-close'),
+        quickActions: panel.querySelector('.detail-quick-actions'),
+        extra: panel.querySelector('.detail-extra'),
+        targetTitlePx: parseFloat(getComputedStyle(h2).fontSize) || 27,
+        targetDescPx: parseFloat(getComputedStyle(desc).fontSize) || 14.5,
+        panelTitleLeft: h2Rect.left - targetRect.left,
+        panelTitleTop: h2Rect.top - targetRect.top,
+        panelDescLeft: descRect.left - targetRect.left,
+        panelDescTop: descRect.top - targetRect.top,
+      };
+      return panel._morphRest;
+    }
+
+    function setupMorphChrome(panel, modalRect) {
+      const baseW = Math.max(1, modalRect.width);
+      const baseH = Math.max(1, modalRect.height);
+      panel.style.transformOrigin = '0 0';
+      panel.style.width = `${baseW.toFixed(2)}px`;
+      panel.style.height = `${baseH.toFixed(2)}px`;
+    }
+
+    /**
+     * Nội suy liên tục giữa thẻ nhỏ (t = 0) và bảng chi tiết (t = 1) trên GPU:
+     * giữ khóa layout gốc baseW × baseH, không đổi left/top/width/height/padding/fontSize trong onUpdate.
+     */
+    function applyMorphFrame(panel, compact, modalRect, t, trackLiveAnchor = false) {
+      const rest = panel?._morphRest;
+      if (!rest || !compact) return;
+
+      const clampedT = Math.max(0, Math.min(1, t));
+      const u = 1 - clampedT;
+      const { h2, desc, pills, closeBtn, quickActions, extra } = rest;
+
+      let cLeft = compact.left;
+      let cTop = compact.top;
+      let cW = compact.width;
+      let cH = compact.height;
+      if (trackLiveAnchor && activeAnchorEl && activeAnchorEl.isConnected) {
+        const lr = activeAnchorEl.getBoundingClientRect();
+        if (lr.width >= 10 && lr.height >= 10) {
+          cLeft = lr.left;
+          cTop = lr.top;
+          cW = lr.width;
+          cH = lr.height;
+        }
+      }
+
+      const baseW = Math.max(1, modalRect.width);
+      const baseH = Math.max(1, modalRect.height);
+      const curLeft = cLeft + (modalRect.left - cLeft) * clampedT;
+      const curTop = cTop + (modalRect.top - cTop) * clampedT;
+      const curW = cW + (baseW - cW) * clampedT;
+      const curH = cH + (baseH - cH) * clampedT;
+      const sx = Math.max(0.05, curW / baseW);
+      const sy = Math.max(0.05, curH / baseH);
+
+      const targetRadius = compact.radius + (rest.baseRadius - compact.radius) * clampedT;
+      panel.style.transform = `translate3d(${curLeft.toFixed(2)}px, ${curTop.toFixed(2)}px, 0) scale(${sx.toFixed(5)}, ${sy.toFixed(5)})`;
+      panel.style.borderRadius = `${(targetRadius / sx).toFixed(2)}px / ${(targetRadius / sy).toFixed(2)}px`;
+      panel.style.opacity = '1';
+
+      if (h2) {
+        const desiredTitleLeft = rest.panelTitleLeft + (compact.titleLeft - rest.panelTitleLeft) * u;
+        const desiredTitleTop = rest.panelTitleTop + (compact.titleTop - rest.panelTitleTop) * u;
+        const titleTx = desiredTitleLeft / sx - rest.panelTitleLeft;
+        const titleTy = desiredTitleTop / sy - rest.panelTitleTop;
+        const titleScale0 = compact.titlePx / Math.max(1, rest.targetTitlePx);
+        const ts = titleScale0 + (1 - titleScale0) * clampedT;
+        h2.style.transform = `translate3d(${titleTx.toFixed(2)}px, ${titleTy.toFixed(2)}px, 0) scale(${(ts / sx).toFixed(4)}, ${(ts / sy).toFixed(4)})`;
+        h2.style.opacity = compact.titleMultiLine ? Math.max(0.24, clampedT).toFixed(3) : '1';
+      }
+
+      if (desc) {
+        const desiredDescLeft = rest.panelDescLeft + (compact.descLeft - rest.panelDescLeft) * u;
+        const desiredDescTop = rest.panelDescTop + (compact.descTop - rest.panelDescTop) * u;
+        const descTx = desiredDescLeft / sx - rest.panelDescLeft;
+        const descTy = desiredDescTop / sy - rest.panelDescTop;
+        const descScale0 = compact.descPx / Math.max(1, rest.targetDescPx);
+        const ds = descScale0 + (1 - descScale0) * clampedT;
+        desc.style.transform = `translate3d(${descTx.toFixed(2)}px, ${descTy.toFixed(2)}px, 0) scale(${(ds / sx).toFixed(4)}, ${(ds / sy).toFixed(4)})`;
+        desc.style.opacity = compact.descMultiLine ? Math.max(0.22, clampedT).toFixed(3) : '1';
+      }
+
+      const modalChromeOp = Math.max(0, Math.min(1, (clampedT - 0.28) / 0.72));
+      if (pills) {
+        pills.style.opacity = modalChromeOp.toFixed(3);
+        pills.style.transform = `scale(${(1 / sx).toFixed(4)}, ${(1 / sy).toFixed(4)})`;
+      }
+      if (closeBtn) {
+        closeBtn.style.opacity = modalChromeOp.toFixed(3);
+        closeBtn.style.transform = `scale(${(1 / sx).toFixed(4)}, ${(1 / sy).toFixed(4)})`;
+      }
+      if (quickActions) {
+        const quickOp = Math.max(0, Math.min(1, (clampedT - 0.72) / 0.28));
+        quickActions.style.opacity = quickOp.toFixed(3);
+      }
+      if (extra) {
+        extra.style.opacity = modalChromeOp.toFixed(3);
+        extra.style.transform = `scale(1, ${(sx / sy).toFixed(4)})`;
+      }
+    }
+
+    function finishOpenState() {
+      if (activePanelEl) {
+        const rest = activePanelEl._morphRest;
+        activePanelEl.classList.remove('is-morphing');
+        if (global.gsap) {
+          global.gsap.set(activePanelEl, {
+            clearProps: 'left,top,width,height,padding,borderRadius,transform,transformOrigin,opacity',
+          });
+          const kids = [rest?.h2, rest?.desc, rest?.pills, rest?.closeBtn, rest?.quickActions, rest?.extra].filter(Boolean);
+          if (kids.length) {
+            global.gsap.set(kids, {
+              clearProps: 'fontSize,marginTop,transform,transformOrigin,opacity,visibility,display',
+            });
+          }
+        } else {
+          activePanelEl.style.width = '';
+          activePanelEl.style.height = '';
+          activePanelEl.style.borderRadius = '';
+          activePanelEl.style.transform = '';
+          activePanelEl.style.transformOrigin = '';
+          activePanelEl.style.opacity = '';
+          if (rest?.quickActions) rest.quickActions.style.opacity = '';
+        }
+      }
+      if (activeBackdropEl) {
+        activeBackdropEl.style.opacity = '1';
+      }
+      overlayEl.classList.remove('is-closing');
+      overlayEl.style.pointerEvents = '';
+      isClosing = false;
+      activeTl = null;
+      if (savedSyncModalStateFn) {
+        syncModalStateFn = savedSyncModalStateFn;
+      }
+    }
+
+    function finishCloseState() {
+      if (activeTl) {
+        activeTl.kill();
+        activeTl = null;
+      }
+      destroyLenis();
+      isOpen = false;
+      isClosing = false;
+      currentSubject = null;
+      currentSection = null;
+      currentSource = 'community';
+      currentItems = [];
+      syncModalStateFn = null;
+      savedSyncModalStateFn = null;
+      activePanelEl = null;
+      activeBackdropEl = null;
+      restoreAnchorCard();
+      if (global.gsap) {
+        global.gsap.killTweensOf(overlayEl);
+      }
+      overlayEl.hidden = true;
+      overlayEl.classList.remove('is-closing');
+      overlayEl.style.pointerEvents = '';
+      overlayEl.style.backgroundColor = '';
+      overlayEl.style.backdropFilter = '';
+      overlayEl.style.webkitBackdropFilter = '';
+      overlayEl.replaceChildren();
+      notifyOpenChange(false);
+    }
+
+    function renderQuickActions(hostEl, actions, onTrigger) {
+      if (!hostEl) return;
+      hostEl.replaceChildren();
+      hostEl.style.opacity = '';
+      const list = Array.isArray(actions) ? actions : [];
+      hostEl.hidden = list.length === 0;
+      for (const act of list) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'detail-quick-btn';
+        btn.title = act.title || act.label || '';
+        const ic = document.createElement('span');
+        ic.className = 'detail-quick-icon';
+        ic.setAttribute('aria-hidden', 'true');
+        ic.textContent = act.icon || '★';
+        const lbl = document.createElement('span');
+        lbl.className = 'detail-quick-label';
+        lbl.textContent = act.label || act.title || '';
+        btn.append(ic, lbl);
+        btn.addEventListener('click', () => onTrigger?.(act));
+        hostEl.appendChild(btn);
+      }
+    }
+
+    function renderRows(listEl, sec, items, query, source = 'community', animateRows = true) {
       const q = (query || '').trim().toLowerCase();
       const filtered = q
-        ? items.filter((it) => it.title.toLowerCase().includes(q) || it.meta.toLowerCase().includes(q))
+        ? items.filter((it) => it.title.toLowerCase().includes(q) || (it.meta && it.meta.toLowerCase().includes(q)))
         : items;
 
       listEl.replaceChildren();
       if (!filtered.length) {
         const empty = document.createElement('div');
         empty.className = 'detail-empty';
-        empty.textContent = items.length === 0
-          ? 'Chưa có nội dung nào.'
+
+        if (sec && sec.iconSvg) {
+          const emptyIcon = document.createElement('span');
+          emptyIcon.className = 'detail-empty-icon';
+          emptyIcon.setAttribute('aria-hidden', 'true');
+          emptyIcon.innerHTML = sec.iconSvg;
+          empty.appendChild(emptyIcon);
+        }
+
+        const emptyText = document.createElement('p');
+        emptyText.className = 'detail-empty-text';
+        emptyText.textContent = items.length === 0
+          ? (source === 'teacher' ? 'Giáo viên chưa đăng nội dung nào ở mục này.' : 'Chưa có nội dung nào.')
           : 'Không tìm thấy nội dung phù hợp.';
+        empty.appendChild(emptyText);
+
         listEl.appendChild(empty);
         return;
       }
+
+      const allowRowAnim = animateRows && Boolean(global.gsap) && !global.UIMotion?.isReduced;
 
       filtered.forEach((item, n) => {
         const row = document.createElement('button');
@@ -134,13 +399,14 @@
           onItemSelect?.({
             subject: currentSubject,
             section: currentSection,
+            source: currentSource,
             item,
           });
         });
 
         listEl.appendChild(row);
 
-        if (global.gsap) {
+        if (allowRowAnim && n < 10) {
           global.gsap.fromTo(
             row,
             { y: 8, opacity: 0 },
@@ -150,17 +416,59 @@
       });
     }
 
+    function computeSourceEligibility() {
+      const scope = typeof getScopeInfo === 'function' ? getScopeInfo() : null;
+      const eligible = Boolean(scope && scope.key === 'lop' && scope.classInfo);
+      return {
+        eligible,
+        classInfo: eligible ? scope.classInfo : null,
+      };
+    }
+
     function open(subjectName, sectionKey, triggerEl) {
       const info = subjects[subjectName];
       const sec = sections.find((s) => s.key === sectionKey);
       if (!info || !sec) return;
 
-      destroyLenis();
-      restoreAnchorCard();
+      const isReduced = Boolean(global.UIMotion?.isReduced);
+
+      // Nếu đang thu lại chính mục này -> bắt nhịp đảo chiều mở lại mượt tại chỗ
+      if (
+        global.gsap &&
+        !isReduced &&
+        isOpen &&
+        activeTl &&
+        isClosing &&
+        currentSubject === subjectName &&
+        currentSection === sectionKey
+      ) {
+        isClosing = false;
+        overlayEl.classList.remove('is-closing');
+        overlayEl.style.pointerEvents = '';
+        if (savedSyncModalStateFn) syncModalStateFn = savedSyncModalStateFn;
+        const listWrapExisting = activePanelEl?.querySelector('.detail-list-wrap');
+        const listElExisting = activePanelEl?.querySelector('.detail-list');
+        if (!lenisCtrl && listWrapExisting && listElExisting) {
+          lenisCtrl = attachSmoothScroll(listWrapExisting, listElExisting);
+        }
+        notifyOpenChange(true, { subject: subjectName, section: sectionKey });
+        if (activeTl._origin === 'open') activeTl.play();
+        else activeTl.reverse();
+        activePanelEl?.querySelector('#detailCloseBtn')?.focus({ preventScroll: true });
+        return;
+      }
+
+      // Dọn sạch hoàn toàn timeline/trạng thái cũ (tránh race condition khi mở mục mới giữa lúc đang đóng)
+      if (isOpen || activeTl) {
+        finishCloseState();
+      } else {
+        destroyLenis();
+        restoreAnchorCard();
+      }
 
       currentSubject = subjectName;
       currentSection = sectionKey;
-      currentItems = getSectionItems(subjectName, sectionKey);
+      currentSource = 'community';
       isOpen = true;
       isClosing = false;
 
@@ -169,15 +477,23 @@
       const compact = readCompactSpec(activeAnchorEl);
 
       overlayEl.replaceChildren();
+      overlayEl.classList.remove('is-closing');
+      overlayEl.style.pointerEvents = '';
+      overlayEl.style.backgroundColor = '';
+      overlayEl.style.backdropFilter = '';
+      overlayEl.style.webkitBackdropFilter = '';
       overlayEl.hidden = false;
+
+      const backdrop = document.createElement('div');
+      backdrop.className = 'detail-backdrop';
+      backdrop.setAttribute('aria-hidden', 'true');
 
       const panel = document.createElement('section');
       panel.className = 'detail-panel';
       panel.setAttribute('role', 'dialog');
       panel.setAttribute('aria-modal', 'true');
       panel.setAttribute('aria-labelledby', 'detailTitle');
-      panel.style.setProperty('--accent', info.accent);
-      panel.style.setProperty('--glow', info.glow);
+      applyPanelTheme(panel, info);
 
       const top = document.createElement('div');
       top.className = 'detail-top';
@@ -194,9 +510,53 @@
 
       const countPill = document.createElement('span');
       countPill.className = 'detail-count-pill';
-      countPill.textContent = `${currentItems.length} mục`;
 
-      pills.append(subPill, countPill);
+      const sourceSep = document.createElement('span');
+      sourceSep.className = 'detail-source-sep';
+      sourceSep.setAttribute('aria-hidden', 'true');
+      sourceSep.hidden = true;
+
+      const sourceSwitch = document.createElement('div');
+      sourceSwitch.className = 'detail-source-switch';
+      sourceSwitch.setAttribute('role', 'tablist');
+      sourceSwitch.setAttribute('aria-label', 'Chọn nguồn nội dung');
+      sourceSwitch.style.setProperty('--source-idx', '0');
+      sourceSwitch.hidden = true;
+
+      const sourceThumb = document.createElement('span');
+      sourceThumb.className = 'detail-source-thumb';
+      sourceThumb.setAttribute('aria-hidden', 'true');
+
+      const communityBtn = document.createElement('button');
+      communityBtn.type = 'button';
+      communityBtn.className = 'detail-source-btn is-active';
+      communityBtn.dataset.source = 'community';
+      communityBtn.setAttribute('role', 'tab');
+      communityBtn.setAttribute('aria-selected', 'true');
+      const communityLabel = document.createElement('span');
+      communityLabel.className = 'detail-source-label';
+      communityLabel.textContent = 'Chung';
+      const communityCount = document.createElement('span');
+      communityCount.className = 'detail-source-count';
+      communityCount.textContent = '0';
+      communityBtn.append(communityLabel, communityCount);
+
+      const teacherBtn = document.createElement('button');
+      teacherBtn.type = 'button';
+      teacherBtn.className = 'detail-source-btn';
+      teacherBtn.dataset.source = 'teacher';
+      teacherBtn.setAttribute('role', 'tab');
+      teacherBtn.setAttribute('aria-selected', 'false');
+      const teacherLabel = document.createElement('span');
+      teacherLabel.className = 'detail-source-label';
+      teacherLabel.textContent = 'Giáo viên';
+      const teacherCount = document.createElement('span');
+      teacherCount.className = 'detail-source-count';
+      teacherCount.textContent = '0';
+      teacherBtn.append(teacherLabel, teacherCount);
+
+      sourceSwitch.append(sourceThumb, communityBtn, teacherBtn);
+      pills.append(subPill, countPill, sourceSep, sourceSwitch);
 
       const h2 = document.createElement('h2');
       h2.id = 'detailTitle';
@@ -206,7 +566,17 @@
       desc.className = 'detail-desc';
       desc.textContent = sec.modalDesc || sec.desc;
 
-      heading.append(pills, h2, desc);
+      heading.append(h2, desc);
+
+      const topRow = document.createElement('div');
+      topRow.className = 'detail-top-row';
+
+      const topActions = document.createElement('div');
+      topActions.className = 'detail-top-actions';
+
+      const quickActions = document.createElement('div');
+      quickActions.className = 'detail-quick-actions';
+      quickActions.hidden = true;
 
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
@@ -218,7 +588,9 @@
       </svg>`;
       closeBtn.addEventListener('click', () => close());
 
-      top.append(heading, closeBtn);
+      topActions.append(quickActions, closeBtn);
+      topRow.append(pills, topActions);
+      top.append(topRow, heading);
       panel.appendChild(top);
 
       // Nhóm phần mở rộng (thanh công cụ + danh sách) vào .detail-extra để đóng/mở nội dung mượt
@@ -238,9 +610,23 @@
       const uploadBtn = document.createElement('button');
       uploadBtn.type = 'button';
       uploadBtn.className = 'detail-upload-btn';
-      uploadBtn.textContent = sec.uploadLabel || '+ Đăng tải lên';
+
+      const uploadIcon = document.createElement('span');
+      uploadIcon.className = 'detail-upload-icon';
+      uploadIcon.setAttribute('aria-hidden', 'true');
+      uploadIcon.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`;
+
+      const uploadText = document.createElement('span');
+      uploadText.textContent = (sec.uploadLabel || '+ Đăng tải lên').replace(/^\+\s*/, '');
+
+      uploadBtn.append(uploadIcon, uploadText);
       uploadBtn.addEventListener('click', () => {
-        onUploadClick?.({ subject: subjectName, section: sectionKey, sectionTitle: sec.title });
+        onUploadClick?.({
+          subject: subjectName,
+          section: sectionKey,
+          sectionTitle: sec.title,
+          source: currentSource,
+        });
       });
 
       toolbar.append(search, uploadBtn);
@@ -261,239 +647,332 @@
       extra.appendChild(listSection);
 
       panel.appendChild(extra);
-      overlayEl.appendChild(panel);
+      overlayEl.append(backdrop, panel);
 
-      renderRows(listEl, currentItems, '');
+      activePanelEl = panel;
+      activeBackdropEl = backdrop;
+
+      function getTargetDescText() {
+        return currentSource === 'teacher'
+          ? (sec.teacherDesc || sec.desc)
+          : (sec.modalDesc || sec.desc);
+      }
+
+      function applySourceState(animateSwitch = false) {
+        const { eligible, classInfo } = computeSourceEligibility(subjectName);
+        if (!eligible && currentSource !== 'community') {
+          currentSource = 'community';
+        }
+
+        const commItems = getSectionItems(subjectName, sectionKey, { source: 'community', classInfo });
+        const teachItems = eligible ? getSectionItems(subjectName, sectionKey, { source: 'teacher', classInfo }) : [];
+        currentItems = currentSource === 'teacher' ? teachItems : commItems;
+
+        const headerActions = global.StudyData?.getSectionHeaderActions?.(subjectName, sectionKey, {
+          source: currentSource,
+          classInfo,
+        }) || [];
+        renderQuickActions(quickActions, headerActions, (act) => {
+          onItemSelect?.({
+            subject: subjectName,
+            section: sectionKey,
+            source: currentSource,
+            item: act,
+          });
+        });
+
+        countPill.hidden = eligible;
+        countPill.textContent = `${commItems.length} mục`;
+
+        sourceSep.hidden = !eligible;
+        sourceSwitch.hidden = !eligible;
+        if (eligible) {
+          const idx = currentSource === 'teacher' ? 1 : 0;
+          sourceSwitch.style.setProperty('--source-idx', String(idx));
+          const isComm = idx === 0;
+          communityBtn.classList.toggle('is-active', isComm);
+          communityBtn.setAttribute('aria-selected', String(isComm));
+          communityBtn.tabIndex = isComm ? 0 : -1;
+          teacherBtn.classList.toggle('is-active', !isComm);
+          teacherBtn.setAttribute('aria-selected', String(!isComm));
+          teacherBtn.tabIndex = !isComm ? 0 : -1;
+          communityCount.textContent = String(commItems.length);
+          teacherCount.textContent = String(teachItems.length);
+        }
+
+        if (!panel.classList.contains('is-morphing')) {
+          desc.textContent = getTargetDescText();
+        }
+
+        search.placeholder = currentSource === 'teacher'
+          ? `Tìm ${sec.title.toLowerCase()} của giáo viên...`
+          : `Tìm trong ${sec.title.toLowerCase()}...`;
+
+        if (currentSource === 'teacher') {
+          const canManage = Boolean(canManageTeacherContent?.(classInfo, subjectName, getCurrentUser?.()));
+          uploadBtn.hidden = !canManage;
+          uploadText.textContent = (sec.teacherUploadLabel || '+ Giao bài').replace(/^\+\s*/, '');
+        } else {
+          uploadBtn.hidden = false;
+          uploadText.textContent = (sec.uploadLabel || '+ Đăng tải lên').replace(/^\+\s*/, '');
+        }
+
+        lenisCtrl?.instance?.scrollTo?.(0, { immediate: true });
+        listWrap.scrollTop = 0;
+        renderRows(listEl, sec, currentItems, search.value, currentSource, !animateSwitch);
+
+        if (animateSwitch && global.gsap && !global.UIMotion?.isReduced) {
+          global.gsap.killTweensOf(listEl);
+          global.gsap.fromTo(
+            listEl,
+            { opacity: 0, y: 6 },
+            { opacity: 1, y: 0, duration: 0.22, ease: 'appleSpring', clearProps: 'transform,opacity' }
+          );
+        }
+
+        if (!panel.classList.contains('is-morphing')) {
+          measurePanelMorphRest(panel);
+        }
+      }
+
+      function selectSource(nextSource) {
+        if (nextSource !== 'community' && nextSource !== 'teacher') return;
+        if (nextSource === currentSource || !isOpen || isClosing) return;
+        currentSource = nextSource;
+        search.value = '';
+        applySourceState(true);
+      }
+
+      communityBtn.addEventListener('click', () => selectSource('community'));
+      teacherBtn.addEventListener('click', () => selectSource('teacher'));
+      sourceSwitch.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        const next = currentSource === 'community' ? 'teacher' : 'community';
+        selectSource(next);
+        (next === 'teacher' ? teacherBtn : communityBtn).focus();
+      });
+
+      syncModalStateFn = () => {
+        if (isOpen && !isClosing) applySourceState(false);
+      };
+      savedSyncModalStateFn = syncModalStateFn;
+
+      applySourceState(false);
       lenisCtrl = attachSmoothScroll(listWrap, listEl);
 
       search.addEventListener('input', () => {
-        renderRows(listEl, currentItems, search.value);
+        renderRows(listEl, sec, currentItems, search.value, currentSource, false);
       });
 
-      // Đo kích thước đích ở giữa màn hình của bảng lớn
+      // Đo kích thước đích nghỉ ở giữa màn hình của bảng lớn
       const targetRect = panel.getBoundingClientRect();
-      const targetCs = getComputedStyle(panel);
-      const targetTitleSize = getComputedStyle(h2).fontSize;
-      const targetDescSize = getComputedStyle(desc).fontSize;
+      measurePanelMorphRest(panel, targetRect);
 
       if (activeAnchorEl) activeAnchorEl.style.visibility = 'hidden';
 
-      if (global.gsap && compact) {
-        global.gsap.killTweensOf([overlayEl, panel, h2, desc, pills, closeBtn, extra]);
-
-        // Bắt đầu với khung bảng đặt đúng tại vị trí bảng nhỏ, độ đặc 100% (không mờ bảng), chữ là chữ của bảng nhỏ
+      if (global.gsap && !isReduced && compact) {
         panel.classList.add('is-morphing');
-        desc.textContent = sec.desc;
+        setupMorphChrome(panel, targetRect);
+        applyMorphFrame(panel, compact, targetRect, 0, false);
+        backdrop.style.opacity = '0';
 
-        global.gsap.fromTo(
-          overlayEl,
-          { backgroundColor: 'rgba(4, 5, 10, 0)' },
-          { backgroundColor: 'rgba(4, 5, 10, 0.48)', duration: 0.32, ease: 'power2.out' }
-        );
-
-        // Đổi chữ mô tả sang bản chi tiết ngay trong quá trình bảng đang nở rộng
-        setTimeout(() => {
-          if (isOpen && !isClosing) desc.textContent = sec.modalDesc || sec.desc;
-        }, 110);
-
-        global.gsap.fromTo(
-          panel,
-          {
-            left: compact.left,
-            top: compact.top,
-            width: compact.width,
-            height: compact.height,
-            padding: compact.padding,
-            borderRadius: compact.borderRadius,
+        const morphState = { t: 0 };
+        const tl = global.gsap.timeline({
+          onComplete: () => {
+            desc.textContent = getTargetDescText();
+            finishOpenState();
           },
-          {
-            left: targetRect.left,
-            top: targetRect.top,
-            width: targetRect.width,
-            height: targetRect.height,
-            padding: targetCs.padding,
-            borderRadius: targetCs.borderRadius,
-            duration: 0.46,
-            ease: 'appleBounce',
-            onComplete: () => {
-              panel.classList.remove('is-morphing');
-              panel.style.left = '';
-              panel.style.top = '';
-              panel.style.width = '';
-              panel.style.height = '';
-              panel.style.padding = '';
-              panel.style.borderRadius = '';
-            },
-          }
+          onReverseComplete: () => finishCloseState(),
+        });
+        tl._origin = 'open';
+        activeTl = tl;
+
+        tl.fromTo(
+          backdrop,
+          { opacity: 0 },
+          { opacity: 1, duration: 0.30, ease: 'power2.out' },
+          0
         );
 
-        global.gsap.fromTo(
-          h2,
-          { fontSize: compact.titleFontSize },
-          { fontSize: targetTitleSize, duration: 0.38, ease: 'appleSpring', clearProps: 'fontSize' }
+        tl.to(
+          morphState,
+          {
+            t: 1,
+            duration: 0.42,
+            ease: 'appleSpring',
+            onUpdate: () => applyMorphFrame(panel, compact, targetRect, morphState.t, isClosing),
+          },
+          0
         );
-        global.gsap.fromTo(
-          desc,
-          { fontSize: compact.descFontSize, marginTop: compact.titleMarginBottom },
-          { fontSize: targetDescSize, marginTop: '6px', duration: 0.38, ease: 'appleSpring', clearProps: 'fontSize,marginTop' }
-        );
-        global.gsap.fromTo(
-          [pills, closeBtn],
-          { opacity: 0, scale: 0.85 },
-          { opacity: 1, scale: 1, duration: 0.28, delay: 0.14, ease: 'appleSpring', clearProps: 'all' }
-        );
-        global.gsap.fromTo(
-          extra,
-          { opacity: 0, y: 12 },
-          { opacity: 1, y: 0, duration: 0.32, delay: 0.16, ease: 'appleSpring', clearProps: 'all' }
-        );
+      } else {
+        backdrop.style.opacity = '1';
       }
 
-      onOpenChange?.(true, { subject: subjectName, section: sectionKey });
+      notifyOpenChange(true, { subject: subjectName, section: sectionKey });
       closeBtn.focus({ preventScroll: true });
     }
 
     function close(immediate = false) {
-      if (!isOpen || isClosing) return;
+      if (!isOpen) return;
+
+      // Luôn cho phép đóng ngay lập tức kể cả khi isClosing === true (vd. bấm Quay về / đăng xuất / xóa môn giữa nhịp đóng)
+      if (immediate) {
+        finishCloseState();
+        return;
+      }
+
+      if (isClosing) return;
+
+      syncModalStateFn = null;
       destroyLenis();
 
-      const sec = sections.find((s) => s.key === currentSection);
+      if (activeAnchorEl && !activeAnchorEl.isConnected && currentSection) {
+        rebindAnchor();
+      }
 
-      if (immediate || !global.gsap || !activeAnchorEl) {
-        isOpen = false;
-        isClosing = false;
-        currentSubject = null;
-        currentSection = null;
-        restoreAnchorCard();
-        overlayEl.hidden = true;
-        overlayEl.replaceChildren();
-        onOpenChange?.(false);
+      const isReduced = Boolean(global.UIMotion?.isReduced);
+      if (!global.gsap || isReduced || !activeAnchorEl || !activePanelEl) {
+        finishCloseState();
+        return;
+      }
+
+      // Đang mở dở mà bấm đóng -> đảo ngược trực tiếp timeline hiện tại (không giật, không xung đột)
+      if (activeTl) {
+        isClosing = true;
+        overlayEl.classList.add('is-closing');
+        overlayEl.style.pointerEvents = 'none';
+        notifyOpenChange(false);
+        if (activeTl._origin === 'open') activeTl.reverse();
+        else activeTl.play();
+        return;
+      }
+
+      const panel = activePanelEl;
+      const backdrop = activeBackdropEl;
+      const sec = sections.find((s) => s.key === currentSection);
+      const startRect = panel.getBoundingClientRect();
+      const compact = readCompactSpec(activeAnchorEl);
+      if (!compact) {
+        finishCloseState();
         return;
       }
 
       isClosing = true;
-      const panel = overlayEl.querySelector('.detail-panel');
-      const h2 = panel?.querySelector('#detailTitle');
-      const desc = panel?.querySelector('.detail-desc');
-      const top = panel?.querySelector('.detail-top');
-      const pills = panel?.querySelector('.detail-pills');
-      const closeBtn = panel?.querySelector('.detail-close');
-      const extra = panel?.querySelector('.detail-extra');
+      overlayEl.classList.add('is-closing');
+      overlayEl.style.pointerEvents = 'none';
+      notifyOpenChange(false);
 
-      // Mở khóa độ sáng của hệ sao phía sau ngay lập tức để thấy bảng biến hình khớp về chỗ cũ
-      onOpenChange?.(false);
-
-      const startRect = panel.getBoundingClientRect();
-      const compact = readCompactSpec(activeAnchorEl);
-      if (!compact) {
-        isOpen = false;
-        isClosing = false;
-        restoreAnchorCard();
-        overlayEl.hidden = true;
-        overlayEl.replaceChildren();
-        return;
-      }
-
-      // 1. Đổi trực tiếp chữ tiêu đề và mô tả về nội dung của chiếc bảng nhỏ ngay khi bắt đầu thu lại (KHÔNG làm mờ bảng)
+      const h2 = panel.querySelector('#detailTitle');
+      const desc = panel.querySelector('.detail-desc');
       if (sec && h2 && desc) {
         h2.textContent = sec.title;
         desc.textContent = sec.desc;
       }
 
-      // 2. Ẩn gọn các phần mở rộng (pills, nút X, thanh tìm kiếm, danh sách) để bên trong chỉ còn đúng Tiêu đề + Mô tả
-      if (pills) pills.style.display = 'none';
-      if (closeBtn) closeBtn.style.display = 'none';
-      if (top) top.style.marginBottom = '0px';
-      if (extra) {
-        global.gsap.to(extra, { opacity: 0, duration: 0.14, ease: 'power2.out' });
+      measurePanelMorphRest(panel, startRect);
+      const rest = panel._morphRest;
+      if (!rest) {
+        finishCloseState();
+        return;
       }
 
-      // 3. Khung bảng giữ nguyên opacity = 1, thu kích thước + cỡ chữ khớp 100% về chiếc bảng nhỏ
+      global.gsap.killTweensOf(
+        [overlayEl, backdrop, panel, rest.h2, rest.desc, rest.pills, rest.closeBtn, rest.quickActions, rest.extra].filter(Boolean)
+      );
+
       panel.classList.add('is-morphing');
-      global.gsap.set(panel, {
-        left: startRect.left,
-        top: startRect.top,
-        width: startRect.width,
-        height: startRect.height,
-        opacity: 1,
-      });
+      setupMorphChrome(panel, startRect);
+      applyMorphFrame(panel, compact, startRect, 1, false);
 
-      if (h2) {
-        global.gsap.to(h2, {
-          fontSize: compact.titleFontSize,
-          duration: 0.34,
-          ease: 'appleSpring',
-        });
-      }
-      if (desc) {
-        global.gsap.to(desc, {
-          fontSize: compact.descFontSize,
-          marginTop: compact.titleMarginBottom,
-          duration: 0.34,
-          ease: 'appleSpring',
-        });
-      }
-
-      // Tắt lớp nền mờ xung quanh nhưng giữ nguyên khung bảng đặc 100%
-      overlayEl.style.backdropFilter = 'none';
-      overlayEl.style.webkitBackdropFilter = 'none';
-      global.gsap.to(overlayEl, {
-        backgroundColor: 'rgba(4, 5, 10, 0)',
-        duration: 0.30,
-        ease: 'power2.out',
-      });
-
-      const morphState = { p: 0 };
-      const startPadding = getComputedStyle(panel).padding;
-      const startRadius = getComputedStyle(panel).borderRadius;
-
-      global.gsap.to(panel, {
-        padding: compact.padding,
-        borderRadius: compact.borderRadius,
-        duration: 0.38,
-        ease: 'appleSpring',
-      });
-
-      global.gsap.to(morphState, {
-        p: 1,
-        duration: 0.38,
-        ease: 'appleSpring',
-        onUpdate: () => {
-          // Bám theo tọa độ thực của chiếc bảng nhỏ trong mỗi frame để khớp tuyệt đối 100% khi chạm đích
-          const liveRect = activeAnchorEl ? activeAnchorEl.getBoundingClientRect() : compact;
-          const t = morphState.p;
-          const curLeft = startRect.left + (liveRect.left - startRect.left) * t;
-          const curTop = startRect.top + (liveRect.top - startRect.top) * t;
-          const curW = startRect.width + (liveRect.width - startRect.width) * t;
-          const curH = startRect.height + (liveRect.height - startRect.height) * t;
-
-          panel.style.left = `${curLeft.toFixed(1)}px`;
-          panel.style.top = `${curTop.toFixed(1)}px`;
-          panel.style.width = `${curW.toFixed(1)}px`;
-          panel.style.height = `${curH.toFixed(1)}px`;
-        },
-        onComplete: () => {
-          isOpen = false;
-          isClosing = false;
-          currentSubject = null;
-          currentSection = null;
-          restoreAnchorCard();
-          overlayEl.hidden = true;
-          overlayEl.style.backgroundColor = '';
-          overlayEl.style.backdropFilter = '';
-          overlayEl.style.webkitBackdropFilter = '';
-          overlayEl.replaceChildren();
+      const morphState = { t: 1 };
+      const tl = global.gsap.timeline({
+        onComplete: () => finishCloseState(),
+        onReverseComplete: () => {
+          if (sec && desc) {
+            desc.textContent = currentSource === 'teacher'
+              ? (sec.teacherDesc || sec.desc)
+              : (sec.modalDesc || sec.desc);
+          }
+          finishOpenState();
         },
       });
+      tl._origin = 'close';
+      activeTl = tl;
+
+      if (backdrop) {
+        tl.to(backdrop, { opacity: 0, duration: 0.28, ease: 'power2.out' }, 0);
+      }
+
+      tl.to(
+        morphState,
+        {
+          t: 0,
+          duration: 0.34,
+          ease: 'appleSpring',
+          onUpdate: () => applyMorphFrame(panel, compact, startRect, morphState.t, isClosing),
+        },
+        0
+      );
     }
 
     overlayEl.addEventListener('click', (e) => {
       if (e.target === overlayEl) close();
     });
 
+    global.addEventListener('knowverse:class-assignments-changed', () => {
+      syncModalStateFn?.();
+    });
+    global.addEventListener('knowverse:scopechange', () => {
+      syncModalStateFn?.();
+    });
+
+    let resizeRaf = 0;
+    const onViewportResize = () => {
+      if (!isOpen || resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        if (!isOpen) return;
+        if (activeTl) {
+          if (isClosing) {
+            finishCloseState();
+          } else {
+            activeTl.kill();
+            finishOpenState();
+          }
+        }
+        if (isOpen && !isClosing && activePanelEl) {
+          measurePanelMorphRest(activePanelEl);
+        }
+      });
+    };
+    global.addEventListener('resize', onViewportResize, { passive: true });
+    global.addEventListener('orientationchange', onViewportResize, { passive: true });
+
+    function refreshTheme(subjectName) {
+      if (!isOpen || !currentSubject) return;
+      if (subjectName && subjectName !== currentSubject) return;
+      const info = subjects[currentSubject];
+      if (activePanelEl && info) {
+        applyPanelTheme(activePanelEl, info);
+      }
+    }
+
+    function rebindAnchor() {
+      if (!isOpen || isClosing || !currentSection) return;
+      const nextAnchor = getAnchorElement?.(currentSection) || null;
+      activeAnchorEl = nextAnchor;
+      if (activeAnchorEl) {
+        activeAnchorEl.style.visibility = 'hidden';
+      }
+    }
+
     return {
       open,
       close,
+      refreshTheme,
+      rebindAnchor,
+      refreshContent: () => syncModalStateFn?.(),
       get isOpen() { return isOpen; },
     };
   }

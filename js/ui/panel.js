@@ -22,6 +22,12 @@
     let lastTime = null;
     let lastMeasureKey = '';
 
+    function applyCardTheme(card, info) {
+      if (!card || !info) return;
+      card.style.setProperty('--accent', info.accent || '#7dd3fc');
+      card.style.setProperty('--glow', info.glow || 'rgba(125, 211, 252, 0.34)');
+    }
+
     function buildCardsForSubject(subjectName) {
       layerEl.replaceChildren();
       cards.clear();
@@ -35,8 +41,7 @@
         card.type = 'button';
         card.className = 'sec-card pin';
         card.dataset.key = sec.key;
-        card.style.setProperty('--accent', info.accent);
-        card.style.setProperty('--glow', info.glow);
+        applyCardTheme(card, info);
         card.setAttribute('aria-label', `${sec.title}: ${sec.desc}. Bấm để mở danh sách chi tiết.`);
 
         const beak = document.createElement('span');
@@ -341,6 +346,16 @@
       return { x: entry.tipX, y: entry.tipY };
     }
 
+    function refreshTheme(subjectName) {
+      if (!isShown || !activeSubject) return;
+      if (subjectName && subjectName !== activeSubject) return;
+      const info = subjects[activeSubject];
+      if (!info) return;
+      for (const entry of cards.values()) {
+        applyCardTheme(entry.card, info);
+      }
+    }
+
     function getCardElement(key) {
       return cards.get(key)?.card || null;
     }
@@ -352,6 +367,7 @@
       layoutCards,
       getCardTip,
       getCardElement,
+      refreshTheme,
       get isShown() { return isShown; },
     };
   }

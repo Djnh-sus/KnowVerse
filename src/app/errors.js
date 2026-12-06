@@ -1,0 +1,121 @@
+// src/app/errors.js — Dịch mã lỗi Supabase / RPC / API sang tiếng Việt (API_THAM_CHIEU mục 9).
+
+export const ERROR_MESSAGES = Object.freeze({
+  not_authenticated: 'Bạn cần đăng nhập.',
+  forbidden: 'Bạn không có quyền làm việc này.',
+  banned: 'Tài khoản của bạn đang bị khóa.',
+  not_found: 'Không tìm thấy dữ liệu.',
+  profile_required: 'Bạn cần hoàn tất hồ sơ trước.',
+  confirmation_required: 'Hãy nhập lại mật khẩu để tiếp tục.',
+  quota_total_reached: 'Bạn đã đạt số bài tối đa. Xóa bớt bài cũ để đăng thêm.',
+  quota_pending_reached: 'Bạn đang có quá nhiều bài chờ duyệt. Đợi duyệt xong rồi gửi tiếp.',
+  quota_daily_reached: 'Hôm nay bạn đã gửi đủ số bài. Mai thử lại nhé.',
+  quota_feedback_reached: 'Hôm nay bạn đã gửi đủ phản hồi.',
+  quota_ai_reached: 'Hôm nay bạn đã dùng hết lượt chuyển nội dung bằng AI.',
+  lesson_not_available: 'Bài học này hiện chưa nhận nội dung.',
+  scope_not_allowed: 'Môn riêng của trường không đăng công khai được.',
+  no_school: 'Bạn chưa thuộc trường nào.',
+  no_class: 'Bạn chưa thuộc lớp nào.',
+  bad_scope: 'Phạm vi hiển thị không hợp lệ.',
+  grade_mismatch: 'Môn và lớp không cùng khối.',
+  invalid_state: 'Bài đang ở trạng thái không thể làm thao tác này.',
+  note_required: 'Cần ghi lý do khi từ chối.',
+  self_review: 'Bạn không thể duyệt bài của chính mình.',
+  contribution_inactive: 'Bài này đã bị ẩn hoặc xóa.',
+  open_revision_exists: 'Bài này đang có một bản chưa hoàn tất.',
+  nothing_published: 'Bài này chưa có bản đã duyệt để chỉnh sửa.',
+  bad_validation: 'Dữ liệu bài chưa hợp lệ, hãy kiểm tra lại.',
+  bad_questions: 'Dữ liệu bài chưa hợp lệ, hãy kiểm tra lại.',
+  bad_answers: 'Dữ liệu bài chưa hợp lệ, hãy kiểm tra lại.',
+  unknown_question: 'Dữ liệu bài chưa hợp lệ, hãy kiểm tra lại.',
+  too_many_questions: 'Tối đa 200 câu hỏi cho một bộ đề.',
+  questions_not_allowed: 'Loại nội dung này không có câu hỏi.',
+  artifact_too_large: 'File HTML quá lớn (tối đa 200.000 ký tự).',
+  bad_stars: 'Không thể chấm sao bài này.',
+  not_rateable: 'Không thể chấm sao bài này.',
+  not_a_teacher: 'Người này chưa được cấp quyền giáo viên hoặc không thuộc trường.',
+  in_other_school: 'Người này đang thuộc trường khác.',
+  already_in_school: 'Bạn đã thuộc một trường rồi.',
+  already_in_class: 'Học sinh này đã thuộc một lớp.',
+  invalid_code: 'Mã mời không đúng hoặc đã tắt.',
+  request_pending: 'Bạn đang có một yêu cầu vào trường chờ duyệt.',
+  user_not_found: 'Không có tài khoản với email này.',
+  user_banned: 'Tài khoản này đang bị khóa.',
+  user_has_roles: 'Người này còn giữ vai trò trong trường. Hãy gỡ vai trò trước.',
+  class_archived: 'Lớp này đã lưu trữ.',
+  class_name_taken: 'Tên hoặc mã này đã được dùng.',
+  school_slug_taken: 'Tên hoặc mã này đã được dùng.',
+  slug_taken: 'Tên hoặc mã này đã được dùng.',
+  bad_slug: 'Tên hoặc mã không hợp lệ.',
+  name_required: 'Tên hoặc mã không hợp lệ.',
+  subject_has_content: 'Môn đã có bài đăng nên không xóa được. Hãy ẩn môn.',
+  lesson_has_content: 'Bài học đã có bài đăng nên không xóa được.',
+  cannot_ban_self: 'Không thể khóa tài khoản này.',
+  cannot_ban_admin: 'Không thể khóa tài khoản này.',
+  query_too_short: 'Nhập ít nhất 2 ký tự để tìm.',
+  bad_limits: 'Giá trị hạn mức không hợp lệ.',
+  bad_prefs: 'Cài đặt thông báo không hợp lệ.',
+  bad_visibility: 'Chế độ chia sẻ không hợp lệ.',
+  not_unlisted: 'Bài này không ở chế độ chia sẻ bằng mã.',
+  already_viewer: 'Người này đã có quyền xem bài.',
+  too_many_viewers: 'Đã đạt giới hạn 1.000 người xem cho bài này.',
+  school_has_classes: 'Trường vẫn còn lớp học nên không thể xóa.',
+  school_has_content: 'Trường đã có bài đăng nên không thể xóa.',
+  class_has_content: 'Lớp đã có bài đăng nên không thể xóa. Hãy lưu trữ lớp thay vì xóa.',
+  no_question: 'Báo lỗi này không gắn với câu hỏi nào.',
+  bad_color: 'Mã màu không đúng định dạng (#RRGGBB).',
+  bad_icon: 'Mã biểu tượng không hợp lệ.',
+  admin_cannot_delete: 'Tài khoản quản trị viên không thể tự xóa theo cách này.',
+
+  // Mã lỗi Edge Function confirm-action, delete-account & Vercel Function /api/convert
+  password_not_set: 'Bạn chưa đặt mật khẩu. Hãy đặt mật khẩu trước.',
+  auth_unavailable: 'Dịch vụ xác thực đang tạm bận. Hãy thử lại sau vài giây.',
+  delete_failed: 'Chưa thể xóa tài khoản lúc này. Vui lòng thử lại.',
+  wrong_password: 'Mật khẩu không đúng.',
+  locked: 'Bạn nhập sai quá nhiều lần. Thử lại sau 15 phút.',
+  bad_request: 'Yêu cầu chưa hợp lệ, hãy kiểm tra lại nội dung.',
+  unauthorized: 'Phiên đăng nhập đã hết hạn. Bạn hãy đăng nhập lại.',
+  too_large: 'Nội dung gửi lên vượt quá giới hạn cho phép.',
+  ai_failed: 'AI chưa chuyển đổi được nội dung này. Bạn hãy thử lại hoặc soạn thủ công.',
+  timeout: 'Xử lý quá lâu, vui lòng thử lại với đoạn ngắn hơn.',
+  server_misconfigured: 'Máy chủ chưa được cấu hình đầy đủ. Hãy báo quản trị viên.',
+  token_invalid: 'Liên kết duyệt bài không hợp lệ hoặc đã bị thay đổi.',
+  token_used: 'Liên kết duyệt bài này đã được sử dụng trước đó.',
+  token_expired: 'Liên kết duyệt bài đã hết hạn (quá 7 ngày). Hãy mở mục Quản lý trên KnowVerse để duyệt.',
+  already_reviewed: 'Bài đóng góp này đã được xử lý trước đó.',
+});
+
+export function extractErrorCode(err) {
+  if (!err) return '';
+  if (typeof err === 'string') return err.trim();
+  const candidates = [err.error, err.code, err.message];
+  for (const raw of candidates) {
+    if (typeof raw !== 'string') continue;
+    const clean = raw.trim();
+    if (clean && ERROR_MESSAGES[clean]) return clean;
+  }
+  if (typeof err.message === 'string') {
+    const msg = err.message.trim();
+    const firstToken = msg.split(/[\s:()]+/)[0];
+    if (firstToken && ERROR_MESSAGES[firstToken]) return firstToken;
+    for (const key of Object.keys(ERROR_MESSAGES)) {
+      if (msg === key || msg.includes(key)) return key;
+    }
+  }
+  return '';
+}
+
+export function translateError(err, fallback = 'Có lỗi xảy ra, thử lại sau.') {
+  const code = extractErrorCode(err);
+  if (code && ERROR_MESSAGES[code]) {
+    return ERROR_MESSAGES[code];
+  }
+  if (err && typeof err === 'object') {
+    if (err.code === '23505') return 'Dữ liệu này đã tồn tại.';
+    if (/failed to fetch|networkerror|load failed/i.test(String(err.message || ''))) {
+      return 'Không kết nối được tới máy chủ. Kiểm tra mạng rồi thử lại.';
+    }
+  }
+  console.error('[KnowVerse] Unmapped error:', err);
+  return fallback;
+}

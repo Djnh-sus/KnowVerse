@@ -21,6 +21,12 @@
       return t * t * (3 - 2 * t);
     }
 
+    function applyHubTheme(group, info) {
+      if (!group || !info) return;
+      group.style.setProperty('--accent', info.accent || '#7dd3fc');
+      group.style.setProperty('--glow', info.glow || 'rgba(125, 211, 252, 0.34)');
+    }
+
     function build() {
       layerEl.replaceChildren();
       entries.length = 0;
@@ -32,8 +38,7 @@
         if (!info) return;
         const group = document.createElement('div');
         group.className = 'hub-group pin';
-        group.style.setProperty('--accent', info.accent);
-        group.style.setProperty('--glow', info.glow);
+        applyHubTheme(group, info);
 
         const inner = document.createElement('div');
         inner.className = 'hub-inner';
@@ -251,10 +256,21 @@
       return hubCoords.get(name) || null;
     }
 
+    function refreshTheme(subjectName) {
+      for (const entry of entries) {
+        if (subjectName && entry.name !== subjectName) continue;
+        const latest = subjects[entry.name];
+        if (!latest) continue;
+        entry.info = latest;
+        applyHubTheme(entry.group, latest);
+      }
+    }
+
     build();
     return {
       updateFrame,
       getHubPosition,
+      refreshTheme,
       rebuild: build,
     };
   }

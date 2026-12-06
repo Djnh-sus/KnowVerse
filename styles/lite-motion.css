@@ -13,7 +13,8 @@
 .lite-grade-trigger,
 .lite-grade-option,
 .lite-scope-head,
-.lite-scope-opt {
+.lite-scope-opt,
+.lite-source-btn {
   transition:
     border-color 0.22s ease,
     background-color 0.22s ease,
@@ -83,7 +84,7 @@
   .lite-back:hover,
   .lite-grade-trigger:hover {
     border-color: color-mix(in srgb, var(--accent) 85%, #fff);
-    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5), 0 0 20px var(--glow);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
   }
 
   .lite-grade-option:hover {
@@ -123,12 +124,13 @@
     color: #fff;
   }
 
-  /* Thẻ Môn học phát sáng Neon giống .hub:hover của bản 3D */
+  /* Thẻ Môn học phát sáng Neon 2 màu giống .hub:hover của bản 3D */
   .lite-subject-card:hover {
     border-color: color-mix(in srgb, var(--card-accent) 90%, #fff);
     box-shadow:
       0 20px 46px rgba(0, 0, 0, 0.65),
       0 0 34px var(--card-glow),
+      0 0 18px var(--card-glow-dark, transparent),
       inset 0 0 24px color-mix(in srgb, var(--card-accent) 26%, transparent);
   }
 
@@ -136,6 +138,7 @@
     border-color: color-mix(in srgb, var(--card-accent) 92%, #fff);
     box-shadow:
       0 0 28px var(--card-glow),
+      0 0 14px var(--card-glow-dark, transparent),
       inset 0 0 16px color-mix(in srgb, var(--card-accent) 38%, transparent);
   }
 
@@ -144,10 +147,10 @@
   }
 
   .lite-subject-card:hover .lite-subject-arrow {
-    background: var(--card-accent);
-    border-color: var(--card-accent);
-    color: #060913;
-    box-shadow: 0 0 18px var(--card-glow);
+    background: var(--card-btn-grad, var(--btn-grad, var(--card-accent)));
+    border-color: color-mix(in srgb, var(--card-accent) 72%, var(--card-accent-dark, var(--card-accent)));
+    color: var(--on-accent, #060913);
+    box-shadow: 0 0 18px var(--card-glow), 0 0 10px var(--card-glow-dark, transparent);
   }
 
   .lite-section-card:hover .lite-card-wm {
@@ -159,6 +162,7 @@
     box-shadow:
       0 22px 50px rgba(0, 0, 0, 0.65),
       0 0 36px var(--glow),
+      0 0 18px var(--glow-dark, transparent),
       inset 0 0 24px color-mix(in srgb, var(--accent) 24%, transparent);
   }
 
@@ -166,15 +170,17 @@
     border-color: color-mix(in srgb, var(--accent) 92%, #fff);
     box-shadow:
       0 0 32px var(--glow),
+      0 0 16px var(--glow-dark, transparent),
       inset 0 0 18px color-mix(in srgb, var(--accent) 38%, transparent);
   }
 
-  /* 3 Khung Phân hệ phát sáng Neon giống .sec-card:hover của bản 3D */
+  /* 3 Khung Phân hệ phát sáng Neon 2 màu giống .sec-card:hover của bản 3D */
   .lite-section-card:hover {
     border-color: color-mix(in srgb, var(--accent) 90%, #fff);
     box-shadow:
       0 22px 48px rgba(0, 0, 0, 0.65),
       0 0 32px var(--glow),
+      0 0 16px var(--glow-dark, transparent),
       inset 0 0 22px color-mix(in srgb, var(--accent) 22%, transparent);
   }
 
@@ -182,32 +188,33 @@
     border-color: color-mix(in srgb, var(--accent) 90%, #fff);
     box-shadow:
       0 0 24px var(--glow),
+      0 0 12px var(--glow-dark, transparent),
       inset 0 0 14px color-mix(in srgb, var(--accent) 34%, transparent);
   }
 
   .lite-section-card:hover .lite-section-arrow {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #060913;
-    box-shadow: 0 0 18px var(--glow);
+    background: var(--btn-grad, var(--accent));
+    border-color: color-mix(in srgb, var(--accent) 72%, var(--accent-dark, var(--accent)));
+    color: var(--on-accent, #060913);
+    box-shadow: 0 0 18px var(--glow), 0 0 10px var(--glow-dark, transparent);
   }
 
   .lite-upload-btn:hover {
-    box-shadow: 0 0 24px var(--glow);
+    box-shadow: 0 0 24px var(--glow), 0 0 14px var(--glow-dark, transparent);
     filter: brightness(1.08);
   }
 
   .lite-row:hover {
     border-color: color-mix(in srgb, var(--accent) 78%, #fff);
-    background: rgba(var(--accent-rgb), 0.08);
+    background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.09), rgba(var(--accent-dark-rgb, var(--accent-rgb)), 0.07));
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4), 0 0 18px color-mix(in srgb, var(--accent) 22%, transparent);
   }
 
   .lite-row:hover .lite-row-idx {
-    background: var(--accent);
-    border-color: var(--accent);
-    color: #060913;
-    box-shadow: 0 0 14px var(--glow);
+    background: var(--btn-grad, var(--accent));
+    border-color: color-mix(in srgb, var(--accent) 72%, var(--accent-dark, var(--accent)));
+    color: var(--on-accent, #060913);
+    box-shadow: 0 0 14px var(--glow), 0 0 8px var(--glow-dark, transparent);
   }
 
   .lite-btn--ghost:hover {

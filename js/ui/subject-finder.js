@@ -18,11 +18,17 @@
     { key: 'lop', label: 'Lớp' },
   ];
 
-  // Dữ liệu mẫu tạm thời để xem trước giao diện Trường / Lớp; khi nối Backend chỉ cần gọi KnowVerse3D.setScopeContext(...)
-  const DEFAULT_SCOPE_CONTEXT = {
-    school: { id: 'demo-school', name: 'Trường THPT' },
-    classInfo: { id: 'demo-12a2', name: '12A2' },
-  };
+  // Trên HTTP/HTTPS dùng phạm vi thật từ Supabase (mặc định Cộng đồng); trên file:/// giữ dữ liệu mẫu để xem trước
+  const IS_FILE_PROTOCOL = global.location && global.location.protocol === 'file:';
+  const DEFAULT_SCOPE_CONTEXT = IS_FILE_PROTOCOL
+    ? {
+        school: { id: 'demo-school', name: 'Trường THPT' },
+        classInfo: { id: 'demo-12a2', name: '12A2' },
+      }
+    : {
+        school: null,
+        classInfo: null,
+      };
 
   function findScopeDef(key) {
     return SEARCH_SCOPES.find((s) => s.key === key) || null;
@@ -538,12 +544,17 @@
 
       filteredNames.forEach((name, idx) => {
         const info = subjects[name] || {};
+        const accent = info.accent || '#7dd3fc';
+        const accentDark = info.accentDark || info.colors?.dark || accent;
+        const glow = info.glow || 'rgba(125, 211, 252, 0.34)';
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'kv-finder-item' + (idx === activeIndex ? ' is-active' : '');
         btn.setAttribute('role', 'option');
         btn.setAttribute('aria-selected', String(idx === activeIndex));
-        btn.style.setProperty('--item-accent', info.accent || '#7dd3fc');
+        btn.style.setProperty('--item-accent', accent);
+        btn.style.setProperty('--item-accent-dark', accentDark);
+        btn.style.setProperty('--item-glow', glow);
 
         const left = document.createElement('span');
         left.className = 'kv-finder-item-left';

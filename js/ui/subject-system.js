@@ -102,6 +102,20 @@
       }
     }
 
+    function applySystemTheme(info) {
+      if (!root || !info) return;
+      const accent = info.accent || '#7dd3fc';
+      root.style.setProperty('--accent', accent);
+      root.style.setProperty('--glow', info.glow || 'rgba(125, 211, 252, 0.34)');
+      for (const orb of formulaOrbs) {
+        orb.line.setAttribute('stroke', accent);
+      }
+      for (const p of planetNodes) {
+        p.spokeLine.setAttribute('stroke', accent);
+        p.beakLine.setAttribute('stroke', accent);
+      }
+    }
+
     function buildForSubject(subjectName, extraDelay = 0) {
       systemLayerEl.replaceChildren();
       orbitRings = [];
@@ -119,8 +133,7 @@
 
       root = document.createElement('div');
       root.className = 'sys pin';
-      root.style.setProperty('--accent', info.accent);
-      root.style.setProperty('--glow', info.glow);
+      applySystemTheme(info);
 
       inner = document.createElement('div');
       inner.className = 'sys-inner';
@@ -262,6 +275,16 @@
       systemLayerEl.hidden = true;
       systemLayerEl.replaceChildren();
       panelsController.hideAll();
+    }
+
+    function refreshCurrentTheme() {
+      if (!currentSubject || !root) return;
+      const info = subjects[currentSubject];
+      if (!info) {
+        hide();
+        return;
+      }
+      applySystemTheme(info);
     }
 
     function refreshCurrentSubject() {
@@ -538,6 +561,7 @@
     return {
       updateFrame,
       setHoveredKey,
+      refreshCurrentTheme,
       refreshCurrentSubject,
       hide,
     };

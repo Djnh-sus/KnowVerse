@@ -13,7 +13,14 @@
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
-  const { GRADES, SUBJECTS, SUBJECT_SECTIONS, getSectionItems } = global.StudyData;
+  const {
+    GRADES,
+    SUBJECTS,
+    SUBJECT_SECTIONS,
+    getSectionItems,
+    hasAssignedTeacher,
+    canManageTeacherContent,
+  } = global.StudyData;
   const Icons = global.LiteIcons;
   const Theme = global.LiteTheme;
 
@@ -72,11 +79,17 @@
     { key: 'lop', label: 'Lớp' },
   ];
 
-  // Dữ liệu mẫu tạm thời để xem trước giao diện Trường / Lớp; khi nối Backend chỉ cần gọi LiteApp.setScopeContext(...)
-  const DEFAULT_SCOPE_CONTEXT = {
-    school: { id: 'demo-school', name: 'Trường THPT' },
-    classInfo: { id: 'demo-12a2', name: '12A2' },
-  };
+  // Trên HTTP/HTTPS dùng phạm vi thật từ Supabase (mặc định Cộng đồng); trên file:/// giữ dữ liệu mẫu để xem trước
+  const IS_FILE_PROTOCOL = global.location && global.location.protocol === 'file:';
+  const DEFAULT_SCOPE_CONTEXT = IS_FILE_PROTOCOL
+    ? {
+        school: { id: 'demo-school', name: 'Trường THPT' },
+        classInfo: { id: 'demo-12a2', name: '12A2' },
+      }
+    : {
+        school: null,
+        classInfo: null,
+      };
 
   function findScopeDef(key) {
     return SEARCH_SCOPES.find((s) => s.key === key) || null;
@@ -149,6 +162,10 @@
     section: null,
     gradePopoverOpen: false,
     scopeAccordionOpen: false,
+    gradeAccordionOpen: false,
+    finderQuery: '',
+    finderActiveIndex: -1,
+    finderFilteredNames: [],
   };
 
   let toastTimer = 0;
@@ -162,6 +179,9 @@
   let detailClosing = false;
   let detailSubject = null;
   let detailSection = null;
+  let detailSource = 'community';
+  let syncDetailSourceFn = null;
+  let savedSyncDetailSourceFn = null;
   let activeSectionCardEl = null;
   let introPrepared = false;
 
@@ -414,7 +434,7 @@
     const scopeHead = $('.lite-scope-head', pop);
     const scopeList = $('.lite-scope-list', pop);
     const valEl = $('#liteScopeValue', pop);
-    const gradeList = $('.lite-grade-list', pop);
+    const gradeDrop = $('.lite-grade-drop', pop);
     const schoolCard = $('.lite-school-card', pop);
     const schoolNameEl = $('.lite-school-name', pop);
     const classCard = $('.lite-class-card', pop);
@@ -455,7 +475,12 @@
       if (isSchoolMode && schoolNameEl) schoolNameEl.textContent = schoolLabel;
     }
 
-    if (gradeList) gradeList.hidden = isClassMode;
+    if (gradeDrop) {
+      gradeDrop.hidden = isClassMode;
+      if (isClassMode && state.gradeAccordionOpen) setGradeAccordionOpen(false, true);
+    }
+    syncGradeDropdownUI();
+
     if (classCard) {
       classCard.hidden = !isClassMode;
       if (isClassMode) {
@@ -469,10 +494,7 @@
     if (animateSwitch && state.gradePopoverOpen && gsap && !isReduced()) {
       const target = isClassMode
         ? [classCard].filter(Boolean)
-        : [
-            ...(isSchoolMode && schoolCard ? [schoolCard] : []),
-            ...$$('.lite-grade-option', pop),
-          ];
+        : [isSchoolMode ? schoolCard : null, gradeDrop].filter(Boolean);
       if (target.length) {
         gsap.killTweensOf(target);
         gsap.fromTo(
@@ -484,23 +506,7 @@
     }
   }
 
-  function setScopeAccordionOpen(nextOpen, immediate = false) {
-    const pop = $('#liteGradePopover');
-    const canExpand = getAvailableScopesFor(state.scopeContext).length > 1;
-    const willOpen = canExpand && Boolean(nextOpen);
-    if (state.scopeAccordionOpen === willOpen && !immediate) return;
-    state.scopeAccordionOpen = willOpen;
-    if (!pop) return;
-
-    const box = $('.lite-scope', pop);
-    const head = $('.lite-scope-head', pop);
-    const wrap = $('.lite-scope-wrap', pop);
-    const opts = $$('.lite-scope-opt', pop);
-
-    if (box) box.classList.toggle('is-open', willOpen);
-    if (head) head.setAttribute('aria-expanded', String(willOpen));
-    if (wrap) wrap.setAttribute('aria-hidden', String(!willOpen));
-
+  function animateAccordionOptions(opts, willOpen, immediate) {
     if (gsap && !immediate && !isReduced()) {
       gsap.killTweensOf(opts);
       if (willOpen && opts.length) {
@@ -531,6 +537,117 @@
         btn.style.transform = '';
       });
     }
+  }
+
+  function setScopeAccordionOpen(nextOpen, immediate = false) {
+    const pop = $('#liteGradePopover');
+    const canExpand = getAvailableScopesFor(state.scopeContext).length > 1;
+    const willOpen = canExpand && Boolean(nextOpen);
+    if (state.scopeAccordionOpen === willOpen && !immediate) return;
+    if (willOpen && state.gradeAccordionOpen) setGradeAccordionOpen(false, true);
+    state.scopeAccordionOpen = willOpen;
+    if (!pop) return;
+
+    const box = $('.lite-scope', pop);
+    const head = $('.lite-scope-head', pop);
+    const wrap = $('.lite-scope-wrap', pop);
+    const opts = $$('.lite-scope-opt', pop);
+
+    if (box) box.classList.toggle('is-open', willOpen);
+    if (head) head.setAttribute('aria-expanded', String(willOpen));
+    if (wrap) wrap.setAttribute('aria-hidden', String(!willOpen));
+    animateAccordionOptions(opts, willOpen, immediate);
+  }
+
+  function setGradeAccordionOpen(nextOpen, immediate = false) {
+    const pop = $('#liteGradePopover');
+    const isClassMode = state.scope === 'lop' && Boolean(state.scopeContext.classInfo);
+    const willOpen = !isClassMode && Boolean(nextOpen);
+    if (state.gradeAccordionOpen === willOpen && !immediate) return;
+    if (willOpen && state.scopeAccordionOpen) setScopeAccordionOpen(false, true);
+    state.gradeAccordionOpen = willOpen;
+    if (!pop) return;
+
+    const box = $('.lite-grade-drop', pop);
+    const head = $('.lite-grade-drop-head', pop);
+    const wrap = $('.lite-grade-drop-wrap', pop);
+    const opts = $$('.lite-grade-option', pop);
+
+    if (box) box.classList.toggle('is-open', willOpen);
+    if (head) head.setAttribute('aria-expanded', String(willOpen));
+    if (wrap) wrap.setAttribute('aria-hidden', String(!willOpen));
+    animateAccordionOptions(opts, willOpen, immediate);
+  }
+
+  function syncGradeDropdownUI() {
+    const pop = $('#liteGradePopover');
+    if (!pop) return;
+    const valEl = $('#liteGradeDropValue', pop);
+    if (valEl) valEl.textContent = `Khối ${state.grade}`;
+
+    const list = $('.lite-grade-list', pop);
+    if (!list) return;
+    list.replaceChildren();
+    GRADES.forEach((item) => {
+      list.appendChild(createGradeOptionButton(item));
+    });
+  }
+
+  function createGradeOptionButton(item) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    const isActive = item.active && item.grade === state.grade;
+    btn.className = `lite-grade-option${isActive ? ' is-active' : ''}${!item.active ? ' is-locked' : ''}`;
+    btn.setAttribute('role', 'menuitemradio');
+    btn.setAttribute('aria-checked', String(isActive));
+
+    const left = document.createElement('span');
+    left.className = 'lite-grade-option-left';
+    if (item.active) {
+      const dot = document.createElement('span');
+      dot.className = 'grade-dot';
+      left.appendChild(dot);
+    } else {
+      const lock = document.createElement('span');
+      lock.className = 'grade-lock';
+      lock.innerHTML = Icons.ui.lock;
+      left.appendChild(lock);
+    }
+
+    const name = document.createElement('span');
+    name.textContent = item.label;
+    left.appendChild(name);
+
+    const st = document.createElement('span');
+    st.className = 'grade-state';
+    st.textContent = item.status;
+
+    btn.append(left, st);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      handleGradeOptionSelect(item, btn);
+    });
+    return btn;
+  }
+
+  function handleGradeOptionSelect(item, btn) {
+    if (!item.active) {
+      if (gsap && !isReduced()) {
+        gsap.fromTo(
+          btn,
+          { x: -7 },
+          { x: 0, duration: 0.46, ease: 'elastic.out(1.45, 0.28)', overwrite: 'auto' }
+        );
+      }
+      toast(`${item.label} sắp mở. Hiện chỉ mở Khối ${state.grade}.`);
+      return;
+    }
+    state.grade = item.grade;
+    syncScopeUI();
+    setGradeAccordionOpen(false);
+    closeGradePopover();
+    global.dispatchEvent(new CustomEvent('kv:gradechange', { detail: { grade: item.grade } }));
+    toast(`Đã chọn ${item.label}`);
   }
 
   function notifyScopeChange() {
@@ -597,14 +714,7 @@
     return () => scopeListeners.delete(fn);
   }
 
-  function buildGradePopover() {
-    const pop = $('#liteGradePopover');
-    if (!pop) return;
-
-    state.scopeAccordionOpen = false;
-    pop.replaceChildren();
-
-    // 1. Khối chọn Phạm vi (Chung / Trường / Lớp theo quyền thành viên) nằm trên cùng
+  function buildScopeSection() {
     const scopeBox = document.createElement('div');
     scopeBox.className = 'lite-scope';
 
@@ -642,11 +752,6 @@
     scopeWrap.appendChild(scopeInner);
     scopeBox.append(scopeHead, scopeWrap);
 
-    const divider = document.createElement('div');
-    divider.className = 'lite-popover-divider';
-    divider.setAttribute('aria-hidden', 'true');
-
-    // 2S. Khung thẻ tĩnh hiển thị tên trường khi đang ở phạm vi Trường (vẫn giữ danh sách Chọn Khối bên dưới)
     const schoolCard = document.createElement('div');
     schoolCard.className = 'lite-school-card';
     schoolCard.hidden = true;
@@ -668,7 +773,6 @@
       <span class="lite-class-badge">Đang xem</span>
     `;
 
-    // 2A. Khung thẻ tĩnh hiển thị thông tin lớp khi đang ở phạm vi Lớp (tắt chọn khối)
     const classCard = document.createElement('div');
     classCard.className = 'lite-class-card';
     classCard.hidden = true;
@@ -691,66 +795,258 @@
       </div>
     `;
 
-    // 2B. Danh sách Chọn Khối (10 / 11 / 12 — chỉ hiện khi ở phạm vi Chung / Trường)
-    const gradeList = document.createElement('div');
-    gradeList.className = 'lite-grade-list';
+    return { scopeBox, schoolCard, classCard };
+  }
 
-    GRADES.forEach((item) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      const isActive = item.active && item.grade === state.grade;
-      btn.className = `lite-grade-option${isActive ? ' is-active' : ''}${!item.active ? ' is-locked' : ''}`;
-      btn.setAttribute('role', 'menuitemradio');
-      btn.setAttribute('aria-checked', String(isActive));
+  function buildGradeDropdownSection() {
+    const gradeDrop = document.createElement('div');
+    gradeDrop.className = 'lite-grade-drop';
 
-      const left = document.createElement('span');
-      left.className = 'lite-grade-option-left';
-
-      if (item.active) {
-        const dot = document.createElement('span');
-        dot.className = 'grade-dot';
-        left.appendChild(dot);
-      } else {
-        const lock = document.createElement('span');
-        lock.className = 'grade-lock';
-        lock.innerHTML = Icons.ui.lock;
-        left.appendChild(lock);
-      }
-
-      const name = document.createElement('span');
-      name.textContent = item.label;
-      left.appendChild(name);
-
-      const st = document.createElement('span');
-      st.className = 'grade-state';
-      st.textContent = item.status;
-
-      btn.append(left, st);
-
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (!item.active) {
-          if (gsap && !isReduced()) {
-            gsap.fromTo(
-              btn,
-              { x: -7 },
-              { x: 0, duration: 0.46, ease: 'elastic.out(1.45, 0.28)', overwrite: 'auto' }
-            );
-          }
-          toast(`${item.label} sắp mở. Hiện chỉ mở Khối ${state.grade}.`);
-          return;
-        }
-        state.grade = item.grade;
-        buildGradePopover();
-        closeGradePopover();
-        toast(`Đã chọn ${item.label}`);
-      });
-
-      gradeList.appendChild(btn);
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'lite-grade-drop-head';
+    head.setAttribute('aria-expanded', 'false');
+    head.setAttribute('aria-label', 'Chọn khối lớp');
+    head.innerHTML = `
+      <span class="lite-scope-text">
+        <span class="lite-scope-prefix">Khối:</span>
+        <span class="lite-scope-value" id="liteGradeDropValue">Khối ${state.grade}</span>
+      </span>
+      <span class="lite-scope-chev" aria-hidden="true">${Icons.ui.chevronDown}</span>
+    `;
+    head.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setGradeAccordionOpen(!state.gradeAccordionOpen);
     });
 
-    pop.append(scopeBox, schoolCard, divider, classCard, gradeList);
+    const wrap = document.createElement('div');
+    wrap.className = 'lite-grade-drop-wrap';
+    wrap.setAttribute('aria-hidden', 'true');
+
+    const inner = document.createElement('div');
+    inner.className = 'lite-grade-drop-inner';
+
+    const gradeList = document.createElement('div');
+    gradeList.className = 'lite-grade-list';
+    gradeList.setAttribute('role', 'radiogroup');
+    gradeList.setAttribute('aria-label', 'Danh sách khối lớp');
+
+    inner.appendChild(gradeList);
+    wrap.appendChild(inner);
+    gradeDrop.append(head, wrap);
+    return gradeDrop;
+  }
+
+  function normalizeFinderText(str) {
+    if (typeof global.StudyData?.normalizeSearchText === 'function') {
+      return global.StudyData.normalizeSearchText(str);
+    }
+    return String(str || '').toLowerCase().trim();
+  }
+
+  function selectLiteSubjectAndClose(name) {
+    if (!name || !SUBJECTS[name]) return;
+    state.finderQuery = '';
+    const input = $('#liteFinderInput');
+    if (input) input.value = '';
+    const clearBtn = $('#liteFinderClear');
+    if (clearBtn) clearBtn.hidden = true;
+    closeGradePopover();
+    navigate(name, null);
+  }
+
+  function syncLiteFinderActiveHighlight() {
+    const list = $('#liteFinderList');
+    if (!list) return;
+    const btns = $$('.lite-finder-item', list);
+    btns.forEach((btn, idx) => {
+      const active = idx === state.finderActiveIndex;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+      if (active) btn.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  function renderLiteFinderList() {
+    const list = $('#liteFinderList');
+    const countEl = $('#liteFinderCount');
+    if (!list) return;
+
+    const allNames = Object.keys(SUBJECTS);
+    if (countEl) countEl.textContent = String(allNames.length);
+
+    const q = normalizeFinderText(state.finderQuery);
+    const filtered = q
+      ? allNames.filter((name) => normalizeFinderText(name).includes(q))
+      : allNames;
+
+    state.finderFilteredNames = filtered;
+    if (state.finderActiveIndex >= filtered.length) {
+      state.finderActiveIndex = filtered.length ? 0 : -1;
+    }
+
+    list.replaceChildren();
+    if (!filtered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'lite-finder-empty';
+      empty.textContent = q
+        ? `Không tìm thấy môn "${state.finderQuery.trim()}".`
+        : 'Chưa có môn học nào trong phạm vi này.';
+      list.appendChild(empty);
+      return;
+    }
+
+    filtered.forEach((name, idx) => {
+      const info = SUBJECTS[name];
+      const item = document.createElement('button');
+      item.type = 'button';
+      const isCurrent = state.subject === name;
+      item.className = `lite-finder-item${idx === state.finderActiveIndex ? ' is-active' : ''}${isCurrent ? ' is-current' : ''}`;
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', String(idx === state.finderActiveIndex));
+      item.style.setProperty('--item-accent', info?.accent || '#7dd3fc');
+      item.style.setProperty('--item-accent-dark', info?.accentDark || info?.colors?.dark || info?.accent || '#0284c7');
+      item.style.setProperty('--item-glow', info?.glow || 'rgba(125, 211, 252, 0.42)');
+
+      const left = document.createElement('span');
+      left.className = 'lite-finder-item-left';
+      const dot = document.createElement('span');
+      dot.className = 'lite-finder-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      const label = document.createElement('span');
+      label.className = 'lite-finder-name';
+      label.textContent = name;
+      left.append(dot, label);
+
+      const go = document.createElement('span');
+      go.className = 'lite-finder-go';
+      go.setAttribute('aria-hidden', 'true');
+      go.textContent = isCurrent ? '●' : '→';
+
+      item.append(left, go);
+      item.addEventListener('pointerenter', () => {
+        state.finderActiveIndex = idx;
+        syncLiteFinderActiveHighlight();
+      });
+      item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectLiteSubjectAndClose(name);
+      });
+      list.appendChild(item);
+    });
+  }
+
+  function buildSubjectSearchSection() {
+    const wrap = document.createElement('div');
+    wrap.className = 'lite-finder-section';
+
+    const head = document.createElement('div');
+    head.className = 'lite-finder-head';
+    head.innerHTML = `
+      <span class="lite-finder-head-label">Môn học</span>
+      <span class="lite-finder-head-count" id="liteFinderCount">0</span>
+    `;
+
+    const searchRow = document.createElement('div');
+    searchRow.className = 'lite-finder-search';
+
+    const icon = document.createElement('span');
+    icon.className = 'lite-finder-search-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.innerHTML = `
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="7"/>
+        <path d="M20 20l-3.6-3.6"/>
+      </svg>
+    `;
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'liteFinderInput';
+    input.className = 'lite-finder-input';
+    input.placeholder = 'Tìm môn học...';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.value = state.finderQuery;
+    input.setAttribute('aria-label', 'Tìm nhanh môn học');
+
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.id = 'liteFinderClear';
+    clearBtn.className = 'lite-finder-clear';
+    clearBtn.hidden = !state.finderQuery;
+    clearBtn.setAttribute('aria-label', 'Xóa từ khóa tìm môn');
+    clearBtn.textContent = '×';
+
+    input.addEventListener('input', () => {
+      state.finderQuery = input.value;
+      clearBtn.hidden = !state.finderQuery;
+      state.finderActiveIndex = state.finderQuery.trim() ? 0 : -1;
+      renderLiteFinderList();
+    });
+
+    input.addEventListener('keydown', (e) => {
+      const len = state.finderFilteredNames.length;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (!len) return;
+        state.finderActiveIndex = (state.finderActiveIndex + 1 + len) % len;
+        syncLiteFinderActiveHighlight();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!len) return;
+        state.finderActiveIndex = state.finderActiveIndex <= 0 ? len - 1 : state.finderActiveIndex - 1;
+        syncLiteFinderActiveHighlight();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (!len) return;
+        const pickIdx = state.finderActiveIndex >= 0 ? state.finderActiveIndex : 0;
+        selectLiteSubjectAndClose(state.finderFilteredNames[pickIdx]);
+      }
+    });
+
+    clearBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.finderQuery = '';
+      state.finderActiveIndex = -1;
+      input.value = '';
+      clearBtn.hidden = true;
+      renderLiteFinderList();
+      input.focus();
+    });
+
+    searchRow.append(icon, input, clearBtn);
+
+    const list = document.createElement('div');
+    list.id = 'liteFinderList';
+    list.className = 'lite-finder-list';
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', 'Danh sách môn học');
+    list.setAttribute('data-lenis-prevent', '');
+
+    wrap.append(head, searchRow, list);
+    return wrap;
+  }
+
+  function buildGradePopover() {
+    const pop = $('#liteGradePopover');
+    if (!pop) return;
+
+    state.scopeAccordionOpen = false;
+    state.gradeAccordionOpen = false;
+    pop.replaceChildren();
+
+    const { scopeBox, schoolCard, classCard } = buildScopeSection();
+    const gradeDrop = buildGradeDropdownSection();
+    const divider = document.createElement('div');
+    divider.className = 'lite-popover-divider';
+    divider.setAttribute('aria-hidden', 'true');
+    const searchSection = buildSubjectSearchSection();
+
+    pop.append(scopeBox, schoolCard, classCard, gradeDrop, divider, searchSection);
     syncScopeUI();
+    renderLiteFinderList();
+    global.KV_SCOPE?.syncScopeToMountedMode?.();
   }
 
   function openGradePopover() {
@@ -760,17 +1056,18 @@
 
     state.gradePopoverOpen = true;
     setScopeAccordionOpen(false, true);
+    setGradeAccordionOpen(false, true);
+    renderLiteFinderList();
     btn.setAttribute('aria-expanded', 'true');
     pop.hidden = false;
 
     const isSchoolMode = state.scope === 'truong' && Boolean(state.scopeContext.school);
     const isClassMode = state.scope === 'lop' && Boolean(state.scopeContext.classInfo);
-    const bodyItems = isClassMode
-      ? [$('.lite-class-card', pop)].filter(Boolean)
-      : [
-          ...(isSchoolMode ? [$('.lite-school-card', pop)].filter(Boolean) : []),
-          ...$$('.lite-grade-option', pop),
-        ];
+    const bodyItems = [
+      isClassMode ? $('.lite-class-card', pop) : isSchoolMode ? $('.lite-school-card', pop) : null,
+      !isClassMode ? $('.lite-grade-drop', pop) : null,
+      $('.lite-finder-section', pop),
+    ].filter(Boolean);
 
     if (gsap && !isReduced()) {
       gsap.killTweensOf([pop, ...bodyItems]);
@@ -799,6 +1096,7 @@
 
     state.gradePopoverOpen = false;
     setScopeAccordionOpen(false, true);
+    setGradeAccordionOpen(false, true);
     btn.setAttribute('aria-expanded', 'false');
 
     if (gsap && !isReduced() && !immediate) {
@@ -824,7 +1122,24 @@
     else openGradePopover();
   }
 
-  // ---------- 1. Dựng Màn hình Trang chủ (Cụm tiêu đề KnowVerse không đóng hộp + 5 thẻ dọc 1 hàng ngang) ----------
+  // ---------- 1. Dựng Màn hình Trang chủ (Cụm tiêu đề KnowVerse không đóng hộp + lưới thẻ dọc tự co giãn) ----------
+  function computeSubjectGridCols(total) {
+    if (total <= 1) return 1;
+    if (total <= 5) return total;
+    if (total === 6) return 3;
+    return Math.min(5, Math.ceil(total / 2));
+  }
+
+  function renderSubjectIcon(subjectName) {
+    const iconKey = SUBJECTS[subjectName]?.icon;
+    const customDeco = iconKey && Icons.deco && Icons.deco[iconKey];
+    if (customDeco && customDeco.d) {
+      const inner = customDeco.d.replace(/%C%/g, 'currentColor');
+      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${inner}</svg>`;
+    }
+    return Icons.subject(subjectName);
+  }
+
   function initHomeStage() {
     const stage = $('#liteHomeStage');
     if (!stage) return;
@@ -851,11 +1166,27 @@
     row.className = 'lite-subjects-row';
     row.setAttribute('aria-label', 'Các môn học');
 
-    Object.keys(SUBJECTS).forEach((name) => {
+    const subjectNames = Object.keys(SUBJECTS);
+    row.style.setProperty('--lite-subject-cols', String(computeSubjectGridCols(subjectNames.length)));
+
+    if (!subjectNames.length) {
+      row.classList.add('is-empty');
+      const emptyBox = document.createElement('div');
+      emptyBox.className = 'lite-subjects-empty';
+      emptyBox.textContent = 'Chưa có môn học nào.';
+      row.appendChild(emptyBox);
+      stage.append(banner, row);
+      return;
+    }
+
+    subjectNames.forEach((name) => {
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'lite-subject-card';
       card.dataset.subject = name;
+      Theme.applyCardVars(card, name);
+
+      const subjectSvg = renderSubjectIcon(name);
 
       // Lớp trang trí chìm (vòng quỹ đạo mảnh + watermark icon môn) làm rõ nền trong khung
       const deco = document.createElement('span');
@@ -865,12 +1196,12 @@
       orbit.className = 'lite-card-orbit';
       const wm = document.createElement('span');
       wm.className = 'lite-card-wm';
-      wm.innerHTML = Icons.subject(name);
+      wm.innerHTML = subjectSvg;
       deco.append(orbit, wm);
 
       const iconBox = document.createElement('span');
       iconBox.className = 'lite-subject-icon';
-      iconBox.innerHTML = Icons.subject(name);
+      iconBox.innerHTML = subjectSvg;
 
       const h2 = document.createElement('h2');
       h2.className = 'lite-subject-name';
@@ -911,7 +1242,7 @@
   }
 
   function getHomeCard(subjectName) {
-    return $(`.lite-subject-card[data-subject="${subjectName}"]`, $('#liteHomeStage'));
+    return $$('.lite-subject-card', $('#liteHomeStage')).find((c) => c.dataset.subject === subjectName) || null;
   }
 
   // ---------- 2. Dựng Màn hình Trang Môn (Cột trái Khung Môn lớn + Cột phải 3 khung Phân hệ lớn) ----------
@@ -923,6 +1254,7 @@
 
     const stage = document.createElement('div');
     stage.className = 'lite-subject-stage';
+    Theme.applyCardVars(stage, subjectName);
 
     const heroSlot = document.createElement('div');
     heroSlot.className = 'lite-hero-slot';
@@ -930,6 +1262,9 @@
     const hero = document.createElement('section');
     hero.className = 'lite-subject-hero';
     hero.dataset.subject = subjectName;
+    Theme.applyCardVars(hero, subjectName);
+
+    const subjectSvg = renderSubjectIcon(subjectName);
 
     const heroDeco = document.createElement('span');
     heroDeco.className = 'lite-card-deco';
@@ -939,10 +1274,10 @@
     const heroCardWm = document.createElement('span');
     heroCardWm.className = 'lite-card-wm lite-hero-card-wm';
     heroCardWm.style.opacity = '0';
-    heroCardWm.innerHTML = Icons.subject(subjectName);
+    heroCardWm.innerHTML = subjectSvg;
     const heroWm = document.createElement('span');
     heroWm.className = 'lite-card-wm lite-card-wm--center';
-    heroWm.innerHTML = Icons.subject(subjectName);
+    heroWm.innerHTML = subjectSvg;
     heroDeco.append(heroOrbit, heroCardWm, heroWm);
 
     const emblem = document.createElement('div');
@@ -954,7 +1289,7 @@
     ringInner.className = 'lite-hero-ring';
     const core = document.createElement('span');
     core.className = 'lite-hero-core';
-    core.innerHTML = Icons.subject(subjectName);
+    core.innerHTML = subjectSvg;
 
     emblem.append(ringOuter, ringInner, core);
 
@@ -1551,7 +1886,7 @@
     if (!animate || !gsap || isReduced() || !hero || !startHeroRect || startHeroRect.width < 10) {
       if (hero) {
         hero.classList.remove('is-morphing');
-        gsap && gsap.set(hero, { clearProps: 'left,top,width,height,transform,opacity' });
+        gsap && gsap.set(hero, { clearProps: 'left,top,width,height,borderRadius,transform,opacity' });
       }
       if (heroSlot) heroSlot.style.height = '';
       unlockOutgoingWrap(subjectWrap);
@@ -1719,7 +2054,6 @@
     if (!cardEl) return null;
     const rect = cardEl.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return null;
-    const cs = getComputedStyle(cardEl);
     const titleEl = $('.lite-section-title', cardEl);
     const descEl = $('.lite-section-desc', cardEl);
     const iconEl = $('.lite-section-icon', cardEl);
@@ -1740,8 +2074,6 @@
       top: rect.top,
       width: rect.width,
       height: rect.height,
-      padding: cs.padding,
-      borderRadius: cs.borderRadius,
       titleFontSize,
       descFontSize,
       titlePx,
@@ -1773,6 +2105,14 @@
     panel._morphRest = {
       targetRect,
       baseRadius,
+      h2,
+      desc,
+      pills: $('.lite-pills', panel),
+      closeBtn: $('.lite-detail-close', panel),
+      quickActions: $('.lite-quick-actions', panel),
+      extra: $('.lite-detail-extra', panel),
+      morphIcon: $('.lite-morph-sec-icon', panel),
+      morphSide: $('.lite-morph-sec-side', panel),
       targetTitlePx: parseFloat(getComputedStyle(h2).fontSize) || 28,
       targetDescPx: parseFloat(getComputedStyle(desc).fontSize) || 15,
       panelTitleLeft: h2Rect.left - targetRect.left,
@@ -1795,8 +2135,7 @@
     panel.style.width = `${baseW.toFixed(2)}px`;
     panel.style.height = `${baseH.toFixed(2)}px`;
 
-    const morphIcon = $('.lite-morph-sec-icon', panel);
-    const morphSide = $('.lite-morph-sec-side', panel);
+    const { morphIcon, morphSide } = rest;
     const borderL = rest.borderL || 1.5;
     const borderT = rest.borderT || 1.5;
     const borderR = rest.borderR || 1.5;
@@ -1820,14 +2159,7 @@
     const rest = panel._morphRest;
     if (!rest || !compact) return;
     const u = 1 - t;
-
-    const h2 = $('#liteDetailTitle', panel);
-    const desc = $('.lite-panel-desc', panel);
-    const pills = $('.lite-pills', panel);
-    const closeBtn = $('.lite-detail-close', panel);
-    const extra = $('.lite-detail-extra', panel);
-    const morphIcon = $('.lite-morph-sec-icon', panel);
-    const morphSide = $('.lite-morph-sec-side', panel);
+    const { h2, desc, pills, closeBtn, quickActions, extra, morphIcon, morphSide } = rest;
 
     const baseW = Math.max(1, modalRect.width);
     const baseH = Math.max(1, modalRect.height);
@@ -1891,13 +2223,17 @@
       closeBtn.style.opacity = modalChromeOp.toFixed(3);
       closeBtn.style.transform = `scale(${(1 / sx).toFixed(4)}, ${(1 / sy).toFixed(4)})`;
     }
+    if (quickActions) {
+      const quickOp = Math.max(0, Math.min(1, (t - 0.72) / 0.28));
+      quickActions.style.opacity = quickOp.toFixed(3);
+    }
     if (extra) {
       extra.style.opacity = modalChromeOp.toFixed(3);
       extra.style.transform = `scale(1, ${(sx / sy).toFixed(4)})`;
     }
   }
 
-  function renderDetailRows(listEl, subjectName, sec, items, query, animateRows = true) {
+  function renderDetailRows(listEl, subjectName, sec, items, query, animateRows = true, source = 'community') {
     const q = (query || '').trim().toLowerCase();
     const filtered = q
       ? items.filter(
@@ -1920,7 +2256,7 @@
       const emptyText = document.createElement('p');
       emptyText.className = 'lite-empty-text';
       emptyText.textContent = items.length === 0
-        ? 'Chưa có nội dung nào.'
+        ? (source === 'teacher' ? 'Giáo viên chưa đăng nội dung nào ở mục này.' : 'Chưa có nội dung nào.')
         : 'Không tìm thấy nội dung phù hợp.';
 
       empty.append(emptyIcon, emptyText);
@@ -1971,6 +2307,15 @@
 
       row.append(left, right);
       row.addEventListener('click', () => {
+        if (global.KV_CONTENT?.handleItemSelect) {
+          global.KV_CONTENT.handleItemSelect({
+            subject: subjectName,
+            section: sec.key,
+            source,
+            item,
+          });
+          return;
+        }
         toast('Nội dung này sắp mở.');
       });
 
@@ -2011,14 +2356,17 @@
       const desc = $('.lite-panel-desc', panel);
       const pills = $('.lite-pills', panel);
       const closeBtn = $('.lite-detail-close', panel);
+      const quickActions = $('.lite-quick-actions', panel);
       const extra = $('.lite-detail-extra', panel);
       const morphIcon = $('.lite-morph-sec-icon', panel);
       const morphSide = $('.lite-morph-sec-side', panel);
       panel.classList.remove('is-morphing');
       if (gsap) {
         gsap.set(panel, { clearProps: 'left,top,width,height,padding,borderRadius,transform,transformOrigin,opacity' });
-        gsap.set([h2, desc, pills, closeBtn, extra].filter(Boolean), { clearProps: 'fontSize,transform,transformOrigin,opacity,visibility' });
+        gsap.set([h2, desc, pills, closeBtn, quickActions, extra].filter(Boolean), { clearProps: 'fontSize,transform,transformOrigin,opacity,visibility' });
         gsap.set([morphIcon, morphSide].filter(Boolean), { clearProps: 'transform,opacity,left,right,top,width,height' });
+      } else if (quickActions) {
+        quickActions.style.opacity = '';
       }
     }
     if (overlayEl) overlayEl.style.pointerEvents = '';
@@ -2058,6 +2406,9 @@
     detailClosing = false;
     detailSubject = null;
     detailSection = null;
+    detailSource = 'community';
+    syncDetailSourceFn = null;
+    savedSyncDetailSourceFn = null;
     document.body.classList.remove('detail-open');
     restoreActiveSectionCard();
     resetSubjectStageItems();
@@ -2072,6 +2423,181 @@
       overlayEl.replaceChildren();
     }
     unlockScroll();
+  }
+
+  function computeLiteSourceEligibility() {
+    const scopeInfo = getSearchScopeInfo();
+    const eligible = Boolean(scopeInfo && scopeInfo.key === 'lop' && scopeInfo.classInfo);
+    return {
+      eligible,
+      classInfo: eligible ? scopeInfo.classInfo : null,
+    };
+  }
+
+  function renderLiteQuickActions(hostEl, subjectName, sec, actions, source) {
+    if (!hostEl) return;
+    hostEl.replaceChildren();
+    hostEl.style.opacity = '';
+    const list = Array.isArray(actions) ? actions : [];
+    hostEl.hidden = list.length === 0;
+    for (const act of list) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'lite-quick-btn lite-press';
+      btn.title = act.title || act.label || '';
+      const ic = document.createElement('span');
+      ic.className = 'lite-quick-icon';
+      ic.setAttribute('aria-hidden', 'true');
+      ic.textContent = act.icon || '★';
+      const lbl = document.createElement('span');
+      lbl.className = 'lite-quick-label';
+      lbl.textContent = act.label || act.title || '';
+      btn.append(ic, lbl);
+      btn.addEventListener('click', () => {
+        if (global.KV_CONTENT?.handleItemSelect) {
+          global.KV_CONTENT.handleItemSelect({
+            subject: subjectName,
+            section: sec.key,
+            source,
+            item: act,
+          });
+        }
+      });
+      hostEl.appendChild(btn);
+    }
+  }
+
+  function applyLiteModalSourceState(panel, subjectName, sec, animateSwitch = false) {
+    if (!panel || !sec) return;
+    const { eligible, classInfo } = computeLiteSourceEligibility(subjectName);
+    if (!eligible && detailSource !== 'community') {
+      detailSource = 'community';
+    }
+
+    const commItems = getSectionItems(subjectName, sec.key, { source: 'community', classInfo });
+    const teachItems = eligible ? getSectionItems(subjectName, sec.key, { source: 'teacher', classInfo }) : [];
+    const activeItems = detailSource === 'teacher' ? teachItems : commItems;
+
+    const quickHost = $('.lite-quick-actions', panel);
+    const headerActions = global.StudyData?.getSectionHeaderActions?.(subjectName, sec.key, {
+      source: detailSource,
+      classInfo,
+    }) || [];
+    renderLiteQuickActions(quickHost, subjectName, sec, headerActions, detailSource);
+
+    const countPill = $('.lite-pill-count', panel);
+    const sourceSep = $('.lite-source-sep', panel);
+    const sourceSwitch = $('.lite-source-switch', panel);
+    const commBtn = $('.lite-source-btn[data-source="community"]', panel);
+    const teachBtn = $('.lite-source-btn[data-source="teacher"]', panel);
+    const commCountEl = commBtn ? $('.lite-source-count', commBtn) : null;
+    const teachCountEl = teachBtn ? $('.lite-source-count', teachBtn) : null;
+    const h2 = $('#liteDetailTitle', panel);
+    const desc = $('.lite-panel-desc', panel);
+    const searchInput = $('.lite-search-input', panel);
+    const uploadBtn = $('.lite-upload-btn', panel);
+    const listWrap = $('.lite-list-wrap', panel);
+    const listEl = $('.lite-list', panel);
+    const morphIcon = $('.lite-morph-sec-icon', panel);
+    const morphCount = $('.lite-morph-sec-side .lite-section-count', panel);
+
+    if (countPill) {
+      countPill.hidden = eligible;
+      countPill.textContent = `${commItems.length} mục`;
+    }
+    if (sourceSep) sourceSep.hidden = !eligible;
+    if (sourceSwitch) {
+      sourceSwitch.hidden = !eligible;
+      if (eligible) {
+        const idx = detailSource === 'teacher' ? 1 : 0;
+        sourceSwitch.style.setProperty('--source-idx', String(idx));
+        const isComm = idx === 0;
+        if (commBtn) {
+          commBtn.classList.toggle('is-active', isComm);
+          commBtn.setAttribute('aria-selected', String(isComm));
+          commBtn.tabIndex = isComm ? 0 : -1;
+        }
+        if (teachBtn) {
+          teachBtn.classList.toggle('is-active', !isComm);
+          teachBtn.setAttribute('aria-selected', String(!isComm));
+          teachBtn.tabIndex = !isComm ? 0 : -1;
+        }
+        if (commCountEl) commCountEl.textContent = String(commItems.length);
+        if (teachCountEl) teachCountEl.textContent = String(teachItems.length);
+      }
+    }
+
+    if (h2) h2.textContent = sec.title;
+    if (desc && !panel.classList.contains('is-morphing')) {
+      desc.textContent = detailSource === 'teacher' ? (sec.teacherDesc || sec.desc) : sec.desc;
+    }
+
+    if (morphIcon) morphIcon.innerHTML = sec.iconSvg;
+    if (morphCount) morphCount.textContent = `${commItems.length} mục`;
+
+    if (searchInput) {
+      searchInput.placeholder = detailSource === 'teacher'
+        ? `Tìm ${sec.title.toLowerCase()} của giáo viên...`
+        : `Tìm trong ${sec.title.toLowerCase()}...`;
+      searchInput.oninput = () => {
+        if (listEl) renderDetailRows(listEl, subjectName, sec, activeItems, searchInput.value, false, detailSource);
+      };
+    }
+
+    if (uploadBtn) {
+      const txtEl = uploadBtn.querySelector('span:last-child');
+      if (detailSource === 'teacher') {
+        const curUser = global.KnowVersePortal?.currentUser || (state.user ? { name: state.user, role: 'user' } : null);
+        const canManage = Boolean(canManageTeacherContent?.(classInfo, subjectName, curUser));
+        uploadBtn.hidden = !canManage;
+        if (txtEl) txtEl.textContent = (sec.teacherUploadLabel || '+ Giao bài').replace(/^\+\s*/, '');
+        uploadBtn.onclick = () => {
+          if (global.KV_CONTENT?.handleUploadClick) {
+            global.KV_CONTENT.handleUploadClick({
+              subject: subjectName,
+              section: sec.key,
+              sectionTitle: sec.title,
+              source: 'teacher',
+            });
+            return;
+          }
+          toast('Tính năng giao nội dung của giáo viên sắp mở.');
+        };
+      } else {
+        uploadBtn.hidden = false;
+        if (txtEl) txtEl.textContent = (sec.uploadLabel || '+ Đăng tải').replace(/^\+\s*/, '');
+        uploadBtn.onclick = () => {
+          if (global.KV_CONTENT?.handleUploadClick) {
+            global.KV_CONTENT.handleUploadClick({
+              subject: subjectName,
+              section: sec.key,
+              sectionTitle: sec.title,
+              source: 'community',
+            });
+            return;
+          }
+          toast('Tính năng tải lên sắp mở.');
+        };
+      }
+    }
+
+    if (listWrap && listEl) {
+      detailLenis?.instance?.scrollTo?.(0, { immediate: true });
+      listWrap.scrollTop = 0;
+      renderDetailRows(listEl, subjectName, sec, activeItems, searchInput ? searchInput.value : '', !animateSwitch, detailSource);
+      if (animateSwitch && gsap && !isReduced()) {
+        gsap.killTweensOf(listEl);
+        gsap.fromTo(
+          listEl,
+          { autoAlpha: 0, y: 6 },
+          { autoAlpha: 1, y: 0, duration: 0.22, ease: 'appleSpring', clearProps: 'transform,opacity,visibility' }
+        );
+      }
+    }
+
+    if (!panel.classList.contains('is-morphing')) {
+      measurePanelMorphRest(panel);
+    }
   }
 
   function openDetailModal(subjectName, sectionKey, animate = true) {
@@ -2092,6 +2618,9 @@
       detailClosing = false;
       document.body.classList.add('detail-open');
       overlayEl.style.pointerEvents = '';
+      if (savedSyncDetailSourceFn) {
+        syncDetailSourceFn = savedSyncDetailSourceFn;
+      }
       const listWrapExisting = $('.lite-list-wrap', overlayEl);
       const listElExisting = $('.lite-list', overlayEl);
       if (!detailLenis && listWrapExisting && listElExisting) {
@@ -2116,8 +2645,8 @@
       gsap.set(overlayEl, { clearProps: 'opacity' });
     }
     restoreActiveSectionCard();
+    resetSubjectStageItems();
 
-    const items = getSectionItems(subjectName, sectionKey);
     const anchorCard = $(`.lite-section-card[data-key="${sectionKey}"]`, $('#liteSubjectStage'));
     activeSectionCardEl = anchorCard;
     if (activeSectionCardEl) resetCardTransforms(activeSectionCardEl);
@@ -2128,6 +2657,7 @@
     detailClosing = false;
     detailSubject = subjectName;
     detailSection = sectionKey;
+    detailSource = 'community';
     document.body.classList.add('detail-open');
     overlayEl.style.pointerEvents = '';
 
@@ -2155,9 +2685,53 @@
 
     const countPill = document.createElement('span');
     countPill.className = 'lite-pill-count';
-    countPill.textContent = `${items.length} mục`;
 
-    pills.append(subPill, countPill);
+    const sourceSep = document.createElement('span');
+    sourceSep.className = 'lite-source-sep';
+    sourceSep.setAttribute('aria-hidden', 'true');
+    sourceSep.hidden = true;
+
+    const sourceSwitch = document.createElement('div');
+    sourceSwitch.className = 'lite-source-switch';
+    sourceSwitch.setAttribute('role', 'tablist');
+    sourceSwitch.setAttribute('aria-label', 'Chọn nguồn nội dung');
+    sourceSwitch.style.setProperty('--source-idx', '0');
+    sourceSwitch.hidden = true;
+
+    const sourceThumb = document.createElement('span');
+    sourceThumb.className = 'lite-source-thumb';
+    sourceThumb.setAttribute('aria-hidden', 'true');
+
+    const commBtn = document.createElement('button');
+    commBtn.type = 'button';
+    commBtn.className = 'lite-source-btn is-active';
+    commBtn.dataset.source = 'community';
+    commBtn.setAttribute('role', 'tab');
+    commBtn.setAttribute('aria-selected', 'true');
+    const commLabel = document.createElement('span');
+    commLabel.className = 'lite-source-label';
+    commLabel.textContent = 'Chung';
+    const commCount = document.createElement('span');
+    commCount.className = 'lite-source-count';
+    commCount.textContent = '0';
+    commBtn.append(commLabel, commCount);
+
+    const teachBtn = document.createElement('button');
+    teachBtn.type = 'button';
+    teachBtn.className = 'lite-source-btn';
+    teachBtn.dataset.source = 'teacher';
+    teachBtn.setAttribute('role', 'tab');
+    teachBtn.setAttribute('aria-selected', 'false');
+    const teachLabel = document.createElement('span');
+    teachLabel.className = 'lite-source-label';
+    teachLabel.textContent = 'Giáo viên';
+    const teachCount = document.createElement('span');
+    teachCount.className = 'lite-source-count';
+    teachCount.textContent = '0';
+    teachBtn.append(teachLabel, teachCount);
+
+    sourceSwitch.append(sourceThumb, commBtn, teachBtn);
+    pills.append(subPill, countPill, sourceSep, sourceSwitch);
 
     const h2 = document.createElement('h2');
     h2.id = 'liteDetailTitle';
@@ -2168,14 +2742,24 @@
     desc.className = 'lite-panel-desc';
     desc.textContent = sec.desc;
 
-    heading.append(pills, h2, desc);
+    heading.append(h2, desc);
+
+    const topRow = document.createElement('div');
+    topRow.className = 'lite-detail-top-row';
+
+    const topActions = document.createElement('div');
+    topActions.className = 'lite-detail-top-actions';
+
+    const quickActions = document.createElement('div');
+    quickActions.className = 'lite-quick-actions';
+    quickActions.hidden = true;
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'lite-detail-close';
     closeBtn.setAttribute('aria-label', 'Đóng bảng chi tiết');
     closeBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>';
-    closeBtn.addEventListener('click', () => navigate(subjectName, null));
+    closeBtn.addEventListener('click', () => navigate(detailSubject || subjectName, null));
 
     if (gsap && global.matchMedia('(hover: hover)').matches) {
       closeBtn.addEventListener('pointerenter', () => {
@@ -2191,7 +2775,9 @@
       });
     }
 
-    top.append(heading, closeBtn);
+    topActions.append(quickActions, closeBtn);
+    topRow.append(pills, topActions);
+    top.append(topRow, heading);
     panel.appendChild(top);
 
     const extra = document.createElement('div');
@@ -2227,9 +2813,6 @@
     uploadText.textContent = (sec.uploadLabel || '+ Đăng tải').replace(/^\+\s*/, '');
 
     uploadBtn.append(uploadIcon, uploadText);
-    uploadBtn.onclick = () => {
-      toast('Tính năng tải lên sắp mở.');
-    };
 
     if (gsap && global.matchMedia('(hover: hover)').matches) {
       uploadBtn.addEventListener('pointerenter', () => {
@@ -2250,6 +2833,9 @@
     tools.append(searchWrap, uploadBtn);
     extra.appendChild(tools);
 
+    const listSection = document.createElement('div');
+    listSection.className = 'lite-list-section';
+
     const listWrap = document.createElement('div');
     listWrap.className = 'lite-list-wrap';
     listWrap.setAttribute('data-lenis-prevent', '');
@@ -2258,7 +2844,8 @@
     listEl.className = 'lite-list';
 
     listWrap.appendChild(listEl);
-    extra.appendChild(listWrap);
+    listSection.appendChild(listWrap);
+    extra.appendChild(listSection);
     panel.appendChild(extra);
 
     const morphIcon = document.createElement('span');
@@ -2271,7 +2858,6 @@
     morphSide.setAttribute('aria-hidden', 'true');
     const morphCount = document.createElement('span');
     morphCount.className = 'lite-section-count';
-    morphCount.textContent = `${items.length} mục`;
     const morphArrow = document.createElement('span');
     morphArrow.className = 'lite-section-arrow';
     morphArrow.innerHTML = Icons.ui.arrow;
@@ -2280,12 +2866,34 @@
     panel.append(morphIcon, morphSide);
     overlayEl.appendChild(panel);
 
-    renderDetailRows(listEl, subjectName, sec, items, '');
-    detailLenis = attachSmoothScroll(listWrap, listEl);
-
-    searchInput.oninput = () => {
-      renderDetailRows(listEl, subjectName, sec, items, searchInput.value, false);
+    const selectSource = (nextSource) => {
+      if (nextSource !== 'community' && nextSource !== 'teacher') return;
+      if (nextSource === detailSource || !detailOpen || detailClosing) return;
+      detailSource = nextSource;
+      searchInput.value = '';
+      const activeSec = SUBJECT_SECTIONS.find((s) => s.key === detailSection) || sec;
+      applyLiteModalSourceState(panel, detailSubject || subjectName, activeSec, true);
     };
+
+    commBtn.addEventListener('click', () => selectSource('community'));
+    teachBtn.addEventListener('click', () => selectSource('teacher'));
+    sourceSwitch.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      const next = detailSource === 'community' ? 'teacher' : 'community';
+      selectSource(next);
+      (next === 'teacher' ? teachBtn : commBtn).focus();
+    });
+
+    syncDetailSourceFn = () => {
+      if (!detailOpen || detailClosing || !detailSubject || !detailSection) return;
+      const activeSec = SUBJECT_SECTIONS.find((s) => s.key === detailSection);
+      if (activeSec) applyLiteModalSourceState(panel, detailSubject, activeSec, false);
+    };
+    savedSyncDetailSourceFn = syncDetailSourceFn;
+
+    applyLiteModalSourceState(panel, subjectName, sec, false);
+    detailLenis = attachSmoothScroll(listWrap, listEl);
 
     const targetRect = panel.getBoundingClientRect();
     measurePanelMorphRest(panel, targetRect);
@@ -2298,7 +2906,7 @@
         detailTl.kill();
         detailTl = null;
       }
-      gsap.killTweensOf([overlayEl, panel, h2, desc, pills, closeBtn, extra, morphIcon, morphSide, ...bgPeers]);
+      gsap.killTweensOf([overlayEl, panel, h2, desc, pills, closeBtn, quickActions, extra, morphIcon, morphSide, ...bgPeers]);
       gsap.set(bgPeers, { clearProps: 'transform,opacity,visibility' });
       const peerRects = bgPeers.map((el) => el.getBoundingClientRect());
       if (activeSectionCardEl) activeSectionCardEl.style.visibility = 'hidden';
@@ -2397,40 +3005,17 @@
       });
     }
 
-    const items = getSectionItems(subjectName, sectionKey);
-    const countPill = $('.lite-pill-count', panel);
-    const h2 = $('#liteDetailTitle', panel);
-    const desc = $('.lite-panel-desc', panel);
     const searchInput = $('.lite-search-input', panel);
-    const uploadBtn = $('.lite-upload-btn', panel);
     const listWrap = $('.lite-list-wrap', panel);
     const listEl = $('.lite-list', panel);
     const extra = $('.lite-detail-extra', panel);
 
-    if (countPill) countPill.textContent = `${items.length} mục`;
-    if (h2) h2.textContent = sec.title;
-    if (desc) desc.textContent = sec.desc;
-    measurePanelMorphRest(panel);
-
-    const morphIcon = $('.lite-morph-sec-icon', panel);
-    const morphCount = $('.lite-morph-sec-side .lite-section-count', panel);
-    if (morphIcon) morphIcon.innerHTML = sec.iconSvg;
-    if (morphCount) morphCount.textContent = `${items.length} mục`;
-
     if (searchInput) {
       searchInput.value = '';
-      searchInput.placeholder = `Tìm trong ${sec.title.toLowerCase()}...`;
-      searchInput.oninput = () => renderDetailRows(listEl, subjectName, sec, items, searchInput.value, false);
     }
 
-    if (uploadBtn) {
-      const txtEl = uploadBtn.querySelector('span:last-child');
-      if (txtEl) txtEl.textContent = (sec.uploadLabel || '+ Đăng tải').replace(/^\+\s*/, '');
-      uploadBtn.onclick = () => toast('Tính năng tải lên sắp mở.');
-    }
-
+    applyLiteModalSourceState(panel, subjectName, sec, false);
     if (listEl && listWrap) {
-      renderDetailRows(listEl, subjectName, sec, items, '');
       detailLenis = attachSmoothScroll(listWrap, listEl);
     }
 
@@ -2447,6 +3032,7 @@
     const overlayEl = $('#liteDetailOverlay');
     if (!overlayEl || !detailOpen) return;
 
+    syncDetailSourceFn = null;
     destroyDetailLenis();
 
     if (immediate || !gsap || isReduced() || !activeSectionCardEl) {
@@ -2458,9 +3044,23 @@
       return;
     }
 
+    if (activeSectionCardEl && !activeSectionCardEl.isConnected) {
+      const secLookup = detailSection || state.section;
+      activeSectionCardEl = secLookup
+        ? $(`.lite-section-card[data-key="${secLookup}"]`, $('#liteSubjectStage'))
+        : null;
+      if (!activeSectionCardEl) {
+        finishDetailCloseState(overlayEl);
+        return;
+      }
+    }
+
     if (detailTl) {
       if (detailClosing) return;
       detailClosing = true;
+      const earlySec = SUBJECT_SECTIONS.find((s) => s.key === (detailSection || state.section));
+      const earlyDesc = $('.lite-panel-desc', overlayEl);
+      if (earlySec && earlyDesc) earlyDesc.textContent = earlySec.desc;
       document.body.classList.remove('detail-open');
       overlayEl.style.pointerEvents = 'none';
       if (detailTl._origin === 'open') detailTl.reverse();
@@ -2480,6 +3080,7 @@
     const top = $('.lite-detail-top', panel);
     const pills = $('.lite-pills', panel);
     const closeBtn = $('.lite-detail-close', panel);
+    const quickActions = $('.lite-quick-actions', panel);
     const extra = $('.lite-detail-extra', panel);
     const morphIcon = $('.lite-morph-sec-icon', panel);
     const morphSide = $('.lite-morph-sec-side', panel);
@@ -2509,7 +3110,7 @@
 
     measurePanelMorphRest(panel, startRect);
 
-    gsap.killTweensOf([overlayEl, panel, h2, desc, top, pills, closeBtn, extra, morphIcon, morphSide]);
+    gsap.killTweensOf([overlayEl, panel, h2, desc, top, pills, closeBtn, quickActions, extra, morphIcon, morphSide].filter(Boolean));
 
     panel.classList.add('is-morphing');
     setupDetailMorphChrome(panel, compact, startRect);
@@ -2634,6 +3235,12 @@
 
     // 1. Mở hoặc đóng Bảng List chi tiết trên cùng một môn
     if (prevSubject && nextSubject === prevSubject) {
+      if (prevSection === nextSection) {
+        if (nextSection && !detailOpen) {
+          openDetailModal(nextSubject, nextSection, animate);
+        }
+        return;
+      }
       if (!prevSection && nextSection) {
         state.section = nextSection;
         openDetailModal(nextSubject, nextSection, animate);
@@ -2690,11 +3297,14 @@
 
   function render() {
     initHomeStage();
-    if (state.subject) {
+    if (state.subject && SUBJECTS[state.subject]) {
+      Theme.applyTheme(state.subject, { force: true });
       populateSubjectStage(state.subject);
       if (state.section) {
         openDetailModal(state.subject, state.section, false);
       }
+    } else {
+      Theme.applyTheme('home', { force: true });
     }
   }
 
@@ -2943,14 +3553,115 @@
     initScrollHeader();
 
     if (typeof global.StudyData?.onSubjectsChange === 'function') {
-      global.StudyData.onSubjectsChange(() => {
+      global.StudyData.onSubjectsChange((detail) => {
+        // 1. Môn đang mở vừa bị xóa -> đóng sạch Modal và về Trang chủ an toàn (không kích hoạt morph vào thẻ đã mất)
         if (state.subject && !SUBJECTS[state.subject]) {
-          navigate(null, null);
+          if (stageMorphTl) completeStageMorph();
+          if (detailOpen) closeDetailModal(true);
+          state.subject = null;
+          state.section = null;
+          initHomeStage();
+          Theme.applyTheme('home', { force: true });
+          showBackButton(false);
+          const subjectWrap = $('#liteSubjectStage');
+          const homeStage = $('#liteHomeStage');
+          if (subjectWrap) {
+            unlockOutgoingWrap(subjectWrap);
+            subjectWrap.hidden = true;
+            subjectWrap.classList.remove('lite-stage-outgoing');
+          }
+          if (homeStage) {
+            unlockOutgoingWrap(homeStage);
+            homeStage.hidden = false;
+            homeStage.classList.remove('lite-stage-outgoing');
+          }
+          if (location.hash && location.hash !== '#/') {
+            try {
+              history.replaceState(null, '', '#/');
+            } catch (_) {
+              location.hash = '#/';
+            }
+          }
+          return;
         }
+
+        // 2. Luôn đồng bộ lại danh sách thẻ Trang chủ & danh sách tìm nhanh môn
         initHomeStage();
-        render(false);
+        renderLiteFinderList();
+
+        if (!state.subject) {
+          Theme.applyTheme('home');
+          return;
+        }
+
+        // Nếu thay đổi chỉ liên quan đến môn khác (add/remove/update môn khác) thì giữ nguyên Trang môn & Modal hiện tại
+        const affectsActiveSubject =
+          !detail ||
+          detail.type === 'reset' ||
+          (detail.type === 'update' && detail.name === state.subject);
+        if (!affectsActiveSubject) {
+          return;
+        }
+
+        // 3. Đang ở trong 1 môn học vừa bị cập nhật/reset -> cập nhật bộ biến màu 2 tông & lớp nền SVG ngay
+        Theme.applyTheme(state.subject, { force: true });
+
+        const subjectWrap = $('#liteSubjectStage');
+        const stageEl = subjectWrap ? $('.lite-subject-stage', subjectWrap) : null;
+        const heroEl = subjectWrap ? $('.lite-subject-hero', subjectWrap) : null;
+
+        // Fix I1: Khi Modal chi tiết đang mở hoặc đang đóng morph (hoặc chỉ đổi màu không đổi cấu trúc), cập nhật tại chỗ (in-place)
+        // để giữ nguyên tham chiếu `activeSectionCardEl` & trạng thái ẩn của `bgPeers`, bảo toàn 100% close-morph!
+        if (detailOpen || (detail?.type === 'update' && !detail?.structureChanged && heroEl)) {
+          if (stageEl) {
+            Theme.applyCardVars(stageEl, state.subject);
+          }
+          if (heroEl) {
+            Theme.applyCardVars(heroEl, state.subject);
+            const iconHtml = renderSubjectIcon(state.subject);
+            $$('.lite-hero-card-wm, .lite-card-wm--center, .lite-hero-core', heroEl).forEach((el) => {
+              el.innerHTML = iconHtml;
+            });
+            $$('.lite-section-card', subjectWrap).forEach((cardEl) => {
+              const secKey = cardEl.dataset.key;
+              const countBadge = $('.lite-section-count', cardEl);
+              if (secKey && countBadge) {
+                countBadge.textContent = `${getSectionItems(state.subject, secKey).length} mục`;
+              }
+            });
+          } else if (detailOpen && !detailClosing) {
+            populateSubjectStage(state.subject);
+            activeSectionCardEl = $(`.lite-section-card[data-key="${detailSection}"]`, subjectWrap);
+            if (activeSectionCardEl) activeSectionCardEl.style.visibility = 'hidden';
+            if (!isReduced()) {
+              getSubjectBackgroundPeers(detailSection).forEach((el) => {
+                el.style.visibility = 'hidden';
+              });
+            }
+          }
+          if (detailOpen && !detailClosing && detail?.structureChanged) {
+            syncDetailSourceFn?.();
+          }
+          return;
+        }
+
+        if (!stageMorphTl) {
+          populateSubjectStage(state.subject);
+        }
       });
     }
+
+    global.addEventListener('knowverse:class-assignments-changed', () => {
+      syncDetailSourceFn?.();
+    });
+    global.addEventListener('knowverse:scopechange', () => {
+      syncDetailSourceFn?.();
+    });
+    global.addEventListener('kv:data', () => {
+      syncGradeDropdownUI();
+      renderLiteFinderList();
+      syncDetailSourceFn?.();
+    });
 
     $('#liteBack')?.addEventListener('click', stepBack);
 
@@ -3016,6 +3727,7 @@
         navigate(state.subject, null);
       } else if (state.gradePopoverOpen) {
         if (state.scopeAccordionOpen) setScopeAccordionOpen(false);
+        else if (state.gradeAccordionOpen) setGradeAccordionOpen(false);
         else closeGradePopover();
       } else if ($('#liteMenu') && !$('#liteMenu').hidden) {
         closeAccountMenu();
@@ -3076,6 +3788,14 @@
     playHomeIntroBounce,
     getMotionPref,
     setMotionPref,
+    getColorPalette: () => global.StudyData.getColorPalette(),
+    getSubjectTheme: (name) => global.StudyData.getSubjectTheme(name),
+    resolveSubjectTheme: (input, opts) => global.StudyData.resolveSubjectTheme(input, opts),
+    addSubject: (name, cfg, opts) => global.StudyData.addSubject(name, cfg, opts),
+    updateSubject: (name, patch) => global.StudyData.updateSubject(name, patch),
+    removeSubject: (name) => global.StudyData.removeSubject(name),
+    setSubjects: (next) => global.StudyData.setSubjects(next),
+    onSubjectsChange: (fn) => global.StudyData.onSubjectsChange(fn),
     SEARCH_SCOPES: SEARCH_SCOPES.map((s) => ({ ...s })),
     getAvailableScopes,
     getScopeContext,

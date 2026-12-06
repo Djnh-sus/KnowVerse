@@ -19,6 +19,9 @@
     removeSubject,
     setSubjects,
     onSubjectsChange,
+    getColorPalette,
+    getSubjectTheme,
+    resolveSubjectTheme,
   } = window.StudyData;
   const { clamp, bindPressFeedback, setUiScale } = window.UIMotion;
 
@@ -115,17 +118,31 @@
 
   const detailModal = window.UIDetailModal.createDetailModal($('#detailOverlay'), {
     getAnchorElement: (sectionKey) => panelsController?.getCardElement(sectionKey),
+    getScopeInfo: () => (subjectFinder ? subjectFinder.getScopeInfo() : { key: state.scope, label: 'Chung', school: null, classInfo: null }),
+    getCurrentUser: () => window.KnowVersePortal?.currentUser || (state.user ? { name: state.user, role: 'user' } : null),
     onOpenChange(isOpen) {
       document.body.classList.toggle('detail-open', isOpen);
       if (state.subject) {
         showBackButton(!isOpen);
       }
     },
-    onItemSelect({ subject, item }) {
-      toast(`${subject} · ${item.title} (nối nội dung thật ở bước sau)`);
+    onItemSelect(payload) {
+      if (window.KV_CONTENT?.handleItemSelect) {
+        window.KV_CONTENT.handleItemSelect(payload);
+        return;
+      }
+      toast(`${payload.subject} · ${payload.item.title}`);
     },
-    onUploadClick({ subject, sectionTitle }) {
-      toast(`Đăng tải vào "${sectionTitle}" môn ${subject} (làm ở bước nối Supabase)`);
+    onUploadClick(payload) {
+      if (window.KV_CONTENT?.handleUploadClick) {
+        window.KV_CONTENT.handleUploadClick(payload);
+        return;
+      }
+      if (payload.source === 'teacher') {
+        toast(`Giao nội dung vào "${payload.sectionTitle}" môn ${payload.subject}`);
+      } else {
+        toast(`Đăng tải vào "${payload.sectionTitle}" môn ${payload.subject}`);
+      }
     },
   });
 
@@ -170,10 +187,11 @@
     initialGrade: state.grade,
     onChangeGrade(g) {
       state.grade = g;
+      window.dispatchEvent(new CustomEvent('kv:gradechange', { detail: { grade: g } }));
       toast(`Đã chọn Khối ${g}`);
     },
     onLockedGrade(item) {
-      toast(`${item.label} sắp mở — hiện đang mở Khối 12`);
+      toast(`${item.label} sắp mở — hiện đang mở Khối ${state.grade}`);
     },
   });
 
@@ -208,11 +226,34 @@
     }
   }
 
-  // Đồng bộ toàn bộ 3D UI & quỹ đạo ngay khi Thêm / Sửa / Xóa môn qua StudyData hook
+  // Đồng bộ toàn bộ 3D UI & quỹ đạo ngay khi Thêm / Sửa / Xóa / Nạp lại môn qua StudyData hook
   function syncSubjects(changeDetail = null) {
     if (state.subject && !SUBJECTS[state.subject]) {
       detailModal.close(true);
     }
+
+    const isInPlaceUpdate = Boolean(
+      changeDetail &&
+      changeDetail.type === 'update' &&
+      !changeDetail.satellitesChanged
+    );
+
+    // Fix 3D I1: Khi chỉ đổi màu và/hoặc nội dung bài học (không đổi vệ tinh/thứ tự quỹ đạo),
+    // cập nhật tại chỗ không gọi thừa bh.update(), không re-bounce hệ sao và giữ nguyên `activeAnchorEl`!
+    if (isInPlaceUpdate) {
+      hubsController?.refreshTheme?.(changeDetail.name);
+      subjectFinder?.refresh();
+      if (state.subject && changeDetail.name === state.subject) {
+        subjectSystem?.refreshCurrentTheme?.();
+        panelsController?.refreshTheme?.(state.subject);
+        detailModal.refreshTheme?.(state.subject);
+        if (changeDetail.contentChanged && detailModal.isOpen) {
+          detailModal.refreshContent?.();
+        }
+      }
+      return;
+    }
+
     hubsController?.rebuild();
     subjectFinder?.refresh();
     if (bh) {
@@ -223,11 +264,26 @@
       }
       rebuildFallbackButtons();
     }
-    if (changeDetail?.type === 'update' && state.subject && changeDetail.name === state.subject) {
+
+    if (
+      state.subject &&
+      SUBJECTS[state.subject] &&
+      (changeDetail?.type === 'reset' || (changeDetail?.type === 'update' && changeDetail.name === state.subject))
+    ) {
       subjectSystem?.refreshCurrentSubject?.();
+      detailModal.refreshTheme?.(state.subject);
+      if (detailModal.isOpen) {
+        detailModal.rebindAnchor?.();
+        detailModal.refreshContent?.();
+      }
     }
   }
   onSubjectsChange(syncSubjects);
+  window.addEventListener('kv:data', () => {
+    if (detailModal.isOpen) {
+      detailModal.refreshContent?.();
+    }
+  });
 
   function onSubjectChanged(name) {
     state.subject = name || null;
@@ -328,6 +384,9 @@
     removeSubject,
     setSubjects,
     onSubjectsChange,
+    getColorPalette,
+    getSubjectTheme,
+    resolveSubjectTheme,
     SEARCH_SCOPES: window.UISubjectFinder ? window.UISubjectFinder.SCOPES : [],
     getAvailableScopes: () => (subjectFinder ? subjectFinder.getAvailableScopes() : []),
     getScopeContext: () => (subjectFinder ? subjectFinder.getScopeContext() : { school: null, classInfo: null }),

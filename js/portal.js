@@ -531,6 +531,9 @@
       overlay.hidden = true;
       overlay.style.pointerEvents = '';
       overlay.classList.remove('is-handoff-out', 'is-handoff-in');
+      if (overlay.id === 'settingsOverlay') {
+        collapseAllSettingGroups(overlay);
+      }
       if (window.gsap) {
         window.gsap.set([overlay, panel].filter(Boolean), { clearProps: 'transform,opacity' });
       }
@@ -622,6 +625,117 @@
   }
 
   // ---------- Modal 1: Thông tin tài khoản & Bài đăng của bản thân ----------
+  function formatShortDate(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  }
+
+  function firstGraphemeChar(name) {
+    const clean = String(name || 'B').trim();
+    if (!clean) return 'B';
+    const chars = Array.from(clean);
+    return (chars[0] || 'B').toUpperCase();
+  }
+
+  function isReducedMotionActive() {
+    if (effectivePortalMotion() === 'fast') return true;
+    return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  function buildEmptyStageEl(title, desc) {
+    const box = document.createElement('div');
+    box.className = 'kv-empty-stage';
+    const t = document.createElement('p');
+    t.className = 'kv-empty-title';
+    t.textContent = title;
+    const d = document.createElement('p');
+    d.className = 'kv-empty-desc';
+    d.textContent = desc;
+    box.append(t, d);
+    return box;
+  }
+
+  function renderAccountTabContent(overlay) {
+    if (!overlay) return;
+    const bodyEl = overlay.querySelector('#kvAccountTabBody');
+    const titleEl = overlay.querySelector('#kvAccountSecTitle');
+    const countEl = overlay.querySelector('#kvPostsCount');
+    if (!bodyEl) return;
+    bodyEl.replaceChildren();
+
+    const user = state.user;
+    if (titleEl) titleEl.textContent = 'Bài đăng của bản thân';
+    if (!user || !user.id) {
+      if (countEl) countEl.textContent = '0';
+      bodyEl.appendChild(buildEmptyStageEl('Chưa có bài đăng nào', 'Bài bạn đăng sẽ hiện ở đây.'));
+      return;
+    }
+
+    const loading = document.createElement('p');
+    loading.className = 'kv-empty-desc';
+    loading.textContent = 'Đang tải danh sách bài đăng...';
+    bodyEl.appendChild(loading);
+
+    const loadPosts = window.KV_MY_POSTS?.fetchBriefList
+      ? window.KV_MY_POSTS.fetchBriefList()
+      : window.KV_AUTH?.fetchMyContributions
+        ? window.KV_AUTH.fetchMyContributions(user.id)
+        : Promise.resolve([]);
+
+    Promise.resolve(loadPosts)
+      .then((rows) => {
+        if (!bodyEl.isConnected) return;
+        bodyEl.replaceChildren();
+        const list = Array.isArray(rows) ? rows : [];
+        if (countEl) countEl.textContent = String(list.length);
+        if (!list.length) {
+          bodyEl.appendChild(buildEmptyStageEl('Chưa có bài đăng nào', 'Bấm "+ Tạo bài" để soạn kiến thức, bộ đề hoặc tóm tắt.'));
+          return;
+        }
+        const wrap = document.createElement('div');
+        wrap.className = 'kv-account-list';
+        list.slice(0, 30).forEach((item) => {
+          const row = document.createElement('button');
+          row.type = 'button';
+          row.className = 'kv-account-row';
+
+          const main = document.createElement('div');
+          main.className = 'kv-account-row-main';
+          const rTitle = document.createElement('p');
+          rTitle.className = 'kv-account-row-title';
+          rTitle.textContent = item.title || 'Bài đóng góp';
+          const rMeta = document.createElement('p');
+          rMeta.className = 'kv-account-row-meta';
+          const metaParts = [item.kindLabel || item.kind || 'Nội dung'];
+          if (item.statusLabel) metaParts.push(item.statusLabel);
+          if (item.created_at) metaParts.push(formatShortDate(item.created_at));
+          rMeta.textContent = metaParts.join(' · ');
+          main.append(rTitle, rMeta);
+
+          const chip = document.createElement('span');
+          chip.className = 'kv-chip';
+          chip.textContent = item.statusLabel || (item.published_revision_id ? 'Đã duyệt' : 'Nháp / Chờ');
+
+          row.append(main, chip);
+          row.addEventListener('click', () => {
+            if (window.KV_MY_POSTS?.openModal) {
+              closePortalModal(overlay, { immediate: true });
+              window.KV_MY_POSTS.openModal(item.id);
+            }
+          });
+          wrap.appendChild(row);
+        });
+        bodyEl.appendChild(wrap);
+      })
+      .catch(() => {
+        if (!bodyEl.isConnected) return;
+        bodyEl.replaceChildren();
+        bodyEl.appendChild(buildEmptyStageEl('Chưa tải được bài đăng', 'Thử mở lại sau giây lát.'));
+      });
+  }
+
   function ensureAccountOverlay() {
     let overlay = $('#accountOverlay');
     if (overlay) return overlay;
@@ -646,44 +760,87 @@
         </div>
 
         <div class="kv-profile-card">
-          <div id="kvProfileAvatar" class="kv-profile-avatar">B</div>
-          <div class="kv-profile-info">
-            <h3 id="kvProfileName" class="kv-profile-name">Bạn</h3>
-            <p id="kvProfileEmail" class="kv-profile-email">Chưa liên kết email</p>
-            <div class="kv-pill-row">
-              <span id="kvProfileProvider" class="kv-chip">Đăng nhập nhanh</span>
-              <span id="kvProfileRole" class="kv-chip" hidden>Thành viên</span>
+          <div class="kv-profile-head">
+            <div class="kv-profile-avatar-wrap">
+              <div id="kvProfileAvatar" class="kv-profile-avatar">B</div>
+              <button type="button" id="kvEditProfileBtn" class="kv-avatar-edit-badge" title="Chỉnh sửa hồ sơ" aria-label="Chỉnh sửa hồ sơ">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/>
+                </svg>
+              </button>
             </div>
+
+            <div class="kv-profile-identity">
+              <h3 id="kvProfileName" class="kv-profile-name">Bạn</h3>
+              <p id="kvProfileEmail" class="kv-profile-email">Chưa liên kết email</p>
+            </div>
+
+            <button type="button" id="kvProfileInfoBtn" class="kv-profile-info-btn" aria-expanded="false" aria-controls="kvProfileInfoDrawer" title="Chi tiết tài khoản, Trường & Lớp" aria-label="Chi tiết tài khoản">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9.5"/>
+                <line x1="12" y1="8" x2="12" y2="12.5"/>
+                <circle cx="12" cy="16" r="0.6" fill="currentColor"/>
+              </svg>
+            </button>
           </div>
-          <div class="kv-profile-stars" title="Điểm đánh giá trung bình (0-5) và số lượt đánh giá" aria-label="Điểm đánh giá trung bình">
-            <svg class="kv-star-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z"/>
-            </svg>
-            <span id="kvProfileStarsAvg" class="kv-star-avg">0.0</span>
-            <span id="kvProfileStarsCount" class="kv-star-count">(0)</span>
+
+          <p id="kvProfileBio" class="kv-profile-bio" hidden></p>
+
+          <div id="kvProfileInfoDrawer" class="kv-profile-info-drawer">
+            <div class="kv-profile-info-inner">
+              <div class="kv-profile-footer">
+                <div class="kv-profile-org-actions">
+                  <button type="button" id="kvProfileSchoolBtn" class="kv-profile-org-btn">
+                    <span class="kv-profile-btn-ico" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M3 10l9-5 9 5-9 5-9-5z"/>
+                        <path d="M6 12v5c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-5"/>
+                      </svg>
+                    </span>
+                    <span id="kvProfileSchoolLabel" class="kv-profile-org-label">Trường học</span>
+                  </button>
+                  <button type="button" id="kvProfileClassBtn" class="kv-profile-org-btn">
+                    <span class="kv-profile-btn-ico" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                        <circle cx="9" cy="7" r="4"/>
+                        <path d="M23 21v-2a4 4 0 0 0-3-3.87"/>
+                        <path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+                      </svg>
+                    </span>
+                    <span id="kvProfileClassLabel" class="kv-profile-org-label">Lớp học</span>
+                  </button>
+                </div>
+
+                <div class="kv-profile-meta-tags" aria-label="Thông tin tài khoản">
+                  <span id="kvProfileProvider" class="kv-meta-tag">Email</span>
+                  <span id="kvProfileRole" class="kv-meta-tag is-role" hidden>Thành viên</span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
         <div class="kv-section">
           <div class="kv-section-head">
             <div class="kv-section-title-wrap">
-              <h3 class="kv-section-title">Bài đăng của bản thân</h3>
+              <h3 id="kvAccountSecTitle" class="kv-section-title">Bài đăng của bản thân</h3>
               <span id="kvPostsCount" class="kv-chip">0</span>
             </div>
-            <button type="button" id="kvNewPostStub" class="kv-action-btn">+ Tạo bài đăng</button>
+            <div class="kv-section-head-right">
+              <button type="button" id="kvManageMyPostsBtn" class="kv-action-btn">Quản lý</button>
+              <button type="button" id="kvNewPostStub" class="kv-action-btn">+ Tạo bài</button>
+              <div id="kvAccountStarsBox" class="kv-profile-stars" title="Điểm đánh giá trung bình (0-5) và số lượt đánh giá" aria-label="Điểm đánh giá trung bình">
+                <svg class="kv-star-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z"/>
+                </svg>
+                <span id="kvProfileStarsAvg" class="kv-star-avg">0.0</span>
+                <span id="kvProfileStarsCount" class="kv-star-count">(0)</span>
+              </div>
+            </div>
           </div>
 
-          <div class="kv-empty-stage">
-            <span class="kv-empty-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                <polyline points="14 2 14 8 20 8"/>
-                <line x1="9" y1="14" x2="15" y2="14"/>
-              </svg>
-            </span>
-            <p class="kv-empty-title">Chưa có bài đăng nào</p>
-            <p class="kv-empty-desc">Bài bạn đăng sẽ hiện ở đây.</p>
-          </div>
+          <div id="kvAccountTabBody" class="kv-account-tab-body" data-lenis-prevent></div>
         </div>
       </div>
     `;
@@ -696,83 +853,263 @@
       }
     });
 
-    $('#kvNewPostStub')?.addEventListener('click', () => {
-      toast('Tính năng đăng bài sắp mở.');
+    const infoBtn = overlay.querySelector('#kvProfileInfoBtn');
+    const infoDrawer = overlay.querySelector('#kvProfileInfoDrawer');
+    infoBtn?.addEventListener('click', () => {
+      const nextOpen = !infoDrawer?.classList.contains('is-open');
+      infoDrawer?.classList.toggle('is-open', nextOpen);
+      infoBtn.classList.toggle('is-active', nextOpen);
+      infoBtn.setAttribute('aria-expanded', String(nextOpen));
+    });
+
+    overlay.querySelector('#kvProfileSchoolBtn')?.addEventListener('click', () => {
+      closePortalModal(overlay, { immediate: true });
+      window.KV_ONBOARDING?.openJoinDialog?.('school');
+    });
+
+    overlay.querySelector('#kvProfileClassBtn')?.addEventListener('click', () => {
+      closePortalModal(overlay, { immediate: true });
+      window.KV_ONBOARDING?.openJoinDialog?.('class');
+    });
+
+    overlay.querySelector('#kvEditProfileBtn')?.addEventListener('click', () => {
+      closePortalModal(overlay, { immediate: true });
+      if (window.KV_SETTINGS?.runAction) {
+        window.KV_SETTINGS.runAction('edit-profile');
+      } else if (window.KV_PROFILE?.openEditDialog) {
+        window.KV_PROFILE.openEditDialog({ returnToSettings: true });
+      }
+    });
+
+    overlay.querySelector('#kvManageMyPostsBtn')?.addEventListener('click', () => {
+      if (window.KV_MY_POSTS?.openModal) {
+        closePortalModal(overlay, { immediate: true });
+        window.KV_MY_POSTS.openModal();
+      } else {
+        toast('Màn quản lý bài của tôi đang sẵn sàng.');
+      }
+    });
+
+    overlay.querySelector('#kvNewPostStub')?.addEventListener('click', () => {
+      if (window.KV_EDITOR?.openCreate) {
+        closePortalModal(overlay, { immediate: true });
+        window.KV_EDITOR.openCreate({});
+      } else {
+        toast('Tính năng đăng bài sắp mở.');
+      }
     });
 
     return overlay;
+  }
+
+  function refreshAccountOverlay() {
+    const overlay = $('#accountOverlay');
+    if (!overlay) return;
+    const user = state.user || { name: 'Bạn', email: '', provider: 'email' };
+    const me = window.KV_ME || null;
+
+    const avatarEl = overlay.querySelector('#kvProfileAvatar');
+    const nameEl = overlay.querySelector('#kvProfileName');
+    const emailEl = overlay.querySelector('#kvProfileEmail');
+    const bioEl = overlay.querySelector('#kvProfileBio');
+    const providerEl = overlay.querySelector('#kvProfileProvider');
+    const roleEl = overlay.querySelector('#kvProfileRole');
+    const schoolBtn = overlay.querySelector('#kvProfileSchoolBtn');
+    const schoolLabelEl = overlay.querySelector('#kvProfileSchoolLabel');
+    const classBtn = overlay.querySelector('#kvProfileClassBtn');
+    const classLabelEl = overlay.querySelector('#kvProfileClassLabel');
+    const starsAvgEl = overlay.querySelector('#kvProfileStarsAvg');
+    const starsCountEl = overlay.querySelector('#kvProfileStarsCount');
+
+    const displayName = me?.name || user.name || 'Bạn';
+    const initialChar = firstGraphemeChar(displayName);
+    const avtPath = me?.avatarPath || user.avatarPath || null;
+    if (avatarEl) {
+      const mountAvtImg = (url) => {
+        const img = document.createElement('img');
+        img.src = url;
+        img.alt = displayName;
+        img.onerror = () => {
+          if (avatarEl.isConnected) {
+            avatarEl.replaceChildren();
+            avatarEl.textContent = initialChar;
+          }
+        };
+        avatarEl.replaceChildren(img);
+      };
+      const syncUrl = avtPath && window.KV_PROFILE?.getCachedAvatarUrlSync?.(avtPath);
+      if (syncUrl) {
+        mountAvtImg(syncUrl);
+      } else {
+        avatarEl.replaceChildren();
+        avatarEl.textContent = initialChar;
+        if (avtPath && window.KV_PROFILE?.resolveAvatarUrl) {
+          window.KV_PROFILE.resolveAvatarUrl(avtPath)
+            .then((url) => {
+              if (!url || !avatarEl.isConnected) return;
+              mountAvtImg(url);
+            })
+            .catch(() => {});
+        }
+      }
+    }
+    if (nameEl) {
+      nameEl.textContent = displayName;
+      nameEl.title = displayName;
+    }
+    if (emailEl) {
+      const emailText = user.email || (user.id ? 'Đăng nhập bằng Google' : 'Chưa liên kết email (chế độ mẫu)');
+      emailEl.textContent = emailText;
+      emailEl.title = emailText;
+    }
+    if (bioEl) {
+      const bioText = me?.bio || '';
+      bioEl.textContent = bioText;
+      bioEl.title = bioText;
+      bioEl.hidden = !bioText;
+    }
+    if (providerEl) {
+      providerEl.textContent = user.provider === 'google' ? 'Google' : user.id ? 'Email' : 'Email mẫu';
+    }
+    if (roleEl) {
+      if (user.id) {
+        roleEl.hidden = false;
+        const primaryBadge =
+          Array.isArray(me?.roleBadges) && me.roleBadges.length > 0 ? me.roleBadges[0].label : null;
+        roleEl.textContent =
+          primaryBadge ||
+          (me?.isAdmin || user.role === 'admin'
+            ? 'Admin Web'
+            : me?.isTeacher
+              ? me?.schoolName
+                ? `Giáo viên · ${me.schoolName}`
+                : 'Giáo viên'
+              : 'Thành viên');
+      } else {
+        roleEl.hidden = true;
+      }
+    }
+    if (schoolBtn && schoolLabelEl) {
+      const schoolFull = me?.schoolName ? `Trường: ${me.schoolName}` : '+ Tham gia trường';
+      schoolLabelEl.textContent = schoolFull;
+      schoolBtn.title = schoolFull;
+      schoolBtn.classList.toggle('is-joined', Boolean(me?.schoolName));
+    }
+    if (classBtn && classLabelEl) {
+      const studentClasses = Array.isArray(me?.studentClasses)
+        ? me.studentClasses
+        : Array.isArray(me?.classes)
+          ? me.classes.filter((c) => c && c.my_role === 'student')
+          : [];
+      const firstCls = studentClasses.length ? studentClasses[0] : null;
+      const classFull = firstCls
+        ? `Lớp: ${firstCls.name}${studentClasses.length > 1 ? ` (+${studentClasses.length - 1})` : ''}`
+        : '+ Tham gia lớp';
+      classLabelEl.textContent = classFull;
+      classBtn.title = classFull;
+      classBtn.classList.toggle('is-joined', Boolean(firstCls));
+    }
+
+    if (starsAvgEl) starsAvgEl.textContent = '0.0';
+    if (starsCountEl) starsCountEl.textContent = '(0)';
+
+    if (user.id && window.KV_AUTH && typeof window.KV_AUTH.fetchMyStarStats === 'function') {
+      window.KV_AUTH.fetchMyStarStats(user.id)
+        .then((stats) => {
+          if (!stats || typeof stats !== 'object') return;
+          const rawAvg = Number(stats.avg);
+          const rawCount = Number(stats.count);
+          if (starsAvgEl && Number.isFinite(rawAvg)) {
+            starsAvgEl.textContent = Math.max(0, Math.min(5, rawAvg)).toFixed(1);
+          }
+          if (starsCountEl && Number.isFinite(rawCount) && rawCount >= 0) {
+            starsCountEl.textContent = `(${Math.floor(rawCount)})`;
+          }
+        })
+        .catch(() => {});
+    }
+
+    renderAccountTabContent(overlay);
   }
 
   function openAccountModal() {
     closeAccountMenu(true);
     const keepBackdrop = closeOtherInfoModalsForHandoff('#accountOverlay');
     const overlay = ensureAccountOverlay();
-    const user = state.user || { name: 'Bạn', email: '', provider: 'email' };
-
-    const avatarEl = $('#kvProfileAvatar');
-    const nameEl = $('#kvProfileName');
-    const emailEl = $('#kvProfileEmail');
-    const providerEl = $('#kvProfileProvider');
-    const roleEl = $('#kvProfileRole');
-    const starsAvgEl = $('#kvProfileStarsAvg');
-    const starsCountEl = $('#kvProfileStarsCount');
-    const postsCountEl = $('#kvPostsCount');
-
-    if (avatarEl) avatarEl.textContent = (user.name || 'B')[0].toUpperCase();
-    if (nameEl) nameEl.textContent = user.name || 'Bạn';
-    if (emailEl) {
-      emailEl.textContent = user.email || (user.id ? 'Đăng nhập bằng Google' : 'Chưa liên kết email (chế độ mẫu)');
-    }
-    if (providerEl) {
-      providerEl.textContent = user.provider === 'google' ? 'Google' : user.id ? 'Email Supabase' : 'Email mẫu';
-    }
-    if (roleEl) {
-      if (user.id) {
-        roleEl.hidden = false;
-        roleEl.textContent = user.role === 'admin' ? 'Quản trị viên' : 'Thành viên';
-      } else {
-        roleEl.hidden = true;
-      }
-    }
-    if (starsAvgEl) starsAvgEl.textContent = '0.0';
-    if (starsCountEl) starsCountEl.textContent = '(0)';
-    if (postsCountEl) postsCountEl.textContent = '0';
-
-    if (user.id && window.KV_AUTH) {
-      if (typeof window.KV_AUTH.fetchMyContributions === 'function') {
-        window.KV_AUTH.fetchMyContributions(user.id)
-          .then((rows) => {
-            if (postsCountEl && Array.isArray(rows)) {
-              postsCountEl.textContent = String(rows.length);
-            }
-          })
-          .catch(() => {});
-      }
-      if (typeof window.KV_AUTH.fetchMyStarStats === 'function') {
-        window.KV_AUTH.fetchMyStarStats(user.id)
-          .then((stats) => {
-            if (!stats || typeof stats !== 'object') return;
-            const rawAvg = Number(stats.avg);
-            const rawCount = Number(stats.count);
-            if (starsAvgEl && Number.isFinite(rawAvg)) {
-              const clamped = Math.max(0, Math.min(5, rawAvg));
-              starsAvgEl.textContent = clamped.toFixed(1);
-            }
-            if (starsCountEl && Number.isFinite(rawCount) && rawCount >= 0) {
-              starsCountEl.textContent = `(${Math.floor(rawCount)})`;
-            }
-          })
-          .catch(() => {});
-      }
-    }
-
+    refreshAccountOverlay();
     overlay.hidden = false;
+    syncMotionSegGroups();
     syncModalBodyState();
     animateModalOpen(overlay, { keepBackdrop });
   }
 
-  // ---------- Modal 2: Cài đặt (Mục mở rộng "Giao diện & Hiển thị" + các mục mẫu) ----------
+  // ---------- Modal 2: Cài đặt (Mục mở rộng "Giao diện & Hiển thị" + các mục chức năng) ----------
+  function syncMotionSegGroups() {
+    const motionPref = getLiteMotionPref();
+    const activeIdx = Math.max(0, LITE_MOTION_CHOICES.findIndex((c) => c.key === motionPref));
+    document.querySelectorAll('.kv-seg[data-motion-seg]').forEach((segEl) => {
+      segEl.style.setProperty('--seg-idx', String(activeIdx));
+      segEl.querySelectorAll('.kv-seg-btn[data-motion-choice]').forEach((btn) => {
+        const active = btn.dataset.motionChoice === motionPref;
+        btn.setAttribute('aria-checked', active ? 'true' : 'false');
+        btn.tabIndex = active ? 0 : -1;
+      });
+    });
+  }
+
+  function bindMotionSegGroup(segGroup) {
+    if (!segGroup) return;
+    segGroup.querySelectorAll('.kv-seg-btn[data-motion-choice]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setLiteMotionPref(btn.dataset.motionChoice);
+      });
+    });
+    segGroup.addEventListener('keydown', (e) => {
+      const dir =
+        e.key === 'ArrowRight' || e.key === 'ArrowDown'
+          ? 1
+          : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
+            ? -1
+            : 0;
+      if (!dir) return;
+      e.preventDefault();
+      const cur = getLiteMotionPref();
+      const idx = LITE_MOTION_CHOICES.findIndex((c) => c.key === cur);
+      const next = LITE_MOTION_CHOICES[(idx + dir + LITE_MOTION_CHOICES.length) % LITE_MOTION_CHOICES.length];
+      setLiteMotionPref(next.key);
+      segGroup.querySelector(`.kv-seg-btn[data-motion-choice="${next.key}"]`)?.focus();
+    });
+  }
+
+  function buildMotionRowMarkup() {
+    const motionButtonsMarkup = LITE_MOTION_CHOICES.map(
+      (c) => `<button type="button" class="kv-seg-btn" role="radio" data-motion-choice="${c.key}">${c.label}</button>`
+    ).join('');
+    return `
+      <div class="kv-setting-row kv-mode-motion-row">
+        <div class="kv-setting-left">
+          <span class="kv-setting-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+            </svg>
+          </span>
+          <div class="kv-setting-meta">
+            <h3 class="kv-setting-name">Chuyển động &amp; Hiệu ứng</h3>
+            <p class="kv-setting-desc">Chọn Đầy đủ hoặc Nhanh (áp dụng cho Giao diện Nhẹ)</p>
+          </div>
+        </div>
+        <div class="kv-setting-right">
+          <div class="kv-seg" data-motion-seg role="radiogroup" aria-label="Chọn mức chuyển động và hiệu ứng" style="--seg-idx: 0">
+            <span class="kv-seg-thumb" aria-hidden="true"></span>
+            ${motionButtonsMarkup}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   function syncSettingsDisplayUI() {
+    syncMotionSegGroups();
     const overlay = $('#settingsOverlay');
     if (!overlay) return;
 
@@ -794,29 +1131,43 @@
       modeDescEl.textContent = `Đang dùng: ${modeLabel}`;
     }
 
-    const segEl = overlay.querySelector('.kv-seg');
-    if (segEl) {
-      segEl.style.setProperty('--seg-idx', String(activeIdx));
+    const secSummaryEl = overlay.querySelector('#kvSecurityGroupSummary');
+    if (secSummaryEl) {
+      const user = state.user;
+      if (user?.provider === 'google') {
+        secSummaryEl.textContent = 'Đăng nhập bằng Google · Mật khẩu và bảo mật';
+      } else if (user?.email) {
+        secSummaryEl.textContent = `${user.email} · Mật khẩu và bảo mật`;
+      } else {
+        secSummaryEl.textContent = 'Đổi mật khẩu hoặc xóa tài khoản';
+      }
     }
 
-    overlay.querySelectorAll('.kv-seg-btn[data-motion-choice]').forEach((btn) => {
-      const active = btn.dataset.motionChoice === motionPref;
-      btn.setAttribute('aria-checked', active ? 'true' : 'false');
-      btn.tabIndex = active ? 0 : -1;
-    });
+    window.KV_SETTINGS?.syncInlineSettings?.(overlay);
   }
 
-  function setDisplayGroupExpanded(overlay, expanded) {
-    if (!overlay) return;
-    const group = overlay.querySelector('#kvDisplayGroup');
-    const headBtn = overlay.querySelector('#kvDisplayGroupBtn');
-    const wrap = overlay.querySelector('#kvDisplayGroupWrap');
-    if (!group || !headBtn || !wrap) return;
+  function setSettingGroupExpanded(overlay, groupKey, expanded) {
+    if (!overlay || !groupKey) return;
+    const group = overlay.querySelector(`.kv-setting-group[data-setting-group="${groupKey}"]`);
+    if (!group) return;
+    const headBtn = group.querySelector('.kv-setting-group-head');
+    const wrap = group.querySelector('.kv-setting-group-wrap');
+    if (!headBtn || !wrap) return;
 
     const open = !!expanded;
     group.classList.toggle('is-open', open);
     headBtn.setAttribute('aria-expanded', String(open));
     if ('inert' in wrap) wrap.inert = !open;
+  }
+
+  function chevronMarkup() {
+    return `
+      <span class="kv-setting-chev" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="6 9 12 15 18 9"/>
+        </svg>
+      </span>
+    `;
   }
 
   function ensureSettingsOverlay() {
@@ -846,9 +1197,63 @@
           </button>
         </div>
 
-        <div class="kv-setting-list">
-          <!-- Mục gộp 1: Giao diện & Hiển thị (bấm vào để mở rộng các tùy chọn bên trong) -->
-          <div id="kvDisplayGroup" class="kv-setting-group is-primary-row">
+        <div class="kv-setting-list" data-lenis-prevent>
+          <!-- 1. Tài khoản & Bảo mật -->
+          <div id="kvSecurityGroup" class="kv-setting-group is-primary-row" data-setting-group="security">
+            <button type="button" class="kv-setting-group-head" aria-expanded="false" aria-controls="kvSecurityGroupBody">
+              <div class="kv-setting-left">
+                <span class="kv-setting-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                  </svg>
+                </span>
+                <div class="kv-setting-meta">
+                  <h3 class="kv-setting-name">Tài khoản &amp; Bảo mật</h3>
+                  <p id="kvSecurityGroupSummary" class="kv-setting-desc">Hồ sơ cá nhân, đổi mật khẩu hoặc xóa tài khoản</p>
+                </div>
+              </div>
+              ${chevronMarkup()}
+            </button>
+
+            <div class="kv-setting-group-wrap">
+              <div class="kv-setting-group-inner">
+                <div id="kvSecurityGroupBody" class="kv-setting-group-body">
+                  <div class="kv-setting-subrow">
+                    <div class="kv-setting-submeta">
+                      <h4 class="kv-setting-subname">Chỉnh sửa hồ sơ</h4>
+                      <p class="kv-setting-desc">Cập nhật ảnh đại diện, tên hiển thị và lời giới thiệu</p>
+                    </div>
+                    <div class="kv-setting-right">
+                      <button type="button" class="kv-row-btn" data-setting-action="edit-profile">Chỉnh sửa</button>
+                    </div>
+                  </div>
+
+                  <div class="kv-setting-subrow">
+                    <div class="kv-setting-submeta">
+                      <h4 class="kv-setting-subname">Đổi mật khẩu</h4>
+                      <p class="kv-setting-desc">Xác nhận mật khẩu cũ hoặc gửi liên kết quên mật khẩu</p>
+                    </div>
+                    <div class="kv-setting-right">
+                      <button type="button" class="kv-row-btn is-secondary" data-setting-action="change-password">Đổi mật khẩu</button>
+                    </div>
+                  </div>
+
+                  <div class="kv-setting-subrow">
+                    <div class="kv-setting-submeta">
+                      <h4 class="kv-setting-subname">Xóa tài khoản</h4>
+                      <p class="kv-setting-desc">Xóa vĩnh viễn tài khoản khỏi KnowVerse</p>
+                    </div>
+                    <div class="kv-setting-right">
+                      <button type="button" class="kv-row-btn is-danger" data-setting-action="delete-account">Xóa</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. Giao diện & Hiển thị -->
+          <div id="kvDisplayGroup" class="kv-setting-group" data-setting-group="display">
             <button type="button" id="kvDisplayGroupBtn" class="kv-setting-group-head" aria-expanded="false" aria-controls="kvDisplayGroupBody">
               <div class="kv-setting-left">
                 <span class="kv-setting-icon" aria-hidden="true">
@@ -863,11 +1268,7 @@
                   <p id="kvDisplayGroupSummary" class="kv-setting-desc">Chế độ giao diện và hiệu ứng</p>
                 </div>
               </div>
-              <span class="kv-setting-chev" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="6 9 12 15 18 9"/>
-                </svg>
-              </span>
+              ${chevronMarkup()}
             </button>
 
             <div id="kvDisplayGroupWrap" class="kv-setting-group-wrap">
@@ -889,7 +1290,7 @@
                       <p id="kvMotionSettingDesc" class="kv-setting-desc">Áp dụng cho Giao diện Nhẹ</p>
                     </div>
                     <div class="kv-setting-right">
-                      <div class="kv-seg" role="radiogroup" aria-label="Chuyển động và hiệu ứng Giao diện Nhẹ" style="--seg-idx: 0">
+                      <div class="kv-seg" data-motion-seg role="radiogroup" aria-label="Chuyển động và hiệu ứng Giao diện Nhẹ" style="--seg-idx: 0">
                         <span class="kv-seg-thumb" aria-hidden="true"></span>
                         ${motionButtonsMarkup}
                       </div>
@@ -900,56 +1301,130 @@
             </div>
           </div>
 
-          <!-- Các thanh ngang mẫu (để sẵn cho bước mở rộng sau) -->
-          <div class="kv-setting-row is-sample-row" data-sample-setting="Thông báo học tập">
-            <div class="kv-setting-left">
-              <span class="kv-setting-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
-                  <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
-                </svg>
-              </span>
-              <div class="kv-setting-meta">
-                <h3 class="kv-setting-name">Thông báo học tập</h3>
-                <p class="kv-setting-desc">Nhắc lịch ôn và tài liệu mới</p>
+          <!-- 3. Thông báo học tập -->
+          <div id="kvNotifGroup" class="kv-setting-group" data-setting-group="notifications">
+            <button type="button" class="kv-setting-group-head" aria-expanded="false" aria-controls="kvNotifGroupBody">
+              <div class="kv-setting-left">
+                <span class="kv-setting-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
+                    <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+                  </svg>
+                </span>
+                <div class="kv-setting-meta">
+                  <h3 class="kv-setting-name">Thông báo học tập</h3>
+                  <p id="kvNotifGroupSummary" class="kv-setting-desc">Bật tắt thông báo trên web và email</p>
+                </div>
               </div>
-            </div>
-            <div class="kv-setting-right">
-              <span class="kv-row-pill">Sắp có</span>
+              ${chevronMarkup()}
+            </button>
+
+            <div class="kv-setting-group-wrap">
+              <div class="kv-setting-group-inner">
+                <div id="kvNotifGroupBody" class="kv-setting-group-body">
+                  <div class="kv-setting-subrow">
+                    <div class="kv-setting-submeta">
+                      <h4 class="kv-setting-subname">Kết quả duyệt bài</h4>
+                      <p class="kv-setting-desc">Báo trên web khi bài được duyệt hoặc cần sửa lại</p>
+                    </div>
+                    <div class="kv-setting-right">
+                      <button type="button" class="kv-switch" role="switch" aria-checked="true" aria-label="Bật thông báo kết quả duyệt bài" data-notif-channel="web" data-notif-key="review_result">
+                        <span class="kv-switch-knob" aria-hidden="true"></span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="kv-setting-subrow">
+                    <div class="kv-setting-submeta">
+                      <h4 class="kv-setting-subname">Bài tập và thông báo lớp</h4>
+                      <p class="kv-setting-desc">Báo khi giáo viên giao bài hoặc đăng tin mới cho lớp</p>
+                    </div>
+                    <div class="kv-setting-right">
+                      <button type="button" class="kv-switch" role="switch" aria-checked="true" aria-label="Bật thông báo bài tập lớp" data-notif-channel="web" data-notif-key="class_posts">
+                        <span class="kv-switch-knob" aria-hidden="true"></span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="kv-setting-subrow">
+                    <div class="kv-setting-submeta">
+                      <h4 class="kv-setting-subname">Yêu cầu vào trường, lớp</h4>
+                      <p class="kv-setting-desc">Báo khi có yêu cầu tham gia hoặc kết quả duyệt</p>
+                    </div>
+                    <div class="kv-setting-right">
+                      <button type="button" class="kv-switch" role="switch" aria-checked="true" aria-label="Bật thông báo yêu cầu trường và lớp" data-notif-channel="web" data-notif-key="join_requests">
+                        <span class="kv-switch-knob" aria-hidden="true"></span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="kv-setting-subrow">
+                    <div class="kv-setting-submeta">
+                      <h4 class="kv-setting-subname">Thông báo qua email</h4>
+                      <p class="kv-setting-desc">Gửi email khi có bài cần duyệt hoặc có kết quả duyệt</p>
+                    </div>
+                    <div class="kv-setting-right">
+                      <button type="button" class="kv-switch" role="switch" aria-checked="true" aria-label="Bật thông báo qua email" data-notif-channel="email" data-notif-key="review_result">
+                        <span class="kv-switch-knob" aria-hidden="true"></span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="kv-setting-subrow">
+                    <div class="kv-setting-submeta">
+                      <h4 class="kv-setting-subname">Hộp thư thông báo</h4>
+                      <p class="kv-setting-desc">Xem lại các thông báo bạn đã nhận</p>
+                    </div>
+                    <div class="kv-setting-right">
+                      <button type="button" class="kv-row-btn is-secondary" data-setting-action="open-inbox">Mở hộp thư</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
-          <div class="kv-setting-row is-sample-row" data-sample-setting="Tài khoản & bảo mật">
-            <div class="kv-setting-left">
-              <span class="kv-setting-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-                </svg>
-              </span>
-              <div class="kv-setting-meta">
-                <h3 class="kv-setting-name">Tài khoản &amp; Bảo mật</h3>
-                <p class="kv-setting-desc">Đổi mật khẩu và phiên đăng nhập</p>
+          <!-- 4. Góp ý & Báo lỗi -->
+          <div id="kvFeedbackGroup" class="kv-setting-group" data-setting-group="feedback">
+            <button type="button" class="kv-setting-group-head" aria-expanded="false" aria-controls="kvFeedbackGroupBody">
+              <div class="kv-setting-left">
+                <span class="kv-setting-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                  </svg>
+                </span>
+                <div class="kv-setting-meta">
+                  <h3 class="kv-setting-name">Góp ý &amp; Báo lỗi</h3>
+                  <p class="kv-setting-desc">Báo lỗi gặp phải hoặc góp ý cải thiện</p>
+                </div>
               </div>
-            </div>
-            <div class="kv-setting-right">
-              <span class="kv-row-pill">Sắp có</span>
-            </div>
-          </div>
+              ${chevronMarkup()}
+            </button>
 
-          <div class="kv-setting-row is-sample-row" data-sample-setting="Đồng bộ dữ liệu đám mây">
-            <div class="kv-setting-left">
-              <span class="kv-setting-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>
-                </svg>
-              </span>
-              <div class="kv-setting-meta">
-                <h3 class="kv-setting-name">Đồng bộ dữ liệu đám mây</h3>
-                <p class="kv-setting-desc">Lưu cài đặt và bài học giữa các thiết bị</p>
+            <div class="kv-setting-group-wrap">
+              <div class="kv-setting-group-inner">
+                <div id="kvFeedbackGroupBody" class="kv-setting-group-body">
+                  <div class="kv-setting-subrow">
+                    <div class="kv-setting-submeta">
+                      <h4 class="kv-setting-subname">Gửi góp ý hoặc báo lỗi</h4>
+                      <p class="kv-setting-desc">Phản hồi được chuyển thẳng tới quản trị viên</p>
+                    </div>
+                    <div class="kv-setting-right">
+                      <button type="button" class="kv-row-btn" data-setting-action="feedback-compose">Viết góp ý</button>
+                    </div>
+                  </div>
+
+                  <div class="kv-setting-subrow">
+                    <div class="kv-setting-submeta">
+                      <h4 class="kv-setting-subname">Góp ý đã gửi</h4>
+                      <p class="kv-setting-desc">Xem trạng thái xử lý và phản hồi từ quản trị viên</p>
+                    </div>
+                    <div class="kv-setting-right">
+                      <button type="button" class="kv-row-btn is-secondary" data-setting-action="feedback-history">Xem lịch sử</button>
+                    </div>
+                  </div>
+                </div>
               </div>
-            </div>
-            <div class="kv-setting-right">
-              <span class="kv-row-pill">Sắp có</span>
             </div>
           </div>
         </div>
@@ -964,62 +1439,75 @@
       }
     });
 
-    const initWrap = overlay.querySelector('#kvDisplayGroupWrap');
-    if (initWrap && 'inert' in initWrap) initWrap.inert = true;
+    overlay.querySelectorAll('.kv-setting-group[data-setting-group]').forEach((group) => {
+      const key = group.dataset.settingGroup;
+      const headBtn = group.querySelector('.kv-setting-group-head');
+      const wrap = group.querySelector('.kv-setting-group-wrap');
+      if (wrap && 'inert' in wrap) wrap.inert = true;
 
-    overlay.querySelector('#kvDisplayGroupBtn')?.addEventListener('click', () => {
-      const isOpen = overlay.querySelector('#kvDisplayGroup')?.classList.contains('is-open');
-      setDisplayGroupExpanded(overlay, !isOpen);
+      headBtn?.addEventListener('click', () => {
+        const isOpen = group.classList.contains('is-open');
+        setSettingGroupExpanded(overlay, key, !isOpen);
+      });
     });
 
     overlay.querySelector('#kvOpenModeSwitchBtn')?.addEventListener('click', () => {
       openModeSwitchModal();
     });
 
-    const segGroup = overlay.querySelector('.kv-seg');
-    if (segGroup) {
-      segGroup.querySelectorAll('.kv-seg-btn[data-motion-choice]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          setLiteMotionPref(btn.dataset.motionChoice);
-        });
-      });
+    bindMotionSegGroup(overlay.querySelector('.kv-seg[data-motion-seg]'));
 
-      segGroup.addEventListener('keydown', (e) => {
-        const dir =
-          e.key === 'ArrowRight' || e.key === 'ArrowDown'
-            ? 1
-            : e.key === 'ArrowLeft' || e.key === 'ArrowUp'
-              ? -1
-              : 0;
-        if (!dir) return;
-        e.preventDefault();
-        const cur = getLiteMotionPref();
-        const idx = LITE_MOTION_CHOICES.findIndex((c) => c.key === cur);
-        const next = LITE_MOTION_CHOICES[(idx + dir + LITE_MOTION_CHOICES.length) % LITE_MOTION_CHOICES.length];
-        setLiteMotionPref(next.key);
-        segGroup.querySelector(`.kv-seg-btn[data-motion-choice="${next.key}"]`)?.focus();
+    overlay.querySelectorAll('.kv-switch[data-notif-channel]').forEach((sw) => {
+      sw.addEventListener('click', () => {
+        const channel = sw.dataset.notifChannel;
+        const key = sw.dataset.notifKey;
+        const nextVal = sw.getAttribute('aria-checked') !== 'true';
+        sw.setAttribute('aria-checked', String(nextVal));
+        if (window.KV_SETTINGS?.toggleNotifPref) {
+          window.KV_SETTINGS.toggleNotifPref(channel, key, nextVal, overlay);
+        }
       });
-    }
+    });
 
-    overlay.querySelectorAll('[data-sample-setting]').forEach((row) => {
-      row.addEventListener('click', () => {
-        toast(`"${row.dataset.sampleSetting}" hiện chưa mở.`);
+    overlay.querySelectorAll('[data-setting-action]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = btn.dataset.settingAction;
+        if (!window.KV_SETTINGS?.runAction) {
+          toast('Mục cài đặt này đang được nạp.');
+          return;
+        }
+        closePortalModal(overlay, { immediate: true });
+        window.KV_SETTINGS.runAction(action);
       });
     });
 
     return overlay;
   }
 
+  function collapseAllSettingGroups(overlay) {
+    if (!overlay) return;
+    overlay.querySelectorAll('.kv-setting-group[data-setting-group]').forEach((group) => {
+      setSettingGroupExpanded(overlay, group.dataset.settingGroup, false);
+    });
+    const list = overlay.querySelector('.kv-setting-list');
+    if (list) list.scrollTop = 0;
+  }
+
   function openSettingsModal(options = {}) {
     closeAccountMenu(true);
     const keepBackdrop = closeOtherInfoModalsForHandoff('#settingsOverlay');
     const overlay = ensureSettingsOverlay();
+    collapseAllSettingGroups(overlay);
     if (options && options.expandDisplay) {
-      setDisplayGroupExpanded(overlay, true);
+      setSettingGroupExpanded(overlay, 'display', true);
+    }
+    if (options && options.expandGroup) {
+      setSettingGroupExpanded(overlay, options.expandGroup, true);
     }
     syncSettingsDisplayUI();
 
     overlay.hidden = false;
+    syncMotionSegGroups();
     syncModalBodyState();
     animateModalOpen(overlay, { keepBackdrop });
   }
@@ -1089,6 +1577,8 @@
           </button>
         </div>
 
+        ${buildMotionRowMarkup()}
+
         <div class="kv-mode-foot">
           <button type="button" id="kvBackToSettingsBtn" class="kv-link-btn">← Quay lại Cài đặt</button>
         </div>
@@ -1096,6 +1586,7 @@
     `;
 
     document.body.appendChild(overlay);
+    bindMotionSegGroup(overlay.querySelector('.kv-seg[data-motion-seg]'));
 
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay || e.target.closest('[data-close-switch]')) {
@@ -1142,6 +1633,7 @@
     });
 
     overlay.hidden = false;
+    syncMotionSegGroups();
     syncModalBodyState();
     animateModalOpen(overlay, { keepBackdrop });
   }
@@ -1212,6 +1704,7 @@
     if (letterEl) letterEl.textContent = (user.name || 'B')[0].toUpperCase();
     if (whoEl) whoEl.textContent = user.name || 'Bạn';
     if (me) me.hidden = false;
+    window.KV_PROFILE?.syncOuterTopAvatar?.();
   }
 
   function bindAccountControls() {
@@ -1313,6 +1806,8 @@
           </button>
         </div>
 
+        ${buildMotionRowMarkup()}
+
         <div class="kv-mode-foot">
           <span id="kvModeUserLabel">Tài khoản: Bạn</span>
           <button type="button" id="kvModeBackLogin" class="kv-link-btn">Đổi tài khoản khác</button>
@@ -1321,6 +1816,7 @@
     `;
 
     document.body.appendChild(overlay);
+    bindMotionSegGroup(overlay.querySelector('.kv-seg[data-motion-seg]'));
 
     overlay.querySelectorAll('.kv-mode-card[data-mode]').forEach((btn) => {
       btn.addEventListener('click', async () => {
@@ -1370,6 +1866,7 @@
 
     document.body.classList.remove('locked');
     document.body.classList.add('choosing-mode');
+    syncMotionSegGroups();
     overlay.hidden = false;
     animateModalOpen(overlay);
     endBoot();
@@ -1431,6 +1928,8 @@
       state.bootedMode = mode;
       syncTopAccount(user);
       syncSettingsDisplayUI();
+      window.KV_SCOPE?.syncScopeToMountedMode?.();
+      window.KV_ADAPTER?.reload?.();
 
       if (options.settleMs > 0) {
         await waitMs(options.settleMs);
@@ -1461,12 +1960,24 @@
   function handleAuthenticated(user) {
     state.user = user;
     const loginEl = $('#login');
-    const proceed = () => {
+    const proceed = async () => {
       if (loginEl) {
         loginEl.hidden = true;
         loginEl.style.opacity = '';
         loginEl.style.transform = '';
       }
+      document.body.classList.remove('locked');
+      document.body.classList.add('choosing-mode');
+      endBoot();
+
+      if (window.KV_ONBOARDING?.beforeModeSelect) {
+        try {
+          await window.KV_ONBOARDING.beforeModeSelect(user);
+        } catch (err) {
+          console.error('[KV_PORTAL] onboarding error:', err);
+        }
+      }
+
       const savedMode = getSavedMode();
       // Hỏi giao diện 1 lần sau mỗi lượt đăng nhập; tải lại / vào lại web khi còn phiên thì vào thẳng giao diện đã lưu (không hiện Toast)
       if (savedMode && (!ALWAYS_ASK_MODE_ON_LOGIN || isModeChosenFor(user))) {
@@ -1683,6 +2194,8 @@
     showVeil,
     endBoot,
     openAccountModal,
+    refreshAccountOverlay,
+    syncTopAccount,
     openSettingsModal,
     openModeSwitchModal,
     switchMode,

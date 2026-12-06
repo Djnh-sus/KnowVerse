@@ -1,5 +1,9 @@
 // src/main.js — Xác thực & hồ sơ Supabase nối vào bộ điều phối KnowVersePortal (3D & Giao diện Nhẹ).
 import { createClient } from '@supabase/supabase-js';
+import './app/bootstrap.js';
+import { initPwaInstall } from './features/pwa/install-app.js';
+
+initPwaInstall();
 
 const $ = (s) => document.querySelector(s);
 const form = $('#loginForm');
@@ -30,6 +34,7 @@ if (form) {
   }
 
   const sb = createClient(url, key, { auth: { flowType: 'pkce' } });
+  window.KV_SB = sb;
 
   // Tham số trên URL lúc nạp trang: liên kết trong email (token_hash), Google OAuth quay về (code) hoặc báo lỗi.
   const urlParams = new URLSearchParams(window.location.search);
@@ -315,6 +320,7 @@ if (form) {
 
   function enterPortal(user, profile) {
     const authUser = buildAuthUser(user, profile);
+    window.dispatchEvent(new CustomEvent('kv:auth', { detail: authUser }));
     passEl.value = '';
     pass2El.value = '';
     setMode('welcome');
@@ -361,6 +367,23 @@ if (form) {
   }
 
   async function afterAuth(user) {
+    try {
+      const cachedRaw = localStorage.getItem(`kv_me_cache_v2_${user.id}`);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw);
+        if (cached && cached.id === user.id && cached.name) {
+          return enterPortal(user, {
+            display_name: cached.name,
+            role: cached.role || 'user',
+            created_at: cached.createdAt || null,
+            avatar_path: cached.avatarPath || null,
+          });
+        }
+      }
+    } catch {
+      // Bỏ qua nếu localStorage bị khóa
+    }
+
     const { data, error } = await sb
       .from('profiles')
       .select('display_name, role, created_at, avatar_path')
@@ -607,25 +630,42 @@ if (form) {
     async fetchMyStarStats(userId) {
       if (!userId) return { avg: 0, count: 0 };
       try {
-        const { data, error } = await sb.rpc('my_star_stats');
-        if (!error && data && typeof data === 'object') {
-          const row = Array.isArray(data) ? data[0] : data;
-          if (row) {
-            return {
-              avg: Number(row.avg_stars ?? row.avg ?? 0) || 0,
-              count: Number(row.rating_count ?? row.count ?? 0) || 0,
-            };
+        const [cardRes, ratingsRes] = await Promise.all([
+          sb.rpc('profile_card', { p_user: userId }),
+          sb
+            .from('contributions')
+            .select('id, contribution_ratings(stars)')
+            .eq('author_id', userId)
+            .neq('state', 'deleted'),
+        ]);
+        let ratingCount = 0;
+        let ratingSum = 0;
+        if (!ratingsRes.error && Array.isArray(ratingsRes.data)) {
+          for (const c of ratingsRes.data) {
+            const list = Array.isArray(c.contribution_ratings) ? c.contribution_ratings : [];
+            for (const r of list) {
+              const s = Number(r?.stars);
+              if (Number.isFinite(s) && s > 0) {
+                ratingCount += 1;
+                ratingSum += s;
+              }
+            }
           }
         }
+        const cardAvg = !cardRes.error && cardRes.data ? Number(cardRes.data.avg_rating ?? 0) : 0;
+        const avg = cardAvg || (ratingCount > 0 ? ratingSum / ratingCount : 0);
+        return { avg: Number.isFinite(avg) ? avg : 0, count: ratingCount };
       } catch {
-        // Sẽ tự hoạt động khi tạo hàm RPC my_star_stats trên Supabase
+        return { avg: 0, count: 0 };
       }
-      return { avg: 0, count: 0 };
     },
   };
 
   sb.auth.onAuthStateChange((event) => {
-    if (event === 'SIGNED_OUT') portal?.clearModeChosen?.();
+    if (event === 'SIGNED_OUT') {
+      window.dispatchEvent(new CustomEvent('kv:auth', { detail: null }));
+      portal?.clearModeChosen?.();
+    }
     if (event === 'SIGNED_OUT' && !manualSignOut) {
       portal?.onRemoteSignOut?.();
     }
