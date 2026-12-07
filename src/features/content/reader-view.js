@@ -827,6 +827,29 @@ export function openClassPostReader(post, subjectName = '') {
   });
 }
 
+export async function openClassPostById(postId) {
+  const sb = window.KV_SB;
+  const cleanId = String(postId || '').trim();
+  if (!sb || !cleanId) return false;
+  try {
+    const { data, error } = await sb
+      .from('class_posts')
+      .select('id, class_id, subject_id, author_id, kind, section, title, body, due_at, contribution_id, state, created_at, subjects(name)')
+      .eq('id', cleanId)
+      .maybeSingle();
+    if (error || !data) {
+      showToast(translateError(error, 'Không tìm thấy bài giao lớp hoặc bạn không có quyền xem.'));
+      return false;
+    }
+    const subName = data.subjects?.name || '';
+    openClassPostReader(data, subName);
+    return true;
+  } catch (err) {
+    showToast(translateError(err, 'Không mở được bài giao lớp này.'));
+    return false;
+  }
+}
+
 export async function openContributionById(contributionId, { preferQuiz = false } = {}) {
   const sb = window.KV_SB;
   const cleanId = String(contributionId || '').trim();

@@ -31,6 +31,7 @@
       'styles/blackhole.css',
       'styles/hubs.css',
       'styles/grade-core.css',
+      'styles/scope-finder.css',
       'styles/subject-finder.css',
       'styles/subject-system.css',
       'styles/panel.css',
@@ -38,6 +39,7 @@
       'styles/responsive.css',
     ],
     lite: [
+      'styles/scope-finder.css',
       'styles/lite.css',
       'styles/lite-themes.css',
       'styles/lite-motion.css',
@@ -53,6 +55,7 @@
       'js/ui/motion.js',
       'js/ui/hubs.js',
       'js/ui/grade-core.js',
+      'js/ui/scope-finder.js',
       'js/ui/subject-finder.js',
       'js/ui/panel.js',
       'js/ui/detail-modal.js',
@@ -62,6 +65,7 @@
     lite: [
       'js/lite/lite-icons.js',
       'js/lite/lite-theme.js',
+      'js/ui/scope-finder.js',
       'js/lite/lite-app.js',
     ],
   };
@@ -1038,7 +1042,6 @@
     const overlay = ensureAccountOverlay();
     refreshAccountOverlay();
     overlay.hidden = false;
-    syncMotionSegGroups();
     syncModalBodyState();
     animateModalOpen(overlay, { keepBackdrop });
   }
@@ -1507,7 +1510,6 @@
     syncSettingsDisplayUI();
 
     overlay.hidden = false;
-    syncMotionSegGroups();
     syncModalBodyState();
     animateModalOpen(overlay, { keepBackdrop });
   }
@@ -1577,8 +1579,6 @@
           </button>
         </div>
 
-        ${buildMotionRowMarkup()}
-
         <div class="kv-mode-foot">
           <button type="button" id="kvBackToSettingsBtn" class="kv-link-btn">← Quay lại Cài đặt</button>
         </div>
@@ -1586,7 +1586,6 @@
     `;
 
     document.body.appendChild(overlay);
-    bindMotionSegGroup(overlay.querySelector('.kv-seg[data-motion-seg]'));
 
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay || e.target.closest('[data-close-switch]')) {
@@ -1633,7 +1632,6 @@
     });
 
     overlay.hidden = false;
-    syncMotionSegGroups();
     syncModalBodyState();
     animateModalOpen(overlay, { keepBackdrop });
   }
@@ -2097,8 +2095,8 @@
       return;
     }
 
-    // Luôn bắt đầu sạch ở màn hình đăng nhập 1 màu (giữ nguyên hash nếu là callback xác thực của Supabase)
-    if (!hasAuthHash()) clearUrlHash();
+    // Luôn bắt đầu sạch ở màn hình đăng nhập 1 màu (giữ nguyên hash nếu là callback xác thực Supabase hoặc đang mở deep route)
+    if (!hasAuthHash() && !window.__kvInitialRoute && !window.__kvPendingDeepRoute) clearUrlHash();
     document.body.className = 'locked';
 
     if (IS_FILE_PROTOCOL) {

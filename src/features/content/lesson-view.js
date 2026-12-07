@@ -7,6 +7,7 @@ import {
   buildSubjectAccentVars,
   openContributionReader,
   openClassPostReader,
+  openClassPostById,
   openPublicProfileCard,
   openContributionById,
   openContributionByCode,
@@ -279,7 +280,7 @@ export function openLessonContributionsModal(ref) {
             return h(
               'div',
               {
-                className: 'kv-contrib-card',
+                className: 'kv-contrib-card is-multi-action',
                 role: 'button',
                 tabindex: '0',
                 onClick: openCard,
@@ -454,7 +455,9 @@ export function initContentFeature() {
     handleUploadClick: handleSectionUploadClick,
     openLesson: openLessonContributionsModal,
     openReader: openContributionReader,
-    openQuizSet: (opts) => openQuizRunner({ ...opts, source: 'set', mode: 'set' }),
+    openClassPostById,
+    openQuiz: (opts) => openQuizRunner(opts),
+    openQuizSet: (opts) => openQuizRunner({ source: 'set', mode: 'set', ...opts }),
     openPublicProfile: openPublicProfileCard,
     openById: openContributionById,
     openByCode: openContributionByCode,

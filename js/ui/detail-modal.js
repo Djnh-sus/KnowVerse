@@ -13,9 +13,9 @@
     const {
       subjects = global.StudyData.SUBJECTS,
       sections = global.StudyData.SUBJECT_SECTIONS,
-      getSectionItems = global.StudyData.getSectionItems,
-      hasAssignedTeacher = global.StudyData.hasAssignedTeacher,
-      canManageTeacherContent = global.StudyData.canManageTeacherContent,
+      getSectionItems: customGetSectionItems,
+      hasAssignedTeacher: customHasAssignedTeacher,
+      canManageTeacherContent: customCanManageTeacherContent,
       getAnchorElement,
       getScopeInfo,
       getCurrentUser,
@@ -23,6 +23,9 @@
       onItemSelect,
       onUploadClick,
     } = options;
+    const getSectionItems = (...args) => (customGetSectionItems || global.StudyData.getSectionItems)(...args);
+    const hasAssignedTeacher = (...args) => (customHasAssignedTeacher || global.StudyData.hasAssignedTeacher)?.(...args);
+    const canManageTeacherContent = (...args) => (customCanManageTeacherContent || global.StudyData.canManageTeacherContent)?.(...args);
     const { attachSmoothScroll } = global.UIMotion;
 
     let isOpen = false;
@@ -39,6 +42,7 @@
     let activeTl = null;
     let activePanelEl = null;
     let activeBackdropEl = null;
+    let activeMorphBorderEl = null;
 
     function destroyLenis() {
       if (lenisCtrl) {
@@ -120,11 +124,15 @@
       const targetRect = rectOverride || panel.getBoundingClientRect();
       const h2Rect = h2.getBoundingClientRect();
       const descRect = desc.getBoundingClientRect();
-      const baseRadius = parseFloat(getComputedStyle(panel).borderTopLeftRadius) || 22;
+      const panelCs = getComputedStyle(panel);
+      const rawRadius = parseFloat(panelCs.borderTopLeftRadius);
+      const baseRadius = Number.isFinite(rawRadius) ? rawRadius : 22;
+      const isBorderless = (parseFloat(panelCs.borderTopWidth) || 0) < 0.5;
 
       panel._morphRest = {
         targetRect,
         baseRadius,
+        isBorderless,
         h2,
         desc,
         pills: panel.querySelector('.detail-pills'),
@@ -188,6 +196,13 @@
       panel.style.transform = `translate3d(${curLeft.toFixed(2)}px, ${curTop.toFixed(2)}px, 0) scale(${sx.toFixed(5)}, ${sy.toFixed(5)})`;
       panel.style.borderRadius = `${(targetRadius / sx).toFixed(2)}px / ${(targetRadius / sy).toFixed(2)}px`;
       panel.style.opacity = '1';
+
+      if (activeMorphBorderEl && !activeMorphBorderEl.hidden) {
+        activeMorphBorderEl.style.transform = `translate3d(${curLeft.toFixed(2)}px, ${curTop.toFixed(2)}px, 0)`;
+        activeMorphBorderEl.style.width = `${curW.toFixed(2)}px`;
+        activeMorphBorderEl.style.height = `${curH.toFixed(2)}px`;
+        activeMorphBorderEl.style.borderRadius = `${targetRadius.toFixed(2)}px`;
+      }
 
       if (h2) {
         const desiredTitleLeft = rest.panelTitleLeft + (compact.titleLeft - rest.panelTitleLeft) * u;
@@ -257,6 +272,18 @@
       if (activeBackdropEl) {
         activeBackdropEl.style.opacity = '1';
       }
+      if (activeMorphBorderEl) {
+        activeMorphBorderEl.hidden = true;
+        if (global.gsap) {
+          global.gsap.set(activeMorphBorderEl, { clearProps: 'transform,opacity,width,height,borderRadius' });
+        } else {
+          activeMorphBorderEl.style.opacity = '';
+          activeMorphBorderEl.style.transform = '';
+          activeMorphBorderEl.style.width = '';
+          activeMorphBorderEl.style.height = '';
+          activeMorphBorderEl.style.borderRadius = '';
+        }
+      }
       overlayEl.classList.remove('is-closing');
       overlayEl.style.pointerEvents = '';
       isClosing = false;
@@ -282,6 +309,7 @@
       savedSyncModalStateFn = null;
       activePanelEl = null;
       activeBackdropEl = null;
+      activeMorphBorderEl = null;
       restoreAnchorCard();
       if (global.gsap) {
         global.gsap.killTweensOf(overlayEl);
@@ -571,9 +599,6 @@
       const topRow = document.createElement('div');
       topRow.className = 'detail-top-row';
 
-      const topActions = document.createElement('div');
-      topActions.className = 'detail-top-actions';
-
       const quickActions = document.createElement('div');
       quickActions.className = 'detail-quick-actions';
       quickActions.hidden = true;
@@ -588,9 +613,8 @@
       </svg>`;
       closeBtn.addEventListener('click', () => close());
 
-      topActions.append(quickActions, closeBtn);
-      topRow.append(pills, topActions);
-      top.append(topRow, heading);
+      topRow.append(pills, closeBtn);
+      top.append(topRow, heading, quickActions);
       panel.appendChild(top);
 
       // Nhóm phần mở rộng (thanh công cụ + danh sách) vào .detail-extra để đóng/mở nội dung mượt
@@ -646,11 +670,18 @@
       listSection.append(listWrap);
       extra.appendChild(listSection);
 
+      const morphBorder = document.createElement('div');
+      morphBorder.className = 'detail-morph-border';
+      morphBorder.setAttribute('aria-hidden', 'true');
+      morphBorder.hidden = true;
+      applyPanelTheme(morphBorder, info);
+
       panel.appendChild(extra);
-      overlayEl.append(backdrop, panel);
+      overlayEl.append(backdrop, panel, morphBorder);
 
       activePanelEl = panel;
       activeBackdropEl = backdrop;
+      activeMorphBorderEl = morphBorder;
 
       function getTargetDescText() {
         return currentSource === 'teacher'
@@ -772,7 +803,12 @@
       if (activeAnchorEl) activeAnchorEl.style.visibility = 'hidden';
 
       if (global.gsap && !isReduced && compact) {
+        const useMorphBorder = Boolean(activeMorphBorderEl && panel._morphRest?.isBorderless);
         panel.classList.add('is-morphing');
+        if (useMorphBorder) {
+          activeMorphBorderEl.hidden = false;
+          activeMorphBorderEl.style.opacity = '1';
+        }
         setupMorphChrome(panel, targetRect);
         applyMorphFrame(panel, compact, targetRect, 0, false);
         backdrop.style.opacity = '0';
@@ -794,6 +830,16 @@
           { opacity: 1, duration: 0.30, ease: 'power2.out' },
           0
         );
+
+        if (useMorphBorder) {
+          // Giữ viền thẻ suốt lúc bung rồi mờ dần ở chặng cuối trước khi chạm full màn không viền
+          tl.fromTo(
+            activeMorphBorderEl,
+            { opacity: 1 },
+            { opacity: 0, duration: 0.16, ease: 'power2.out' },
+            0.24
+          );
+        }
 
         tl.to(
           morphState,
@@ -878,10 +924,17 @@
       }
 
       global.gsap.killTweensOf(
-        [overlayEl, backdrop, panel, rest.h2, rest.desc, rest.pills, rest.closeBtn, rest.quickActions, rest.extra].filter(Boolean)
+        [overlayEl, backdrop, panel, activeMorphBorderEl, rest.h2, rest.desc, rest.pills, rest.closeBtn, rest.quickActions, rest.extra].filter(Boolean)
       );
 
+      const useMorphBorder = Boolean(activeMorphBorderEl && rest.isBorderless);
       panel.classList.add('is-morphing');
+      if (useMorphBorder) {
+        activeMorphBorderEl.hidden = false;
+        activeMorphBorderEl.style.opacity = '0';
+      } else if (activeMorphBorderEl) {
+        activeMorphBorderEl.hidden = true;
+      }
       setupMorphChrome(panel, startRect);
       applyMorphFrame(panel, compact, startRect, 1, false);
 
@@ -902,6 +955,16 @@
 
       if (backdrop) {
         tl.to(backdrop, { opacity: 0, duration: 0.28, ease: 'power2.out' }, 0);
+      }
+
+      if (useMorphBorder) {
+        // Hiện viền lên full 100% trong 1/4 đầu nhịp thu (85ms / 340ms) để đáp khớp lên thẻ không giật viền
+        tl.fromTo(
+          activeMorphBorderEl,
+          { opacity: 0 },
+          { opacity: 1, duration: 0.085, ease: 'power2.out' },
+          0
+        );
       }
 
       tl.to(
@@ -955,6 +1018,9 @@
       const info = subjects[currentSubject];
       if (activePanelEl && info) {
         applyPanelTheme(activePanelEl, info);
+      }
+      if (activeMorphBorderEl && info) {
+        applyPanelTheme(activeMorphBorderEl, info);
       }
     }
 

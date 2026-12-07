@@ -120,6 +120,15 @@ export function validateContributionDraft({ kind, title, body, questions = [] })
           // Không có giải thích thì chỉ nhắc nhẹ nếu cần, không báo lỗi
         }
       });
+
+      const sessionCount = Number(body?.session_question_count);
+      if (Number.isFinite(sessionCount) && sessionCount > questions.length) {
+        items.push({
+          severity: 'error',
+          code: 'session_count_exceeds_total',
+          message: `Số câu mỗi lượt làm (${sessionCount}) không được lớn hơn tổng số câu (${questions.length}).`,
+        });
+      }
     }
   }
 

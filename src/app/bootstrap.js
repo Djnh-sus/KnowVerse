@@ -3,7 +3,7 @@ import '../ui/styles.css';
 
 import { initSession, onMeChange } from './session.js';
 import { initScope } from './scope.js';
-import { consumeInitialContentRoute } from './content-router.js';
+import { consumeInitialContentRoute, slugifySegment } from './content-router.js';
 import { initStudyDataAdapter } from './study-data-adapter.js';
 import { initManageShell } from '../ui/manage-shell.js';
 import { initJoinSchool } from '../features/school/join-school.js';
@@ -57,6 +57,33 @@ try {
   // Bỏ qua nếu không đọc được URL
 }
 
+async function resolveSubjectBySlug(slug) {
+  const cleanSlug = String(slug || '').trim().toLowerCase();
+  if (!cleanSlug) return null;
+
+  const subjects = window.StudyData?.SUBJECTS || {};
+  for (const [name, rec] of Object.entries(subjects)) {
+    if (String(rec?.slug || '').toLowerCase() === cleanSlug || slugifySegment(name) === cleanSlug) {
+      return { id: rec?.id || null, name };
+    }
+  }
+
+  try {
+    const sb = window.KV_SB;
+    if (!sb) return null;
+    const { data } = await sb
+      .from('subjects')
+      .select('id, name, slug')
+      .eq('slug', cleanSlug)
+      .limit(1)
+      .maybeSingle();
+    if (data?.id) return { id: data.id, name: data.name || '' };
+  } catch {
+    // Bỏ qua lỗi phụ
+  }
+  return null;
+}
+
 // Tự mở bài chia sẻ bằng mã (?code=...) hoặc đường dẫn trực tiếp (/bai/<id>, /de/<id>) sau khi đăng nhập xong
 let handledUrlCode = null;
 let handledInitialRoute = false;
@@ -77,10 +104,25 @@ onMeChange((me) => {
 
     if (!handledInitialRoute) {
       const route = consumeInitialContentRoute();
-      if (route?.id) {
+      if (route) {
         handledInitialRoute = true;
         setTimeout(() => {
-          window.KV_CONTENT?.openById?.(route.id, { preferQuiz: route.preferQuiz });
+          if (route.type === 'class_post' && route.id) {
+            window.KV_CONTENT?.openClassPostById?.(route.id);
+          } else if (route.type === 'quiz_pool' || route.type === 'quiz_wrong') {
+            resolveSubjectBySlug(route.slug).then((subObj) => {
+              const mode = route.type === 'quiz_wrong' ? 'wrong' : 'pool';
+              window.KV_CONTENT?.openQuiz?.({
+                mode,
+                source: mode,
+                title: mode === 'wrong' ? 'Ôn câu làm sai' : 'Trộn đề ngân hàng câu hỏi',
+                subjectName: subObj?.name || '',
+                subjectId: subObj?.id || null,
+              });
+            });
+          } else if (route.id) {
+            window.KV_CONTENT?.openById?.(route.id, { preferQuiz: route.preferQuiz });
+          }
         }, 420);
       }
     }

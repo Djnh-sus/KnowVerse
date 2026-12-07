@@ -12,8 +12,7 @@
 .lite-row,
 .lite-grade-trigger,
 .lite-grade-option,
-.lite-scope-head,
-.lite-scope-opt,
+.lite-grade-drop-head,
 .lite-source-btn {
   transition:
     border-color 0.22s ease,
@@ -27,7 +26,9 @@
   will-change: transform, opacity;
 }
 
+.lite-subject-hero.is-morphing,
 .lite-subject-hero.is-morphing *,
+.lite-detail-panel.is-morphing,
 .lite-detail-panel.is-morphing * {
   transition: none !important;
 }
@@ -96,22 +97,6 @@
   .lite-grade-option.is-active:hover {
     background: rgba(255, 255, 255, 0.14);
     border-color: rgba(255, 255, 255, 0.38);
-  }
-
-  .lite-scope-head:hover {
-    background: rgba(255, 255, 255, 0.05);
-  }
-
-  .lite-scope-opt:hover {
-    background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.32);
-    color: #fff;
-  }
-
-  .lite-scope-opt.is-selected:hover {
-    background: #ffffff;
-    border-color: #ffffff;
-    color: #0a0d14;
   }
 
   .lite-avatar:hover {

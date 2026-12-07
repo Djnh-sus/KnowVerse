@@ -1,0 +1,508 @@
+/* src/ui/styles.css — Hệ Design Token 3 tầng (kế thừa base.css & portal.css) + Motion Emil/Apple + Lenis. */
+
+:root {
+  --kv-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --kv-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --kv-dur-spinner-out: 0.13s;
+  --kv-dur-reveal: 0.24s;
+  --kv-reveal-stagger: 0.032s;
+  --kv-reveal-y: 10px;
+  --kv-surface-subtle: rgba(255, 255, 255, 0.035);
+  --kv-surface-hover: rgba(255, 255, 255, 0.08);
+  --kv-danger-bg: rgba(239, 68, 68, 0.16);
+  --kv-danger-border: rgba(248, 113, 113, 0.42);
+  --kv-danger-text: #fecaca;
+  --kv-success-bg: rgba(52, 211, 153, 0.14);
+  --kv-success-border: rgba(52, 211, 153, 0.36);
+  --kv-success-text: #a7f3d0;
+  --kv-warn-bg: rgba(251, 191, 36, 0.14);
+  --kv-warn-border: rgba(251, 191, 36, 0.38);
+  --kv-warn-text: #fde68a;
+}
+
+.kv-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.kv-app-overlay {
+  z-index: 74;
+}
+
+.kv-app-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+}
+
+/* Cỡ đồng bộ chuẩn: narrow ôm gọn nội dung như #settingsOverlay (max 620px), detail giống Modal chi tiết môn học (940×700) */
+.kv-app-panel.is-narrow {
+  width: min(650px, 100%);
+  height: auto;
+  max-height: min(620px, calc(100dvh - 32px));
+}
+.kv-app-panel.is-narrow > .kv-app-body {
+  flex: 0 1 auto;
+}
+.kv-app-panel.is-narrow .kv-manage-scroll {
+  flex: 0 1 auto;
+}
+.kv-app-panel.is-narrow .kv-manage-home-surface {
+  min-height: 0;
+}
+.kv-app-panel.is-medium {
+  width: min(780px, 100%);
+  height: auto;
+  max-height: min(760px, calc(100dvh - 32px));
+}
+.kv-app-panel.is-medium > .kv-app-body {
+  flex: 0 1 auto;
+}
+.kv-app-panel.is-medium .kv-manage-scroll {
+  flex: 0 1 auto;
+}
+.kv-app-panel.is-detail {
+  width: min(94vw, 940px);
+  height: min(82dvh, 700px);
+}
+.kv-app-panel.is-wide {
+  width: min(980px, 100%);
+  height: min(84dvh, 780px);
+}
+.kv-app-panel.is-full {
+  width: min(1120px, 100%);
+  height: min(88dvh, 840px);
+}
+
+.kv-app-head {
+  flex-shrink: 0;
+  margin-bottom: 16px;
+}
+
+.kv-app-head-left {
+  min-width: 0;
+  flex: 1;
+}
+
+.kv-app-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.kv-app-head-extra {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kv-app-head-extra:empty {
+  display: none;
+}
+
+/* ==========================================================================
+   Chế độ Trang Toàn Màn Hình (/bai/..., /de/...) phủ nền màu môn học
+   ========================================================================== */
+body:has(.kv-app-overlay.is-page:not([hidden])) #top,
+body:has(.kv-app-overlay.is-page:not([hidden])) .lite-header,
+body:has(.kv-app-overlay.is-page:not([hidden])) #subjectFinder,
+body:has(.kv-app-overlay.is-page:not([hidden])) #back {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.kv-app-overlay.is-page {
+  padding: 0;
+  background-color: #04050a;
+  background-image: var(--kv-page-bg, none);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  align-items: stretch;
+  justify-content: stretch;
+}
+
+.kv-app-panel.is-page {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.kv-app-panel.is-page::before {
+  display: none;
+}
+
+.kv-app-panel.is-page > .kv-page-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: max(14px, env(safe-area-inset-top)) clamp(14px, 3vw, 28px) 6px;
+  border-bottom: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  min-height: 54px;
+}
+
+.kv-page-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px 0 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent, #7dd3fc) 38%, rgba(255, 255, 255, 0.18));
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4f7fb;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.14s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease;
+}
+
+.kv-page-back-btn svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+}
+
+.kv-page-back-btn:hover,
+.kv-page-back-btn:focus-visible {
+  background: color-mix(in srgb, var(--accent, #7dd3fc) 20%, rgba(255, 255, 255, 0.08));
+  border-color: color-mix(in srgb, var(--accent, #7dd3fc) 76%, #fff);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--accent, #7dd3fc) 22%, transparent);
+}
+
+.kv-page-back-btn:active {
+  transform: scale(0.95);
+}
+
+.kv-page-subject-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 750;
+  color: color-mix(in srgb, var(--accent, #7dd3fc) 55%, #fff);
+  background: color-mix(in srgb, var(--accent, #7dd3fc) 18%, rgba(255, 255, 255, 0.05));
+  border: 1px solid color-mix(in srgb, var(--accent, #7dd3fc) 44%, rgba(255, 255, 255, 0.16));
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.kv-app-panel.is-page > .kv-app-body {
+  padding: 0;
+  overflow: hidden;
+}
+
+.kv-app-panel.is-page .kv-manage-stage {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.kv-app-panel.is-page .kv-manage-scroll {
+  padding: clamp(18px, 3vw, 32px) clamp(14px, 3vw, 28px) 44px;
+}
+
+.kv-app-panel.is-page .kv-reader-host,
+.kv-app-panel.is-page .kv-quiz-host {
+  width: min(920px, 100%);
+  margin: 0 auto;
+  padding: clamp(18px, 2.8vw, 30px);
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--accent, #7dd3fc) 26%, rgba(255, 255, 255, 0.14));
+  background: linear-gradient(
+    165deg,
+    var(--kv-page-surface, rgba(14, 20, 36, 0.82)),
+    var(--kv-page-surface-2, rgba(7, 10, 20, 0.90))
+  );
+  box-shadow:
+    0 24px 70px rgba(0, 0, 0, 0.48),
+    0 0 28px color-mix(in srgb, var(--accent, #7dd3fc) 12%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.kv-app-panel.is-page .kv-quiz-topstrip {
+  width: min(920px, calc(100% - 28px));
+  margin: 14px auto 0;
+}
+
+/* Chế độ HTML Artifact toàn màn hình (hiển thị nguyên giao diện trang HTML người dùng tải lên) */
+.kv-app-overlay.is-page.is-artifact-page {
+  background: #000000;
+}
+
+.kv-app-panel.is-artifact-page > .kv-page-bar {
+  min-height: 48px;
+  padding: 6px 14px;
+  background: rgba(6, 10, 20, 0.92);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.kv-app-panel.is-artifact-page > .kv-page-bar .kv-modal-title {
+  font-size: 15px;
+}
+
+.kv-app-panel.is-artifact-page > .kv-page-bar .kv-modal-sub {
+  display: none;
+}
+
+.kv-app-panel.is-artifact-page.is-bar-hidden > .kv-page-bar {
+  display: none;
+}
+
+.kv-artifact-full-host {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #000000;
+}
+
+.kv-artifact-frame.is-fullscreen {
+  flex: 1 1 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  display: block;
+  background: #ffffff;
+}
+
+.kv-artifact-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000000;
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.kv-artifact-veil.is-out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.kv-artifact-veil .kv-app-state {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+.kv-artifact-float-bar {
+  position: fixed;
+  top: 10px;
+  left: 12px;
+  z-index: 95;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kv-artifact-float-bar .kv-app-btn {
+  background: rgba(8, 12, 24, 0.8);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: rgba(246, 249, 255, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.34);
+}
+
+.kv-artifact-float-bar .kv-app-btn:hover {
+  background: rgba(16, 22, 40, 0.92);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+.kv-artifact-float-bar[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-artifact-veil {
+    transition-duration: 0.01ms;
+  }
+}
+
+@media (max-width: 900px) {
+  .kv-app-panel.is-page > .kv-page-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: max(12px, env(safe-area-inset-top)) 14px 6px;
+  }
+  .kv-app-panel.is-artifact-page > .kv-page-bar {
+    padding: max(6px, env(safe-area-inset-top)) 12px 6px;
+  }
+  .kv-page-subject-pill {
+    display: none;
+  }
+  .kv-app-panel.is-page .kv-reader-host,
+  .kv-app-panel.is-page .kv-quiz-host {
+    padding: 16px 14px;
+    border-radius: 16px;
+  }
+
+  /* Màn hẹp (<= 900px): mọi panel làm việc (trừ hộp thoại .is-dialog) phủ kín 100vw x 100dvh với nền đục 100% */
+  .kv-app-panel:not(.is-dialog):not(.is-page) {
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: 0;
+    background: #0a0d16;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+  .kv-app-panel.is-narrow:not(.is-dialog) > .kv-app-body,
+  .kv-app-panel.is-medium:not(.is-dialog) > .kv-app-body {
+    flex: 1 1 0;
+  }
+  .kv-app-panel.is-narrow:not(.is-dialog) .kv-manage-scroll,
+  .kv-app-panel.is-medium:not(.is-dialog) .kv-manage-scroll {
+    flex: 1 1 0;
+  }
+  .kv-manage-stage {
+    padding: 10px;
+  }
+}
+
+.kv-app-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  overflow: hidden;
+}
+
+.kv-app-panel.is-mws-mode > .kv-app-body {
+  padding: 0;
+}
+
+/* ---------- Khung cuộn bên trong (kết nối Lenis) & Khung nội dung giãn kín 100% như Modal môn ---------- */
+.kv-manage-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  display: block;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 6px 8px 8px 6px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.kv-manage-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.kv-manage-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+}
+
+.kv-manage-home-surface {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.kv-manage-roles {
+  margin-bottom: 14px;
+  flex-shrink: 0;
+}
+
+.kv-manage-row {
+  cursor: pointer;
+  transition: border-color 0.16s var(--kv-ease-out), background 0.16s var(--kv-ease-out), transform 0.1s var(--kv-ease-out);
+}
+
+.kv-manage-row:active {
+  transform: scale(0.985);
+}
+
+/* Khung nội dung con trong Quản lý giãn kín 100% chiều cao xuống sát đáy giống .detail-list-section */
+.kv-manage-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  border-radius: var(--radius-md, 16px);
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.025);
+  overflow: hidden;
+}
+
+/* Khi stage chỉ đang tải dữ liệu, bỏ hẳn viền nét đứt & nền mờ để chỉ còn spinner giữa khung */
+.kv-manage-stage:has(> .kv-manage-scroll > :is(.kv-app-stack, .kv-reader-host, .kv-quiz-host, .kv-manage-detail-host) > .kv-app-state.is-loading:only-child),
+.kv-manage-stage:has(> .kv-manage-scroll > .kv-app-state.is-loading:only-child),
+.kv-manage-stage:has(> .kv-app-state.is-loading:only-child) {
+  border-color: transparent;
+  background: transparent;
+}
+
+.kv-manage-scroll > :is(.kv-app-stack, .kv-reader-host, .kv-quiz-host):has(> .kv-app-state.is-loading:only-child),
+.kv-manage-scroll > :is(.kv-app-stack, .kv-reader-host, .kv-quiz-host):has(> .kv-app-state.is-empty:only-child),
+.kv-manage-scroll > .kv-app-state.is-loading:only-child {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.kv-app-stack:has(> .kv-app-state.is-loading:only-child) {
+  flex: 1 1 auto;
+}
+
+.kv-manage-detail-host {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kv-manage-empty-fill {
+  flex: 1;
+  min-height: 100%;
+  border: 0;
+  background: transparent;
+  padding: 24px 16px;
+}
+

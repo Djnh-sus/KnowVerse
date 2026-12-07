@@ -77,6 +77,7 @@ export const ERROR_MESSAGES = Object.freeze({
   unauthorized: 'Phiên đăng nhập đã hết hạn. Bạn hãy đăng nhập lại.',
   too_large: 'Nội dung gửi lên vượt quá giới hạn cho phép.',
   ai_failed: 'AI chưa chuyển đổi được nội dung này. Bạn hãy thử lại hoặc soạn thủ công.',
+  ai_overloaded: 'Máy chủ AI đang quá tải tạm thời. Bạn hãy thử lại sau vài giây.',
   timeout: 'Xử lý quá lâu, vui lòng thử lại với đoạn ngắn hơn.',
   server_misconfigured: 'Máy chủ chưa được cấu hình đầy đủ. Hãy báo quản trị viên.',
   token_invalid: 'Liên kết duyệt bài không hợp lệ hoặc đã bị thay đổi.',

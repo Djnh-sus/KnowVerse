@@ -1,0 +1,282 @@
+/* ---------- Giao diện Up bài mới (Wireframe chuẩn 2 cột + Tải file + 3 hàng tùy chọn + Xem trước) ---------- */
+.kv-up-top-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.kv-up-title-input {
+  flex: 1 1 260px;
+  min-height: 46px;
+  font-size: 17px;
+  font-weight: 720;
+  letter-spacing: -0.015em;
+  padding: 10px 14px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text, #eef1f6);
+  outline: none;
+  transition: border-color 150ms var(--kv-ease-out), background-color 150ms var(--kv-ease-out), box-shadow 150ms var(--kv-ease-out);
+}
+
+.kv-up-title-input:focus {
+  border-color: rgba(255, 255, 255, 0.42);
+  background: rgba(255, 255, 255, 0.075);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
+}
+
+.kv-up-limit-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.055);
+  font-size: 12px;
+  font-weight: 660;
+  color: #dbe3ef;
+  white-space: nowrap;
+}
+
+.kv-up-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 232px;
+  gap: 12px;
+  align-items: stretch;
+}
+
+.kv-up-input-box {
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.16));
+  background: rgba(255, 255, 255, 0.035);
+  padding: 12px 14px;
+  min-height: 220px;
+  transition: border-color 150ms var(--kv-ease-out), background-color 150ms var(--kv-ease-out);
+}
+
+.kv-up-input-box:focus-within {
+  border-color: rgba(255, 255, 255, 0.36);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.kv-up-raw-textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 184px;
+  margin: 0;
+  padding: 0;
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--text, #eef1f6);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.58;
+  resize: vertical;
+  outline: none;
+}
+
+.kv-up-tools-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px;
+  border-radius: 16px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.16));
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.kv-up-tools-title {
+  margin: 0 0 2px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--muted, #9aa3b2);
+  text-transform: uppercase;
+}
+
+.kv-up-tool-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--text, #eef1f6);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 620;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms var(--kv-ease-out), border-color 140ms var(--kv-ease-out), transform 100ms var(--kv-ease-out);
+}
+
+.kv-up-tool-btn:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kv-up-tool-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.28);
+  }
+}
+
+.kv-up-upload-bar {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  border: 1px dashed rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text, #eef1f6);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 660;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background-color 150ms var(--kv-ease-out), border-color 150ms var(--kv-ease-out), transform 100ms var(--kv-ease-out);
+}
+
+.kv-up-upload-bar:active {
+  transform: scale(0.99);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kv-up-upload-bar:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.45);
+  }
+}
+
+.kv-up-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kv-up-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.kv-up-setting-label {
+  font-size: 14px;
+  font-weight: 660;
+  color: var(--text, #eef1f6);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kv-up-setting-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 210px;
+  justify-content: flex-end;
+}
+
+.kv-up-lesson-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.kv-up-lesson-label {
+  display: inline-flex;
+  align-items: center;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text, #eef1f6);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.kv-up-preview-card {
+  border-radius: 16px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.15));
+  background: rgba(255, 255, 255, 0.028);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Khối tùy chỉnh giáo viên (Giao bài cho lớp) — đồng bộ hoàn toàn với .kv-up-settings trung tính */
+.kv-up-teacher-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kv-up-teacher-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kv-up-teacher-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kv-up-setting-row.is-block {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-up-teacher-box,
+  .kv-up-tool-btn,
+  .kv-up-upload-bar {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+@media (max-width: 900px) {
+  .kv-up-grid {
+    grid-template-columns: 1fr;
+  }
+  .kv-up-tools-box {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .kv-up-tools-title {
+    width: 100%;
+  }
+  .kv-up-tool-btn {
+    width: auto;
+    flex: 1 1 auto;
+  }
+  .kv-up-setting-ctrl {
+    width: 100%;
+    min-width: 0;
+    justify-content: stretch;
+  }
+}
+

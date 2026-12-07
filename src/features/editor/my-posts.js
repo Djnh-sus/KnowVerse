@@ -4,6 +4,7 @@ import { translateError } from '../../app/errors.js';
 import { openCreateContributionModal, openRevisionEditor, renderQuotaStrip } from './editor-modal.js';
 import { callWithPasswordConfirm } from './confirm-action.js';
 import { createUserPicker } from '../../ui/user-picker.js';
+import { createFlexHeadRow, createGroupedMetaLines } from '../../ui/list-rows.js';
 import { h, clearEl, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
 import { openOverlay, openConfirmDialog, attachScopedLenis } from '../../ui/modal.js';
 import { showToast } from '../../ui/toast.js';
@@ -623,37 +624,33 @@ export function openMyPostsModal(focusContributionId = null) {
           );
           actions.appendChild(delBtn);
 
+          const metaNode = createGroupedMetaLines([
+            [item.kindLabel, item.subjectName, item.lessonTitle],
+            [
+              item.visibility && item.visibility !== 'scope' ? VIS_LABELS[item.visibility] : '',
+              item.visibility === 'unlisted' && item.access_code ? `Mã: ${item.access_code}` : '',
+              rev ? `Bản v${rev.rev_no}` : '',
+              formatDateTime(item.created_at),
+            ],
+          ]);
+
+          const cardHead = createFlexHeadRow({
+            alignTop: true,
+            multiAction: false,
+            main: [
+              h('h3', { className: 'kv-app-card-title', style: { marginBottom: '4px' } }, item.title),
+              metaNode,
+            ],
+            right: h('span', { className: `kv-review-pill ${item.statusClass}` }, item.statusLabel),
+          });
+
           const card = h(
             'div',
             {
               className: 'kv-app-card kv-app-stack',
               style: focusContributionId === item.id ? { borderColor: 'rgba(255,255,255,0.55)' } : null,
             },
-            h(
-              'div',
-              { className: 'kv-q-head' },
-              h(
-                'div',
-                null,
-                h('h3', { className: 'kv-app-card-title', style: { marginBottom: '4px' } }, item.title),
-                h(
-                  'p',
-                  { className: 'kv-app-meta', style: { margin: 0 } },
-                  [
-                    item.kindLabel,
-                    item.subjectName,
-                    item.lessonTitle,
-                    item.visibility && item.visibility !== 'scope' ? VIS_LABELS[item.visibility] : '',
-                    item.visibility === 'unlisted' && item.access_code ? `Mã: ${item.access_code}` : '',
-                    rev ? `Bản v${rev.rev_no}` : '',
-                    formatDateTime(item.created_at),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')
-                )
-              ),
-              h('span', { className: `kv-review-pill ${item.statusClass}` }, item.statusLabel)
-            ),
+            cardHead,
             rev?.status === 'rejected' && rev.review_note
               ? h('div', { className: 'kv-banner-err' }, `Lý do từ chối: ${rev.review_note}`)
               : null,

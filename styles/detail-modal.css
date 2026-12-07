@@ -72,6 +72,32 @@
   will-change: transform;
 }
 
+.detail-morph-border {
+  position: fixed;
+  left: 0;
+  top: 0;
+  margin: 0;
+  z-index: 3;
+  pointer-events: none;
+  box-sizing: border-box;
+  contain: layout style;
+  border: 1px solid color-mix(in srgb, var(--accent, #7dd3fc) 34%, rgba(255, 255, 255, .15));
+  box-shadow: 0 16px 38px rgba(0, 0, 0, .55), 0 1px 0 rgba(255, 255, 255, .14) inset;
+  will-change: transform, opacity;
+}
+
+.detail-morph-border::before {
+  content: '';
+  position: absolute;
+  left: 16%;
+  right: 16%;
+  top: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent, #7dd3fc), transparent);
+  opacity: .85;
+  pointer-events: none;
+}
+
 .detail-panel.is-morphing > * {
   pointer-events: none !important;
 }
@@ -91,7 +117,7 @@
   transition: none !important;
 }
 
-@media (min-width: 641px) {
+@media (min-width: 901px) {
   .detail-panel.is-morphing .detail-heading h2,
   .detail-panel.is-morphing .detail-desc {
     white-space: nowrap;
@@ -125,9 +151,9 @@
 
 .detail-top-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 10px 12px;
   width: 100%;
   min-width: 0;
@@ -144,6 +170,7 @@
   flex-wrap: wrap;
   gap: 10px;
   margin-bottom: 0;
+  flex: 1 1 0;
   min-width: 0;
   transform-origin: left top;
 }
@@ -289,19 +316,13 @@
   line-height: 1.48;
 }
 
-/* Cụm nút nhanh ngang cạnh nút X (Ngân hàng câu hỏi / Ôn câu sai) */
-.detail-top-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-  flex-shrink: 0;
-}
-
+/* Cụm nút tác vụ nhanh nằm dưới dòng mô tả (Ngân hàng đề / Ôn câu sai) */
 .detail-quick-actions {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  width: 100%;
 }
 
 .detail-quick-actions[hidden] {
@@ -503,7 +524,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 4px 10px 4px 6px;
+  padding: 6px 12px 6px 8px;
 }
 
 .detail-row {
@@ -537,7 +558,7 @@
   gap: 13px;
   flex: 1 1 0;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .detail-row-idx {
@@ -571,6 +592,8 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
 }
 
 .detail-row-title {
@@ -667,15 +690,42 @@
   max-width: 420px;
 }
 
-@media (max-width: 640px) {
+@media (max-width: 900px) {
+  body.detail-open:not(:has(#detailOverlay .detail-panel.is-morphing)) #top {
+    visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
   #detailOverlay {
-    padding: 10px;
+    padding: 0;
+    align-items: stretch;
+    justify-content: stretch;
+    background: transparent;
+  }
+  .detail-backdrop {
+    background: rgba(4, 5, 10, .54);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   .detail-panel {
-    width: 96vw;
-    height: 88dvh;
-    padding: 18px;
-    border-radius: 18px;
+    width: 100vw;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    padding:
+      max(18px, env(safe-area-inset-top))
+      max(16px, env(safe-area-inset-right))
+      max(18px, env(safe-area-inset-bottom))
+      max(16px, env(safe-area-inset-left));
+    border-radius: 0;
+    border: 0;
+    background: linear-gradient(165deg, #141a2a, #090c16);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+  .detail-panel::before {
+    display: none;
   }
   .detail-pills {
     gap: 8px;
@@ -700,17 +750,19 @@
     width: 100%;
   }
   .detail-top-row {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-items: flex-start;
     gap: 8px;
   }
-  .detail-top-actions {
-    margin-left: auto;
-    gap: 6px;
+  .detail-quick-actions {
+    gap: 8px;
   }
   .detail-quick-btn {
-    height: 32px;
+    flex: 1 1 auto;
+    justify-content: center;
+    height: 34px;
     padding: 0 10px;
-    font-size: 0.75rem;
+    font-size: 0.78125rem;
     gap: 5px;
   }
   .detail-row {
@@ -729,7 +781,21 @@
   }
 }
 
-@media (max-height: 500px) {
+@media (max-width: 480px) {
+  .detail-subject-pill {
+    padding: 4px 12px;
+    font-size: 0.9375rem;
+  }
+  .detail-source-switch {
+    grid-template-columns: repeat(2, minmax(84px, 1fr));
+  }
+  .detail-source-btn {
+    padding: 3px 6px;
+    font-size: 0.75rem;
+  }
+}
+
+@media (min-width: 901px) and (max-height: 500px) {
   #detailOverlay {
     padding: 0.5rem 0.875rem;
   }
@@ -738,6 +804,9 @@
     height: min(94dvh, 460px);
     padding: 0.625rem 1rem;
   }
+}
+
+@media (max-height: 500px) {
   .detail-top {
     gap: 0.625rem;
     margin-bottom: 0.375rem;

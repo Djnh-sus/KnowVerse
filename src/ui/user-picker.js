@@ -3,6 +3,7 @@ import { getMe } from '../app/session.js';
 import { translateError } from '../app/errors.js';
 import { isMissingSchemaError } from '../app/capabilities.js';
 import { h, clearEl } from './dom.js';
+import { createMiniAvatar } from './list-rows.js';
 
 export async function searchUsersByQuery(query, { schoolId = null, preferSchoolId = null, onlyTeachers = false } = {}) {
   const sb = window.KV_SB;
@@ -180,43 +181,12 @@ export function createUserPicker({
               u.banned_at ? 'Đã khóa' : '',
             ].filter(Boolean);
 
-        const initial = (Array.from(String(u.display_name || 'T').trim())[0] || 'T').toUpperCase();
-        const miniAvt = h('span', { className: 'kv-user-mini-avatar', 'aria-hidden': 'true' }, initial);
-        if (u.avatar_path && window.KV_PROFILE?.resolveAvatarUrl) {
-          const mountImg = (url) => {
-            clearEl(miniAvt);
-            const img = h('img', { src: url, alt: u.display_name || '' });
-            img.onerror = () => {
-              clearEl(miniAvt);
-              miniAvt.textContent = initial;
-            };
-            miniAvt.appendChild(img);
-          };
-          const syncUrl = window.KV_PROFILE.getCachedAvatarUrlSync?.(u.avatar_path);
-          if (syncUrl) {
-            mountImg(syncUrl);
-          } else {
-            window.KV_PROFILE.resolveAvatarUrl(u.avatar_path)
-              .then((url) => {
-                if (url && miniAvt.isConnected) mountImg(url);
-              })
-              .catch(() => {});
-          }
-        }
-
-        const avtBtn = h(
-          'button',
-          {
-            type: 'button',
-            className: 'kv-avatar-btn',
-            title: `Xem hồ sơ ${u.display_name || 'thành viên'}`,
-            onClick: (e) => {
-              e.stopPropagation();
-              if (u.id) window.KV_CONTENT?.openPublicProfile?.(u.id, u.display_name);
-            },
-          },
-          miniAvt
-        );
+        const avtBtn = createMiniAvatar({
+          userId: u.id,
+          displayName: u.display_name || 'Thành viên',
+          avatarPath: u.avatar_path,
+          fallbackChar: 'T',
+        });
 
         resultsEl.appendChild(
           h(

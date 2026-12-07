@@ -2,7 +2,8 @@
  * Co giãn tự động cho mobile và khi kéo thu nhỏ cửa sổ theo chiều ngang hoặc chiều dọc.
  */
 
-@media (max-width: 720px) {
+/* HUD ngoài đồng bộ mốc 900px; giữ nguyên mốc 720px cho thẻ .sec-card trong không gian 3D */
+@media (max-width: 900px) {
   :root { --top-h: 54px; }
   #top { padding: max(10px, env(safe-area-inset-top)) 12px 0; }
   .brand-center { top: max(12px, env(safe-area-inset-top)); }
@@ -11,6 +12,9 @@
   #hint { font-size: 12px; bottom: max(10px, env(safe-area-inset-bottom)); }
   .back-btn { bottom: max(14px, env(safe-area-inset-bottom)); padding: 8px 16px 8px 12px; font-size: 13.5px; }
   .sheet { padding: 22px 18px; }
+}
+
+@media (max-width: 720px) {
   .sec-card {
     --card-w: min(195px, 44vw);
     padding: 9px 11px;

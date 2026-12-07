@@ -1,0 +1,283 @@
+/* ---------- Trình soạn thảo TipTap & Quiz Builder (P2) ---------- */
+.kv-editor-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+}
+
+.kv-editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.045);
+  flex-shrink: 0;
+}
+
+.kv-tb-btn {
+  min-height: 34px;
+  min-width: 34px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text, #eef1f6);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.kv-tb-btn.is-active {
+  background: #eef1f6;
+  color: #0a0d14;
+}
+
+.kv-tiptap-wrap {
+  min-height: 220px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.16));
+  background: rgba(0, 0, 0, 0.34);
+  color: var(--text, #eef1f6);
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+
+.kv-tiptap-wrap .ProseMirror {
+  min-height: 190px;
+  outline: none;
+}
+
+.kv-tiptap-wrap .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: var(--muted, #9aa3b2);
+  pointer-events: none;
+  float: left;
+  height: 0;
+}
+
+.kv-quota-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 13px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.035);
+  font-size: 12.5px;
+  color: var(--muted, #9aa3b2);
+  flex-shrink: 0;
+}
+
+.kv-banner-warn {
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: var(--kv-warn-bg);
+  border: 1px solid var(--kv-warn-border);
+  color: var(--kv-warn-text);
+  font-size: 13px;
+}
+
+.kv-banner-err {
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: var(--kv-danger-bg);
+  border: 1px solid var(--kv-danger-border);
+  color: var(--kv-danger-text);
+  font-size: 13px;
+}
+
+.kv-banner-ok {
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: var(--kv-success-bg);
+  border: 1px solid var(--kv-success-border);
+  color: var(--kv-success-text);
+  font-size: 13px;
+}
+
+.kv-radio-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+}
+
+.kv-radio-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 13px;
+  border-radius: 13px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.035);
+  cursor: pointer;
+}
+
+.kv-radio-card.is-selected {
+  border-color: rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.kv-radio-card.is-disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+/* ---------- Bảng quản trị & Thống kê (P3, P4, P5, P7) ---------- */
+.kv-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+}
+
+.kv-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.kv-table th,
+.kv-table td {
+  padding: 9px 11px;
+  text-align: left;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  vertical-align: middle;
+}
+
+.kv-table th {
+  font-size: 12px;
+  font-weight: 680;
+  color: var(--muted, #9aa3b2);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.kv-table tr.is-highlight td {
+  background: rgba(251, 191, 36, 0.08);
+}
+
+.kv-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.kv-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #eef1f6;
+  transition: width 0.25s var(--kv-ease-out);
+}
+
+.kv-dropzone {
+  padding: 24px 16px;
+  border-radius: 15px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.03);
+  text-align: center;
+  cursor: pointer;
+}
+
+.kv-dropzone.is-drag {
+  border-color: #eef1f6;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+/* Khung cài đặt phiên tự luyện phía người đăng + khung cuộn danh sách câu hỏi trong Quiz Builder */
+.kv-quiz-author-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kv-quiz-builder-scroll {
+  max-height: clamp(320px, 58dvh, 520px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 10px 10px 8px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(0, 0, 0, 0.18);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+}
+
+.kv-quiz-builder-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.kv-quiz-builder-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+}
+
+.kv-quiz-builder-list {
+  gap: 14px;
+}
+
+.kv-q-builder-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kv-q-builder-actions {
+  margin-top: 2px;
+  padding-top: 4px;
+}
+
+.kv-q-builder-explain {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kv-contrib-card:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: var(--line-strong, rgba(255, 255, 255, 0.3));
+  }
+  .kv-q-opt-btn:hover:not(.is-selected) {
+    background: rgba(255, 255, 255, 0.08);
+  }
+  .kv-tb-btn:hover:not(.is-active) {
+    background: rgba(255, 255, 255, 0.12);
+  }
+}
+
+@media (max-width: 900px) {
+  .kv-radio-grid {
+    grid-template-columns: 1fr;
+  }
+  /* Thẻ 1 nút (vd. Xem & duyệt): giữ nút ngang phải, thu co khung chữ bên trái; thẻ nhiều cụm (Bài học) gọn hàng dưới */
+  .kv-contrib-card.is-multi-action {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .kv-contrib-card.is-multi-action .kv-contrib-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .kv-contrib-card:not(.is-multi-action) .kv-contrib-info,
+  .kv-contrib-card:not(.is-multi-action) .kv-contrib-left {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .kv-contrib-card:not(.is-multi-action) .kv-contrib-title {
+    white-space: normal;
+  }
+  .kv-q-tf-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+

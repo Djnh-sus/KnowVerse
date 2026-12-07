@@ -458,7 +458,9 @@ export async function loadForCurrentState(options = {}) {
       'tai-len': { tag: 'Tóm tắt GV', meta: 'Tài liệu lớp' },
     };
 
+    const linkedContributionIds = new Set();
     for (const post of postsRes.data || []) {
+      if (post.contribution_id) linkedContributionIds.add(post.contribution_id);
       const bucket = ensureBucket(post.subject_id);
       const targetSection = ['ly-thuyet', 'tu-luyen', 'tai-len'].includes(post.section)
         ? post.section
@@ -485,6 +487,7 @@ export async function loadForCurrentState(options = {}) {
 
     if (!contribRes?.error && Array.isArray(contribRes?.data)) {
       for (const c of contribRes.data) {
+        if (linkedContributionIds.has(c.id)) continue;
         const subId = c.subject_id || c.lessons?.subject_id;
         if (!subId || !subjById.has(subId)) continue;
         const subTeachers = subjectTeacherIdsBySub.get(subId);
@@ -605,6 +608,8 @@ export function getSubjectRecord(subjectName) {
 export function initStudyDataAdapter() {
   captureBaseSubjectSeeds();
   installSectionItemsHook();
+  // Nếu 3D/2D đã mount sớm (chuyển giao diện qua handoff), báo ngay để bảng chi tiết đang mở dùng hook mới
+  window.dispatchEvent(new CustomEvent('knowverse:class-assignments-changed', { detail: { type: 'hook-installed' } }));
 
   onMeChange((me) => {
     invalidateDataCache();
@@ -628,4 +633,8 @@ export function initStudyDataAdapter() {
     reload: () => loadForCurrentState({ force: true }),
     getSubjectRecord,
   };
+
+  if (getMe()) {
+    loadForCurrentState({ force: true });
+  }
 }

@@ -1,5 +1,6 @@
 // src/features/editor/quiz-builder.js — Bộ soạn câu hỏi trắc nghiệm (mcq / tf / short) giữ cố định question_key.
 import { plainTextToDoc, docToInlineText } from './tiptap-editor.js';
+import { cleanHtmlToMarkdown, cleanTipTapDocHtml } from '../upload/html-cleaner.js';
 import { createCustomSelect, createCheckPill } from '../../ui/select.js';
 import { h, clearEl } from '../../ui/dom.js';
 
@@ -49,21 +50,21 @@ export function normalizeIncomingQuestion(raw, idx = 0) {
   const question_key = raw?.question_key || newUuid();
   const content =
     raw?.content && typeof raw.content === 'object' && raw.content.type === 'doc'
-      ? raw.content
-      : plainTextToDoc(typeof raw?.content === 'string' ? raw.content : '');
+      ? cleanTipTapDocHtml(raw.content)
+      : plainTextToDoc(typeof raw?.content === 'string' ? cleanHtmlToMarkdown(raw.content) : '');
 
   const explain =
     raw?.explain && typeof raw.explain === 'object' && raw.explain.type === 'doc'
-      ? raw.explain
+      ? cleanTipTapDocHtml(raw.explain)
       : typeof raw?.explain === 'string' && raw.explain.trim()
-        ? plainTextToDoc(raw.explain)
+        ? plainTextToDoc(cleanHtmlToMarkdown(raw.explain))
         : null;
 
   if (qtype === 'tf') {
     const rawOpts = Array.isArray(raw?.options) ? raw.options : [];
     const options = [0, 1, 2, 3].map((i) => {
       const o = rawOpts[i];
-      return typeof o === 'string' ? o : docToInlineText(o);
+      return cleanHtmlToMarkdown(typeof o === 'string' ? o : docToInlineText(o), { inline: true });
     });
     const rawVals = Array.isArray(raw?.answer?.values) ? raw.answer.values : [];
     const values = [0, 1, 2, 3].map((i) => (typeof rawVals[i] === 'boolean' ? rawVals[i] : null));
@@ -72,7 +73,7 @@ export function normalizeIncomingQuestion(raw, idx = 0) {
 
   if (qtype === 'short') {
     const accepted = Array.isArray(raw?.answer?.accepted)
-      ? raw.answer.accepted.map((s) => String(s || ''))
+      ? raw.answer.accepted.map((s) => cleanHtmlToMarkdown(String(s || ''), { inline: true }))
       : [''];
     return {
       question_key,
@@ -87,7 +88,7 @@ export function normalizeIncomingQuestion(raw, idx = 0) {
   }
 
   const rawOpts = Array.isArray(raw?.options) && raw.options.length >= 2 ? raw.options : ['', '', '', ''];
-  const options = rawOpts.slice(0, 6).map((o) => (typeof o === 'string' ? o : docToInlineText(o)));
+  const options = rawOpts.slice(0, 6).map((o) => cleanHtmlToMarkdown(typeof o === 'string' ? o : docToInlineText(o), { inline: true }));
   const ansIdx = Number.isInteger(raw?.answer?.index) ? raw.answer.index : null;
   return {
     question_key,
@@ -190,12 +191,18 @@ export function mountQuizBuilder(hostEl, { initialQuestions = [], onChange = nul
     h('span', { className: 'kv-app-meta', id: 'kvQuizCountMeta' }, '')
   );
 
-  const listWrap = h('div', { className: 'kv-app-stack' });
+  const listWrap = h('div', { className: 'kv-app-stack kv-quiz-builder-list' });
+  const listScrollWrap = h(
+    'div',
+    { className: 'kv-quiz-builder-scroll', 'data-lenis-prevent': '' },
+    listWrap
+  );
   const itemCleanups = [];
   clearEl(hostEl);
-  hostEl.append(toolbar, listWrap);
+  hostEl.append(toolbar, listScrollWrap);
 
   function renderList() {
+    const prevScrollTop = listScrollWrap.scrollTop;
     itemCleanups.splice(0).forEach((fn) => fn());
     const countEl = toolbar.querySelector('#kvQuizCountMeta');
     if (countEl) countEl.textContent = `${questions.length}/200 câu · Hỗ trợ công thức $LaTeX$ trong đề bài`;
@@ -285,7 +292,7 @@ export function mountQuizBuilder(hostEl, { initialQuestions = [], onChange = nul
           h(
             'div',
             { className: 'kv-pill-row' },
-            h('span', { className: 'kv-chip' }, `Câu ${idx + 1}`),
+            h('span', { className: 'kv-chip kv-q-num-badge' }, `Câu ${idx + 1}`),
             isBad ? h('span', { className: 'kv-review-pill is-bad' }, 'Cần sửa') : null,
             typeSelect.element
           ),
@@ -308,7 +315,7 @@ export function mountQuizBuilder(hostEl, { initialQuestions = [], onChange = nul
 
       // Phần đáp án theo loại
       if (q.qtype === 'mcq') {
-        const optsWrap = h('div', { className: 'kv-app-stack' });
+        const optsWrap = h('div', { className: 'kv-q-builder-opts' });
         const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
         q.options.forEach((optText, oIdx) => {
           const isAns = q.answer?.index === oIdx;
@@ -371,7 +378,7 @@ export function mountQuizBuilder(hostEl, { initialQuestions = [], onChange = nul
 
         const addOptRow = h(
           'div',
-          { className: 'kv-inline-form', style: { justifyContent: 'space-between' } },
+          { className: 'kv-inline-form kv-q-builder-actions', style: { justifyContent: 'space-between' } },
           q.options.length < 6
             ? h(
                 'button',
@@ -392,7 +399,7 @@ export function mountQuizBuilder(hostEl, { initialQuestions = [], onChange = nul
         card.append(optsWrap, addOptRow);
       } else if (q.qtype === 'tf') {
         const tfLetters = ['a', 'b', 'c', 'd'];
-        const tfWrap = h('div', { className: 'kv-app-stack' });
+        const tfWrap = h('div', { className: 'kv-q-builder-opts' });
         [0, 1, 2, 3].forEach((i) => {
           const curVal = q.answer?.values?.[i];
           const optInput = h('input', {
@@ -467,10 +474,11 @@ export function mountQuizBuilder(hostEl, { initialQuestions = [], onChange = nul
           emitChange();
         },
       });
-      card.appendChild(expInput);
+      card.appendChild(h('div', { className: 'kv-q-builder-explain' }, expInput));
 
       listWrap.appendChild(card);
     });
+    listScrollWrap.scrollTop = prevScrollTop;
   }
 
   renderList();

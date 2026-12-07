@@ -1,4 +1,15 @@
 {
+  "functions": {
+    "api/convert.js": {
+      "maxDuration": 30
+    },
+    "api/send-mail.js": {
+      "maxDuration": 30
+    },
+    "api/email-review.js": {
+      "maxDuration": 15
+    }
+  },
   "rewrites": [
     {
       "source": "/((?!api/|assets/|js/|styles/|vendor/|icons/|sw\\.js|manifest\\.webmanifest|favicon\\.png).*)",

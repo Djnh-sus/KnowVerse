@@ -41,11 +41,11 @@ function createLessonRow({ sb, les, idx, editable, schoolMode, onReload }) {
   if (!editable) {
     return h(
       'div',
-      { className: 'kv-compact-row', style: { gap: '10px', flexWrap: 'wrap' } },
+      { className: 'kv-compact-row', style: { gap: '10px' } },
       h(
         'div',
-        { className: 'kv-pill-row', style: { minWidth: 0, flex: '1 1 240px' } },
-        h('span', { className: 'kv-chip' }, `#${les.sort ?? idx + 1}`),
+        { className: 'kv-pill-row', style: { minWidth: 0, flex: '1 1 0', flexWrap: 'nowrap', alignItems: 'center' } },
+        h('span', { className: 'kv-chip', style: { flexShrink: 0 } }, `#${les.sort ?? idx + 1}`),
         h('span', { className: 'kv-compact-title' }, les.title)
       ),
       h('span', { className: 'kv-chip', title: 'Bài học dùng chung hệ thống — không thể sửa hoặc xóa tại trường' }, 'Hệ thống')
@@ -134,9 +134,13 @@ function createLessonRow({ sb, les, idx, editable, schoolMode, onReload }) {
 
   return h(
     'div',
-    { className: 'kv-compact-row', style: { gap: '8px', flexWrap: 'wrap' } },
-    sortInput,
-    h('div', { style: { flex: '1 1 220px', minWidth: 0 } }, editInput),
+    { className: 'kv-compact-row is-multi-action', style: { gap: '8px' } },
+    h(
+      'div',
+      { style: { display: 'flex', alignItems: 'center', gap: '8px', flex: '1 1 0', minWidth: 0 } },
+      sortInput,
+      h('div', { style: { flex: '1 1 0', minWidth: 0 } }, editInput)
+    ),
     h(
       'div',
       { className: 'kv-pill-row' },

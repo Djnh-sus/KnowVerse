@@ -1,6 +1,10 @@
-// src/features/upload/ai-mapper.js — Chuyển kết quả JSON từ /api/convert sang tài liệu TipTap hoặc mảng câu hỏi KnowVerse.
+// src/features/upload/ai-mapper.js — Chuyển kết quả JSON từ /api/convert (cả mode='scan' lẫn mode='format') sang tài liệu TipTap hoặc mảng câu hỏi KnowVerse.
 import { sanitizeDoc } from '../editor/doc.js';
+import { docToMarkdown } from '../editor/markdown-bridge.js';
 import { normalizeIncomingQuestion } from '../editor/quiz-builder.js';
+import { applyScanMarkersToDoc, applyScanMarkersToQuiz } from './marker-applier.js';
+
+export { applyScanMarkersToDoc, applyScanMarkersToQuiz };
 
 function runsToTipTapNodes(runs) {
   if (!Array.isArray(runs)) return [];
@@ -72,9 +76,11 @@ export function aiBlocksToTipTapDoc(partResults) {
     }
   }
 
+  const doc = sanitizeDoc({ type: 'doc', content });
   return {
     title,
-    doc: sanitizeDoc({ type: 'doc', content }),
+    doc,
+    markdown: docToMarkdown(doc),
   };
 }
 

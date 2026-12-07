@@ -10,6 +10,8 @@ const ALLOWED_AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const AVATAR_SIGNED_TTL_SEC = 3600;
 const AVATAR_CACHE_MS = 50 * 60 * 1000; // 50 phút
 const avatarUrlCache = new Map();
+const avatarInFlight = new Map();
+let outerAvatarSeq = 0;
 
 function storageCacheKey(avatarPath) {
   return `kv_avt_url_${avatarPath}`;
@@ -39,19 +41,33 @@ export async function resolveAvatarUrl(avatarPath) {
   const cached = getCachedAvatarUrlSync(avatarPath);
   if (cached) return cached;
 
-  const { data, error } = await window.KV_SB.storage
-    .from('avatars')
-    .createSignedUrl(avatarPath, AVATAR_SIGNED_TTL_SEC);
-  if (error || !data?.signedUrl) return null;
+  const existingReq = avatarInFlight.get(avatarPath);
+  if (existingReq) return existingReq;
 
-  const entry = { url: data.signedUrl, exp: Date.now() + AVATAR_CACHE_MS };
-  avatarUrlCache.set(avatarPath, entry);
+  const req = (async () => {
+    const { data, error } = await window.KV_SB.storage
+      .from('avatars')
+      .createSignedUrl(avatarPath, AVATAR_SIGNED_TTL_SEC);
+    if (error || !data?.signedUrl) return null;
+
+    const entry = { url: data.signedUrl, exp: Date.now() + AVATAR_CACHE_MS };
+    avatarUrlCache.set(avatarPath, entry);
+    try {
+      localStorage.setItem(storageCacheKey(avatarPath), JSON.stringify(entry));
+    } catch {
+      // Bỏ qua
+    }
+    return data.signedUrl;
+  })();
+
+  avatarInFlight.set(avatarPath, req);
   try {
-    localStorage.setItem(storageCacheKey(avatarPath), JSON.stringify(entry));
-  } catch {
-    // Bỏ qua
+    return await req;
+  } finally {
+    if (avatarInFlight.get(avatarPath) === req) {
+      avatarInFlight.delete(avatarPath);
+    }
   }
-  return data.signedUrl;
 }
 
 function clearCachedAvatar(avatarPath) {
@@ -64,6 +80,32 @@ function clearCachedAvatar(avatarPath) {
   }
 }
 
+function removeTopAvatarImages(avatarBtn) {
+  if (!avatarBtn) return;
+  avatarBtn.querySelectorAll('img.kv-top-avatar-img').forEach((node) => node.remove());
+}
+
+function mountTopAvatarImage(avatarBtn, letterEl, url, displayName) {
+  if (!url || !avatarBtn || !avatarBtn.isConnected) return;
+  const existing = Array.from(avatarBtn.querySelectorAll('img.kv-top-avatar-img'));
+  let imgEl = existing[0] || null;
+  for (let i = 1; i < existing.length; i += 1) {
+    existing[i].remove();
+  }
+  if (!imgEl) {
+    imgEl = document.createElement('img');
+    imgEl.className = 'kv-top-avatar-img';
+    imgEl.onerror = () => {
+      removeTopAvatarImages(avatarBtn);
+      if (letterEl) letterEl.hidden = false;
+    };
+    avatarBtn.appendChild(imgEl);
+  }
+  if (imgEl.src !== url) imgEl.src = url;
+  imgEl.alt = displayName;
+  if (letterEl) letterEl.hidden = true;
+}
+
 /**
  * Đồng bộ ảnh đại diện thật lên nút #avatar tròn ở góc trên bên phải màn hình (0ms nếu đã có cache).
  */
@@ -72,6 +114,7 @@ export function syncOuterTopAvatar(meOverride = null) {
   const letterEl = document.querySelector('#avatarLetter');
   if (!avatarBtn) return;
 
+  const seq = ++outerAvatarSeq;
   const me = meOverride || getMe();
   const user = window.KnowVersePortal?.currentUser || null;
   const displayName = me?.name || user?.name || 'B';
@@ -80,39 +123,22 @@ export function syncOuterTopAvatar(meOverride = null) {
 
   if (letterEl) letterEl.textContent = initial;
 
-  let imgEl = avatarBtn.querySelector('img.kv-top-avatar-img');
   if (!avatarPath) {
-    imgEl?.remove();
+    removeTopAvatarImages(avatarBtn);
     if (letterEl) letterEl.hidden = false;
     return;
   }
 
-  const applyImg = (url) => {
-    if (!url || !avatarBtn.isConnected) return;
-    if (!imgEl || !imgEl.isConnected) {
-      imgEl = document.createElement('img');
-      imgEl.className = 'kv-top-avatar-img';
-      imgEl.alt = displayName;
-      imgEl.onerror = () => {
-        imgEl?.remove();
-        if (letterEl) letterEl.hidden = false;
-      };
-      avatarBtn.appendChild(imgEl);
-    }
-    if (imgEl.src !== url) imgEl.src = url;
-    imgEl.alt = displayName;
-    if (letterEl) letterEl.hidden = true;
-  };
-
   const syncUrl = getCachedAvatarUrlSync(avatarPath);
   if (syncUrl) {
-    applyImg(syncUrl);
+    mountTopAvatarImage(avatarBtn, letterEl, syncUrl, displayName);
     return;
   }
 
   resolveAvatarUrl(avatarPath)
     .then((url) => {
-      if (url) applyImg(url);
+      if (seq !== outerAvatarSeq) return;
+      if (url) mountTopAvatarImage(avatarBtn, letterEl, url, displayName);
     })
     .catch(() => {});
 }

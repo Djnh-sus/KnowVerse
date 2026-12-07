@@ -1,0 +1,1040 @@
+// src/features/school/school-subjects-tab.js — Tab "Môn học" của trường (GV bộ môn, môn riêng, bài học).
+import { isMissingSchemaError } from '../../app/capabilities.js';
+import { refreshSession } from '../../app/session.js';
+import { translateError } from '../../app/errors.js';
+import { invalidateDataCache, loadForCurrentState } from '../../app/study-data-adapter.js';
+import { renderLessonsManager } from '../admin/lessons-manager.js';
+import {
+  createSubjectStyleFields,
+  openSubjectStyleModal,
+  renderSubjectHead,
+} from '../admin/subject-style-picker.js';
+import {
+  renderSubjectDetailBadge,
+  renderTeacherAssignCard,
+} from '../admin/subject-ui-parts.js';
+import {
+  createCustomSelect,
+  buildTeacherSelectConfig,
+  createGradeCheckPills,
+  createSlidingTabs,
+  iconArrowLeft,
+} from '../../ui/select.js';
+import { animateSubviewSwap } from '../../ui/list-rows.js';
+import { h, clearEl, slugifyVi, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
+import { openConfirmDialog } from '../../ui/modal.js';
+import { showToast } from '../../ui/toast.js';
+
+export function groupSchoolSubjects(rows, activeSchoolId) {
+  const map = new Map();
+  for (const s of rows || []) {
+    const isCustom = Boolean(s.school_id && s.school_id === activeSchoolId);
+    if (!isCustom && s.is_hidden) continue;
+    const baseSlug = (s.slug || slugifyVi(s.name)).toLowerCase();
+    const key = `${isCustom ? 'custom' : 'sys'}:${baseSlug}`;
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        slug: baseSlug,
+        name: s.name,
+        isCustom,
+        byGrade: new Map(),
+        rows: [],
+      });
+    }
+    const g = map.get(key);
+    g.rows.push(s);
+    g.byGrade.set(Number(s.grade_id), s);
+  }
+  return Array.from(map.values()).sort((a, b) => {
+    if (a.isCustom !== b.isCustom) return a.isCustom ? -1 : 1;
+    return (a.rows[0]?.sort ?? 0) - (b.rows[0]?.sort ?? 0) || a.name.localeCompare(b.name, 'vi');
+  });
+}
+
+function buildCreateCustomSubjectDrawer({ sb, activeSchoolId, getCachedSubs, localCleanups, onCreated }) {
+  const nameInput = h('input', {
+    type: 'text',
+    className: 'kv-app-input',
+    placeholder: 'Tên môn riêng (VD: Chuyên đề STEM)',
+  });
+  const slugInput = h('input', {
+    type: 'text',
+    className: 'kv-app-input',
+    placeholder: 'Mã slug (tự sinh)',
+    style: { maxWidth: '180px' },
+  });
+  let slugTouched = false;
+  nameInput.addEventListener('input', () => {
+    if (!slugTouched) slugInput.value = slugifyVi(nameInput.value);
+  });
+  slugInput.addEventListener('input', () => {
+    slugTouched = Boolean(slugInput.value.trim());
+  });
+
+  const gradePills = createGradeCheckPills({ grades: [10, 11, 12], initial: [10, 11, 12] });
+  const styleFields = createSubjectStyleFields();
+  localCleanups.push(() => styleFields.destroy());
+
+  const createDrawer = h('div', { className: 'kv-drawer-card', hidden: true });
+  const toggleCreateBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-app-btn is-primary is-sm',
+      onClick: () => {
+        createDrawer.hidden = !createDrawer.hidden;
+        toggleCreateBtn.textContent = createDrawer.hidden ? '+ Tạo môn riêng' : 'Đóng khung tạo';
+        if (!createDrawer.hidden) requestAnimationFrame(() => nameInput.focus());
+      },
+    },
+    '+ Tạo môn riêng'
+  );
+
+  const createSubBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-app-btn is-primary is-sm',
+      onClick: async () => {
+        const name = nameInput.value.trim();
+        const slug = (slugInput.value.trim() || slugifyVi(name)).toLowerCase();
+        const grades = gradePills.getSelected();
+        if (!name || !slug || !grades.length) {
+          showToast('Cần nhập tên môn, mã và chọn ít nhất 1 khối.');
+          return;
+        }
+        const normName = name.toLowerCase();
+        const conflict = getCachedSubs().find(
+          (s) => grades.includes(Number(s.grade_id)) && String(s.name || '').trim().toLowerCase() === normName
+        );
+        if (conflict) {
+          showToast(`Tên môn "${name}" đã tồn tại ở Khối ${conflict.grade_id}. Hãy đặt tên khác để tránh trùng.`);
+          return;
+        }
+        const { colorLight, colorDark, iconKey } = styleFields.getValues();
+        createSubBtn.disabled = true;
+        try {
+          let res = await sb.rpc('school_create_subject', {
+            p_school: activeSchoolId,
+            p_name: name,
+            p_slug: slug,
+            p_grades: grades,
+            p_color_light: colorLight,
+            p_color_dark: colorDark,
+            p_icon_key: iconKey,
+          });
+          if (res.error && isMissingSchemaError(res.error)) {
+            res = await sb.rpc('school_create_subject', {
+              p_school: activeSchoolId,
+              p_name: name,
+              p_slug: slug,
+              p_grades: grades,
+            });
+          }
+          if (res.error) throw res.error;
+          nameInput.value = '';
+          slugInput.value = '';
+          slugTouched = false;
+          gradePills.reset();
+          styleFields.reset();
+          createDrawer.hidden = true;
+          toggleCreateBtn.textContent = '+ Tạo môn riêng';
+          showToast(`Đã tạo môn riêng "${name}".`);
+          invalidateDataCache();
+          loadForCurrentState({ force: true });
+          await onCreated();
+        } catch (err) {
+          showToast(translateError(err));
+        } finally {
+          createSubBtn.disabled = false;
+        }
+      },
+    },
+    'Tạo môn riêng'
+  );
+
+  createDrawer.append(
+    h('span', { className: 'kv-app-card-title' }, 'Tạo môn riêng của trường (chỉ thành viên trường thấy)'),
+    h('div', { className: 'kv-inline-form' }, nameInput, slugInput, createSubBtn),
+    h('div', { className: 'kv-inline-form' }, gradePills.element),
+    styleFields.element
+  );
+
+  return { createDrawer, toggleCreateBtn };
+}
+
+function renderAllGradesScope(subStage, {
+  sb,
+  activeSchoolId,
+  group,
+  teachers,
+  cachedSstBySub,
+  localCleanups,
+  onClearActiveGroup,
+  reloadAndRender,
+}) {
+  const sample = group.rows[0];
+  const tMap = new Map();
+  for (const r of group.rows) {
+    for (const a of cachedSstBySub.get(r.id) || []) {
+      if (!tMap.has(a.teacher_id)) {
+        tMap.set(a.teacher_id, {
+          teacher_id: a.teacher_id,
+          name: a.profiles?.display_name || a.teacher_id,
+          grades: [],
+        });
+      }
+      tMap.get(a.teacher_id).grades.push(r.grade_id);
+    }
+  }
+
+  const allTeacherSel = createCustomSelect({
+    ...buildTeacherSelectConfig(teachers, ''),
+    ariaLabel: 'Chọn GV bộ môn trường cho cả 3 khối',
+    style: { minWidth: '215px', maxWidth: '260px' },
+  });
+  localCleanups.push(() => allTeacherSel.destroy());
+
+  const assignAllBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-app-btn is-primary is-sm',
+      style: { whiteSpace: 'nowrap', flexShrink: 0 },
+      disabled: !teachers.length,
+      onClick: async () => {
+        if (!allTeacherSel.value) {
+          showToast('Hãy chọn một giáo viên trong danh sách.');
+          return;
+        }
+        assignAllBtn.disabled = true;
+        try {
+          const resList = await Promise.all(
+            group.rows.map((r) =>
+              sb.rpc('set_school_subject_teacher', {
+                p_school: activeSchoolId,
+                p_subject: r.id,
+                p_teacher: allTeacherSel.value,
+                p_on: true,
+              })
+            )
+          );
+          const err = resList.find((x) => x.error)?.error;
+          if (err) throw err;
+          showToast(`Đã gán GV bộ môn cho tất cả khối của môn ${group.name}.`);
+          await refreshSession().catch(() => {});
+          await reloadAndRender(0);
+        } catch (err) {
+          showToast(translateError(err));
+          assignAllBtn.disabled = false;
+        }
+      },
+    },
+    `+ Gán cả ${group.rows.length} khối`
+  );
+
+  subStage.appendChild(
+    renderTeacherAssignCard({
+      title: 'Giáo viên bộ môn trường (áp dụng mọi khối)',
+      description: 'Duyệt bài phạm vi Trường của thành viên chưa có GV bộ môn theo lớp.',
+      selectEl: allTeacherSel.element,
+      actionBtn: assignAllBtn,
+      chipsEl: h(
+        'div',
+        { className: 'kv-pill-row' },
+        tMap.size
+          ? Array.from(tMap.values()).map((t) =>
+              h(
+                'span',
+                { className: 'kv-chip' },
+                `${t.name} (Khối ${t.grades.sort().join(',')}) `,
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'kv-author-inline',
+                    style: { marginLeft: '4px', textDecoration: 'none' },
+                    title: 'Gỡ khỏi tất cả khối của môn này',
+                    onClick: async () => {
+                      const resList = await Promise.all(
+                        group.rows.map((r) =>
+                          sb.rpc('set_school_subject_teacher', {
+                            p_school: activeSchoolId,
+                            p_subject: r.id,
+                            p_teacher: t.teacher_id,
+                            p_on: false,
+                          })
+                        )
+                      );
+                      const err = resList.find((x) => x.error)?.error;
+                      if (err) showToast(translateError(err));
+                      else {
+                        showToast('Đã gỡ GV bộ môn trường.');
+                        await refreshSession().catch(() => {});
+                        await reloadAndRender(0);
+                      }
+                    },
+                  },
+                  '×'
+                )
+              )
+            )
+          : h('span', { className: 'kv-assign-card-desc' }, 'Chưa gán giáo viên bộ môn nào.')
+      ),
+    })
+  );
+
+  if (!group.isCustom) {
+    subStage.appendChild(
+      h(
+        'p',
+        { className: 'kv-assign-card-desc', style: { margin: '2px 0 0' } },
+        'Mẹo: Chọn Khối 10, 11 hoặc 12 ở thanh trên để phân công GV bộ môn và thêm bài học riêng của trường cho từng khối.'
+      )
+    );
+    return;
+  }
+
+  const styleFields = createSubjectStyleFields({
+    colorLight: sample.color_light || null,
+    colorDark: sample.color_dark || null,
+    iconKey: sample.icon_key || null,
+  });
+  localCleanups.push(() => styleFields.destroy());
+
+  const saveStyleAllBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-app-btn is-primary is-sm',
+      onClick: async () => {
+        const { colorLight, colorDark, iconKey } = styleFields.getValues();
+        saveStyleAllBtn.disabled = true;
+        try {
+          const resList = await Promise.all(
+            group.rows.map((r) =>
+              sb.rpc('update_subject_style', {
+                p_subject: r.id,
+                p_color_light: colorLight,
+                p_color_dark: colorDark,
+                p_icon_key: iconKey,
+              })
+            )
+          );
+          const err = resList.find((x) => x.error)?.error;
+          if (err) throw err;
+          showToast(`Đã lưu màu & biểu tượng cho môn riêng ${group.name}.`);
+          invalidateDataCache();
+          loadForCurrentState({ force: true });
+          await reloadAndRender(0);
+        } catch (err) {
+          showToast(translateError(err));
+        } finally {
+          saveStyleAllBtn.disabled = false;
+        }
+      },
+    },
+    'Lưu màu & biểu tượng'
+  );
+
+  const allHidden = group.rows.every((r) => r.is_hidden);
+  const toggleHideAllBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-app-btn is-ghost is-sm',
+      onClick: async () => {
+        toggleHideAllBtn.disabled = true;
+        try {
+          const resList = await Promise.all(
+            group.rows.map((r) => sb.rpc('set_subject_hidden', { p_subject: r.id, p_hidden: !allHidden }))
+          );
+          const err = resList.find((x) => x.error)?.error;
+          if (err) throw err;
+          showToast(allHidden ? 'Đã hiện lại môn riêng.' : 'Đã ẩn môn riêng.');
+          invalidateDataCache();
+          loadForCurrentState({ force: true });
+          await reloadAndRender(0);
+        } catch (err) {
+          showToast(translateError(err));
+          toggleHideAllBtn.disabled = false;
+        }
+      },
+    },
+    allHidden ? 'Hiện lại cả 3 khối' : 'Ẩn cả 3 khối'
+  );
+
+  const deleteAllBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-app-btn is-danger is-sm',
+      onClick: () => {
+        openConfirmDialog({
+          title: `Xóa môn riêng "${group.name}"?`,
+          message: `Xóa toàn bộ các khối của môn riêng "${group.name}"? (Nếu đã có bài đóng góp, hãy dùng nút Ẩn.)`,
+          confirmText: 'Xóa môn riêng',
+          danger: true,
+          onConfirm: async () => {
+            const resList = await Promise.all(group.rows.map((r) => sb.rpc('delete_subject', { p_subject: r.id })));
+            const err = resList.find((x) => x.error)?.error;
+            if (err) {
+              showToast(translateError(err));
+              return false;
+            }
+            showToast(`Đã xóa môn riêng ${group.name}.`);
+            onClearActiveGroup();
+            invalidateDataCache();
+            loadForCurrentState({ force: true });
+            await reloadAndRender(-1);
+            return true;
+          },
+        });
+      },
+    },
+    'Xóa môn riêng'
+  );
+
+  subStage.append(
+    h(
+      'div',
+      { className: 'kv-app-card kv-app-stack' },
+      h(
+        'div',
+        { className: 'kv-q-head is-single-action' },
+        h('h4', { className: 'kv-app-card-title', style: { margin: 0 } }, 'Màu sắc & Biểu tượng môn riêng'),
+        saveStyleAllBtn
+      ),
+      styleFields.element
+    ),
+    h(
+      'div',
+      { className: 'kv-app-card' },
+      h(
+        'div',
+        { className: 'kv-q-head is-multi-action' },
+        h(
+          'div',
+          null,
+          h('h4', { className: 'kv-app-card-title', style: { marginBottom: '2px' } }, 'Hiển thị & Quản lý bài học'),
+          h(
+            'p',
+            { className: 'kv-app-meta', style: { margin: 0 } },
+            'Chuyển sang từng Khối 10, 11, 12 ở thanh trên để thêm hoặc sửa danh sách bài học của môn riêng.'
+          )
+        ),
+        h('div', { className: 'kv-pill-row' }, toggleHideAllBtn, deleteAllBtn)
+      )
+    )
+  );
+}
+
+function renderSingleGradeScope(subStage, {
+  sb,
+  activeSchoolId,
+  group,
+  gradeNum,
+  teachers,
+  cachedSstBySub,
+  localCleanups,
+  reloadAndRender,
+}) {
+  const sample = group.rows[0];
+  const subRow = group.byGrade.get(gradeNum);
+
+  if (!subRow) {
+    if (group.isCustom) {
+      subStage.appendChild(
+        renderStateBox('empty', `Môn riêng "${group.name}" hiện chưa mở ở Khối ${gradeNum}.`, {
+          label: `+ Bật cho Khối ${gradeNum}`,
+          onClick: async () => {
+            let res = await sb.rpc('school_create_subject', {
+              p_school: activeSchoolId,
+              p_name: group.name,
+              p_slug: group.slug,
+              p_grades: [gradeNum],
+              p_color_light: sample.color_light || null,
+              p_color_dark: sample.color_dark || null,
+              p_icon_key: sample.icon_key || null,
+            });
+            if (res.error && isMissingSchemaError(res.error)) {
+              res = await sb.rpc('school_create_subject', {
+                p_school: activeSchoolId,
+                p_name: group.name,
+                p_slug: group.slug,
+                p_grades: [gradeNum],
+              });
+            }
+            if (res.error) showToast(translateError(res.error));
+            else {
+              showToast(`Đã mở môn riêng "${group.name}" cho Khối ${gradeNum}.`);
+              invalidateDataCache();
+              loadForCurrentState({ force: true });
+              await reloadAndRender(0);
+            }
+          },
+        })
+      );
+    } else {
+      subStage.appendChild(renderStateBox('empty', `Môn hệ thống "${group.name}" hiện không mở ở Khối ${gradeNum}.`));
+    }
+    return;
+  }
+
+  const assigned = cachedSstBySub.get(subRow.id) || [];
+  const gradeTeacherSel = createCustomSelect({
+    ...buildTeacherSelectConfig(teachers, ''),
+    ariaLabel: `Chọn GV bộ môn Khối ${gradeNum}`,
+    style: { minWidth: '205px', maxWidth: '250px' },
+  });
+  localCleanups.push(() => gradeTeacherSel.destroy());
+
+  const addGradeTeacherBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-app-btn is-primary is-sm',
+      style: { whiteSpace: 'nowrap', flexShrink: 0 },
+      disabled: !teachers.length,
+      onClick: async () => {
+        if (!gradeTeacherSel.value) {
+          showToast('Hãy chọn giáo viên.');
+          return;
+        }
+        const { error } = await sb.rpc('set_school_subject_teacher', {
+          p_school: activeSchoolId,
+          p_subject: subRow.id,
+          p_teacher: gradeTeacherSel.value,
+          p_on: true,
+        });
+        if (error) showToast(translateError(error));
+        else {
+          showToast(`Đã gán GV bộ môn cho ${group.name} Khối ${gradeNum}.`);
+          await refreshSession().catch(() => {});
+          await reloadAndRender(0);
+        }
+      },
+    },
+    `+ Gán Khối ${gradeNum}`
+  );
+
+  subStage.appendChild(
+    renderTeacherAssignCard({
+      title: `GV bộ môn trường — Khối ${gradeNum}`,
+      description: `Phụ trách duyệt bài và quản lý nội dung môn ${group.name} Khối ${gradeNum} trong phạm vi trường.`,
+      selectEl: gradeTeacherSel.element,
+      actionBtn: addGradeTeacherBtn,
+      chipsEl: h(
+        'div',
+        { className: 'kv-pill-row' },
+        assigned.length
+          ? assigned.map((a) =>
+              h(
+                'span',
+                { className: 'kv-chip' },
+                `${a.profiles?.display_name || a.teacher_id} `,
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'kv-author-inline',
+                    style: { marginLeft: '4px', textDecoration: 'none' },
+                    onClick: async () => {
+                      const { error } = await sb.rpc('set_school_subject_teacher', {
+                        p_school: activeSchoolId,
+                        p_subject: subRow.id,
+                        p_teacher: a.teacher_id,
+                        p_on: false,
+                      });
+                      if (error) showToast(translateError(error));
+                      else {
+                        showToast('Đã gỡ GV bộ môn trường.');
+                        await refreshSession().catch(() => {});
+                        await reloadAndRender(0);
+                      }
+                    },
+                  },
+                  '×'
+                )
+              )
+            )
+          : h('span', { className: 'kv-assign-card-desc' }, 'Chưa có GV phụ trách ở khối này.')
+      ),
+    })
+  );
+
+  const lessonsCard = h('div', { className: 'kv-app-card kv-app-stack kv-assign-card' });
+  const lessonDispose = renderLessonsManager(lessonsCard, {
+    fixedSubjectId: subRow.id,
+    schoolId: activeSchoolId,
+  });
+  if (typeof lessonDispose === 'function') localCleanups.push(lessonDispose);
+
+  if (group.isCustom) {
+    subStage.append(
+      h(
+        'div',
+        { className: 'kv-app-card kv-assign-card' },
+        h(
+          'div',
+          { className: 'kv-assign-card-head' },
+          h(
+            'div',
+            { className: 'kv-assign-card-info' },
+            h(
+              'h4',
+              { className: 'kv-assign-card-title' },
+              `Trạng thái Khối ${gradeNum}: ${subRow.is_hidden ? 'Đang ẩn' : 'Đang hiển thị'}`
+            ),
+            h('p', { className: 'kv-assign-card-desc' }, 'Ẩn, xóa hoặc chỉnh màu riêng cho khối này.')
+          ),
+          h(
+            'div',
+            { className: 'kv-pill-row' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'kv-app-btn is-ghost is-sm',
+                onClick: () =>
+                  openSubjectStyleModal({
+                    subject: subRow,
+                    onSaved: async () => {
+                      invalidateDataCache();
+                      loadForCurrentState({ force: true });
+                      await reloadAndRender(0);
+                    },
+                  }),
+              },
+              `Màu riêng Khối ${gradeNum}`
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'kv-app-btn is-ghost is-sm',
+                onClick: async () => {
+                  const { error: hErr } = await sb.rpc('set_subject_hidden', {
+                    p_subject: subRow.id,
+                    p_hidden: !subRow.is_hidden,
+                  });
+                  if (hErr) showToast(translateError(hErr));
+                  else {
+                    showToast(subRow.is_hidden ? 'Đã hiện môn.' : 'Đã ẩn môn.');
+                    invalidateDataCache();
+                    loadForCurrentState({ force: true });
+                    await reloadAndRender(0);
+                  }
+                },
+              },
+              subRow.is_hidden ? 'Hiện lại' : 'Ẩn khối này'
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'kv-app-btn is-danger is-sm',
+                onClick: () => {
+                  openConfirmDialog({
+                    title: `Xóa ${group.name} Khối ${gradeNum}?`,
+                    message: `Xóa môn riêng "${group.name}" ở Khối ${gradeNum}?`,
+                    confirmText: 'Xóa',
+                    danger: true,
+                    onConfirm: async () => {
+                      const { error: dErr } = await sb.rpc('delete_subject', { p_subject: subRow.id });
+                      if (dErr) {
+                        showToast(translateError(dErr));
+                        return false;
+                      }
+                      showToast(`Đã xóa ${group.name} Khối ${gradeNum}.`);
+                      invalidateDataCache();
+                      loadForCurrentState({ force: true });
+                      await reloadAndRender(0);
+                      return true;
+                    },
+                  });
+                },
+              },
+              'Xóa khối này'
+            )
+          )
+        )
+      )
+    );
+  }
+
+  subStage.appendChild(lessonsCard);
+}
+
+export async function renderSchoolSubjectsTab({
+  sb,
+  activeSchoolId,
+  bodyHost,
+  ws,
+  fetchSchoolTeachers,
+  setSubCleanup,
+}) {
+  clearEl(bodyHost);
+  let subFilter = '';
+  let kindFilter = 'all';
+  let teachers = [];
+  let cachedSubs = [];
+  let cachedSstBySub = new Map();
+  let activeGroupKey = null;
+  let activeGradeScope = 'all';
+  let detailCleanup = null;
+
+  const runDetailCleanup = () => {
+    if (!detailCleanup) return;
+    try {
+      detailCleanup();
+    } catch {
+      // Bỏ qua
+    }
+    detailCleanup = null;
+  };
+
+  const onEscBack = (e) => {
+    if (e.key === 'Escape' && activeGroupKey) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      activeGroupKey = null;
+      renderView(-1);
+    }
+  };
+  document.addEventListener('keydown', onEscBack, true);
+
+  setSubCleanup(() => {
+    document.removeEventListener('keydown', onEscBack, true);
+    runDetailCleanup();
+  });
+
+  async function fetchSchoolSubjectsData() {
+    let subRes = await sb
+      .from('subjects')
+      .select('id, grade_id, name, slug, sort, is_hidden, school_id, color_light, color_dark, icon_key')
+      .or(`school_id.is.null,school_id.eq.${activeSchoolId}`)
+      .order('sort')
+      .order('grade_id');
+    if (subRes.error && isMissingSchemaError(subRes.error)) {
+      subRes = await sb
+        .from('subjects')
+        .select('id, grade_id, name, slug, sort, is_hidden, school_id')
+        .or(`school_id.is.null,school_id.eq.${activeSchoolId}`)
+        .order('sort')
+        .order('grade_id');
+    }
+    if (subRes.error) throw subRes.error;
+
+    const [tList, sstRes] = await Promise.all([
+      fetchSchoolTeachers(activeSchoolId),
+      sb
+        .from('school_subject_teachers')
+        .select('subject_id, teacher_id, profiles(display_name)')
+        .eq('school_id', activeSchoolId),
+    ]);
+
+    teachers = tList;
+    cachedSubs = subRes.data || [];
+    cachedSstBySub = new Map();
+    for (const r of sstRes.data || []) {
+      if (!cachedSstBySub.has(r.subject_id)) cachedSstBySub.set(r.subject_id, []);
+      cachedSstBySub.get(r.subject_id).push(r);
+    }
+  }
+
+  function renderListView() {
+    runDetailCleanup();
+    const localCleanups = [];
+    detailCleanup = () => localCleanups.forEach((fn) => fn());
+
+    const listWrap = h('div', { className: 'kv-app-stack' });
+    const drawGroupedList = () => {
+      clearEl(listWrap);
+      const groups = groupSchoolSubjects(cachedSubs, activeSchoolId);
+      const q = subFilter.toLowerCase();
+
+      const filtered = groups.filter((g) => {
+        if (kindFilter === 'sys' && g.isCustom) return false;
+        if (kindFilter === 'custom' && !g.isCustom) return false;
+        if (q) {
+          const teacherNames = [];
+          for (const r of g.rows) {
+            for (const t of cachedSstBySub.get(r.id) || []) {
+              teacherNames.push(t.profiles?.display_name || '');
+            }
+          }
+          const hay = `${g.name} ${g.slug} ${teacherNames.join(' ')}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      if (!filtered.length) {
+        listWrap.appendChild(
+          renderStateBox(
+            'empty',
+            kindFilter === 'custom' && !q
+              ? 'Trường chưa có môn riêng nào. Bấm "+ Tạo môn riêng" để thêm.'
+              : 'Không tìm thấy môn học phù hợp.'
+          )
+        );
+        return;
+      }
+
+      filtered.forEach((g) => {
+        const sample = g.rows[0];
+        const activeGrades = [10, 11, 12].filter((gr) => g.byGrade.has(gr));
+        const hiddenCount = g.rows.filter((r) => r.is_hidden).length;
+
+        const uniqTeacherNames = new Set();
+        for (const r of g.rows) {
+          for (const t of cachedSstBySub.get(r.id) || []) {
+            uniqTeacherNames.add(t.profiles?.display_name || t.teacher_id);
+          }
+        }
+        const teacherSummary = uniqTeacherNames.size
+          ? `GV bộ môn trường: ${Array.from(uniqTeacherNames).join(', ')}`
+          : 'Chưa gán GV bộ môn trường';
+
+        const openSub = () => {
+          activeGroupKey = g.key;
+          activeGradeScope = 'all';
+          renderView(1);
+        };
+
+        listWrap.appendChild(
+          h(
+            'div',
+            {
+              className: 'kv-subject-group-card',
+              role: 'button',
+              tabindex: '0',
+              onClick: openSub,
+              onKeydown: (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  openSub();
+                }
+              },
+            },
+            renderSubjectHead({
+              subject: sample,
+              name: g.name,
+              isCustom: g.isCustom,
+              extraBadges: [
+                h('span', { className: 'kv-chip' }, `Khối ${activeGrades.join(' · ')}`),
+                hiddenCount === g.rows.length
+                  ? h('span', { className: 'kv-review-pill is-bad' }, 'Đang ẩn')
+                  : hiddenCount > 0
+                    ? h('span', { className: 'kv-review-pill is-warn' }, `Ẩn ${hiddenCount} khối`)
+                    : null,
+              ],
+              meta: teacherSummary,
+            }),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'kv-app-btn is-ghost is-sm',
+                onClick: (e) => {
+                  e.stopPropagation();
+                  openSub();
+                },
+              },
+              'Cấu hình →'
+            )
+          )
+        );
+      });
+    };
+
+    ws.setTopBar({
+      title: 'Môn học của trường',
+      searchPlaceholder: 'Tìm môn học hoặc giáo viên bộ môn phụ trách...',
+      searchValue: subFilter,
+      debounceMs: 120,
+      onSearch: (q) => {
+        subFilter = String(q || '').trim();
+        drawGroupedList();
+      },
+    });
+
+    clearEl(bodyHost);
+    const { createDrawer, toggleCreateBtn } = buildCreateCustomSubjectDrawer({
+      sb,
+      activeSchoolId,
+      getCachedSubs: () => cachedSubs,
+      localCleanups,
+      onCreated: () => reloadAndRender(0),
+    });
+
+    const kindTabs = createSlidingTabs({
+      ariaLabel: 'Lọc loại môn học',
+      activeKey: kindFilter,
+      items: [
+        { key: 'all', label: 'Tất cả môn' },
+        { key: 'sys', label: 'Môn chung' },
+        { key: 'custom', label: 'Môn riêng' },
+      ],
+      onChange: (key) => {
+        kindFilter = key;
+        drawGroupedList();
+      },
+    });
+    localCleanups.push(() => kindTabs.destroy());
+
+    bodyHost.append(
+      h(
+        'div',
+        { className: 'kv-inline-form', style: { justifyContent: 'space-between', alignItems: 'center' } },
+        kindTabs.element,
+        toggleCreateBtn
+      ),
+      createDrawer,
+      h(
+        'p',
+        { className: 'kv-app-meta', style: { margin: 0 } },
+        'Bấm vào môn để gán GV bộ môn trường theo cả 3 khối hoặc từng khối, và chỉnh màu / bài học cho môn riêng.'
+      ),
+      listWrap
+    );
+
+    drawGroupedList();
+  }
+
+  function renderDetailView(group) {
+    runDetailCleanup();
+    const sample = group.rows[0];
+    const cleanups = [];
+    detailCleanup = () => cleanups.forEach((fn) => fn());
+
+    const backBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'kv-back-pill',
+        onClick: () => {
+          activeGroupKey = null;
+          renderView(-1);
+        },
+      },
+      iconArrowLeft(),
+      'Quay lại'
+    );
+
+    ws.setTopBar({ title: `Môn ${group.name}${group.isCustom ? ' (Môn riêng)' : ''}` });
+    clearEl(bodyHost);
+
+    const subStage = h('div', { className: 'kv-app-stack' });
+    let innerCleanup = null;
+    cleanups.push(() => innerCleanup?.());
+
+    function drawScopeStage(animate = false) {
+      innerCleanup?.();
+      innerCleanup = null;
+      clearEl(subStage);
+      if (animate) animateSubviewSwap(subStage, 1);
+
+      const localCleanups = [];
+      innerCleanup = () => localCleanups.forEach((fn) => fn());
+
+      if (activeGradeScope === 'all') {
+        renderAllGradesScope(subStage, {
+          sb,
+          activeSchoolId,
+          group,
+          teachers,
+          cachedSstBySub,
+          localCleanups,
+          onClearActiveGroup: () => {
+            activeGroupKey = null;
+          },
+          reloadAndRender,
+        });
+        return;
+      }
+
+      renderSingleGradeScope(subStage, {
+        sb,
+        activeSchoolId,
+        group,
+        gradeNum: Number(activeGradeScope),
+        teachers,
+        cachedSstBySub,
+        localCleanups,
+        reloadAndRender,
+      });
+    }
+
+    const gradeTabs = createSlidingTabs({
+      className: 'is-full',
+      ariaLabel: 'Chọn phạm vi khối lớp',
+      activeKey: activeGradeScope,
+      items: [
+        { key: 'all', label: 'Chung (3 khối)' },
+        { key: '10', label: 'Khối 10' },
+        { key: '11', label: 'Khối 11' },
+        { key: '12', label: 'Khối 12' },
+      ],
+      onChange: (key) => {
+        activeGradeScope = key;
+        drawScopeStage(true);
+      },
+    });
+    cleanups.push(() => gradeTabs.destroy());
+
+    bodyHost.append(
+      h(
+        'div',
+        { className: 'kv-subview-bar' },
+        backBtn,
+        renderSubjectDetailBadge({
+          subject: sample,
+          name: group.name,
+          badgeEl: group.isCustom
+            ? h('span', { className: 'kv-review-pill is-ok' }, 'Môn riêng của trường')
+            : h('span', { className: 'kv-chip' }, 'Môn hệ thống'),
+        })
+      ),
+      gradeTabs.element,
+      subStage
+    );
+
+    drawScopeStage(false);
+  }
+
+  function renderView(animDir = 0) {
+    if (activeGroupKey) {
+      const groups = groupSchoolSubjects(cachedSubs, activeSchoolId);
+      const found = groups.find((g) => g.key === activeGroupKey);
+      if (found) {
+        renderDetailView(found);
+        if (animDir !== 0) animateSubviewSwap(bodyHost, animDir);
+        return;
+      }
+      activeGroupKey = null;
+    }
+    renderListView();
+    if (animDir !== 0) animateSubviewSwap(bodyHost, animDir);
+  }
+
+  async function reloadAndRender(animDir = 0, initialSwap = false) {
+    try {
+      await fetchSchoolSubjectsData();
+      if (initialSwap) {
+        await swapLoadingToContent(bodyHost, () => renderView(0));
+      } else {
+        renderView(animDir);
+      }
+    } catch (err) {
+      clearEl(bodyHost);
+      bodyHost.appendChild(renderStateBox('error', translateError(err)));
+    }
+  }
+
+  ws.setTopBar({ title: 'Môn học của trường' });
+  bodyHost.appendChild(renderStateBox('loading', 'Đang tải danh sách môn học của trường...'));
+  await reloadAndRender(0, true);
+}

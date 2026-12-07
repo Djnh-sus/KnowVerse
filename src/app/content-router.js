@@ -1,10 +1,12 @@
-// src/app/content-router.js — Đồng bộ URL /bai/<id> và /de/<id> cho màn đọc bài & làm đề toàn trang, hỗ trợ nút Back & F5.
+// src/app/content-router.js — Đồng bộ URL sâu (/bai/<id>, /bai/lop-<id>, /de/<id>, /de/ngan-hang-<slug>, /de/on-cau-sai-<slug>) trên cùng phiên, hỗ trợ Back & F5 giữ nguyên ngữ cảnh xuất phát.
 
+const ORIGIN_STORAGE_KEY = 'kv_nav_origin_v1';
 const routeStack = [];
 let popListenerBound = false;
 let routeSeq = 0;
+let poppingFlag = false;
 
-function slugifySegment(raw) {
+export function slugifySegment(raw) {
   return String(raw || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -12,6 +14,38 @@ function slugifySegment(raw) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
+}
+
+export function isContentRoutePopping() {
+  return poppingFlag;
+}
+
+export function saveOriginSnapshot(extra = {}) {
+  try {
+    const snap = {
+      hash: window.location.hash || '',
+      pathname: window.location.pathname || '/',
+      mode: document.body.classList.contains('lite') ? 'lite' : '3d',
+      savedAt: Date.now(),
+      ...extra,
+    };
+    sessionStorage.setItem(ORIGIN_STORAGE_KEY, JSON.stringify(snap));
+  } catch {
+    // Bỏ qua nếu sessionStorage bị chặn
+  }
+}
+
+export function consumeOriginSnapshot() {
+  try {
+    const raw = sessionStorage.getItem(ORIGIN_STORAGE_KEY);
+    if (!raw) return null;
+    sessionStorage.removeItem(ORIGIN_STORAGE_KEY);
+    const parsed = JSON.parse(raw);
+    if (!parsed || Date.now() - Number(parsed.savedAt || 0) > 6 * 60 * 60 * 1000) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 export function buildContentRoutePath(type, idOrMode, subjectName = '') {
@@ -42,7 +76,14 @@ function ensurePopstateListener() {
     if (currentPath === top.path) return;
     routeStack.pop();
     top.poppedByBrowser = true;
-    top.onPopClose?.();
+    poppingFlag = true;
+    try {
+      top.onPopClose?.();
+    } finally {
+      setTimeout(() => {
+        poppingFlag = false;
+      }, 60);
+    }
   });
 }
 
@@ -59,6 +100,10 @@ export function pushContentRoute(path, onPopClose) {
   }
 
   const prevUrl = window.location.pathname + window.location.search + window.location.hash;
+  if (!fromDeepLink && routeStack.length === 0) {
+    saveOriginSnapshot({ hash: window.location.hash || '' });
+  }
+
   const entry = {
     id,
     path,
@@ -93,7 +138,9 @@ export function pushContentRoute(path, onPopClose) {
       if (entry.pushed && window.location.pathname === entry.path) {
         window.history.replaceState(null, '', entry.prevUrl || '/');
       } else if (window.location.pathname === entry.path) {
-        window.history.replaceState(null, '', '/');
+        const snap = consumeOriginSnapshot();
+        const fallbackUrl = snap?.hash ? `/${snap.hash}` : '/';
+        window.history.replaceState(null, '', fallbackUrl);
       }
     } catch {
       /* bỏ qua nếu trình duyệt chặn history */
@@ -138,6 +185,37 @@ export function consumeInitialContentRoute() {
 
 export function parseContentRoutePath(rawPath) {
   const cleanPath = String(rawPath || '').split('?')[0].split('#')[0].replace(/\/+$/, '');
+
+  const classPostMatch = /^\/bai\/lop-([0-9a-fA-F-]{8,})$/.exec(cleanPath);
+  if (classPostMatch) {
+    const id = decodeURIComponent(classPostMatch[1]);
+    return {
+      type: 'class_post',
+      id,
+      canonicalPath: `/bai/lop-${encodeURIComponent(id)}`,
+    };
+  }
+
+  const poolMatch = /^\/de\/ngan-hang(?:-([a-z0-9-]+))?$/.exec(cleanPath);
+  if (poolMatch) {
+    const slug = poolMatch[1] || '';
+    return {
+      type: 'quiz_pool',
+      slug,
+      canonicalPath: slug ? `/de/ngan-hang-${slug}` : '/de/ngan-hang',
+    };
+  }
+
+  const wrongMatch = /^\/de\/on-cau-sai(?:-([a-z0-9-]+))?$/.exec(cleanPath);
+  if (wrongMatch) {
+    const slug = wrongMatch[1] || '';
+    return {
+      type: 'quiz_wrong',
+      slug,
+      canonicalPath: slug ? `/de/on-cau-sai-${slug}` : '/de/on-cau-sai',
+    };
+  }
+
   const match = /^\/(bai|de)\/([0-9a-fA-F-]{8,})$/.exec(cleanPath);
   if (!match) return null;
   const kindPrefix = match[1];
@@ -147,5 +225,13 @@ export function parseContentRoutePath(rawPath) {
     id,
     preferQuiz: kindPrefix === 'de',
     canonicalPath: `/${kindPrefix}/${encodeURIComponent(id)}`,
+  };
+}
+
+if (typeof window !== 'undefined') {
+  window.KV_ROUTER = {
+    isContentRoutePopping,
+    saveOriginSnapshot,
+    consumeOriginSnapshot,
   };
 }

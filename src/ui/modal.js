@@ -146,6 +146,7 @@ export function openOverlay(options = {}) {
     title = '',
     subtitle = '',
     size = 'narrow', // 'narrow' | 'medium' | 'detail' | 'wide' | 'full' | 'page'
+    isDialog = false,
     accentVars = null,
     subjectPill = '',
     backLabel = 'Quay lại',
@@ -162,9 +163,10 @@ export function openOverlay(options = {}) {
   const zIndex = 74 + openStack.length * 2;
   const titleId = id ? `${id}-title` : `kv-ov-title-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
+  const dialogCls = isDialog ? ' is-dialog' : '';
   const overlay = h('div', {
     id: id || null,
-    className: `kv-portal-overlay kv-app-overlay is-${size}`,
+    className: `kv-portal-overlay kv-app-overlay is-${size}${dialogCls}`,
     role: 'dialog',
     'aria-modal': 'true',
     'aria-labelledby': title ? titleId : null,
@@ -179,8 +181,8 @@ export function openOverlay(options = {}) {
 
   const panelClass =
     size === 'narrow'
-      ? 'kv-modal-panel is-narrow kv-app-panel is-narrow'
-      : `kv-modal-panel kv-app-panel is-${size}`;
+      ? `kv-modal-panel is-narrow kv-app-panel is-narrow${dialogCls}`
+      : `kv-modal-panel kv-app-panel is-${size}${dialogCls}`;
   const panel = h('div', { className: panelClass });
 
   const closeBtn = isPage
@@ -235,6 +237,12 @@ export function openOverlay(options = {}) {
   const cleanups = [];
   const releaseRoute = routePath ? pushContentRoute(routePath, () => handle.close()) : null;
   if (releaseRoute) cleanups.push(releaseRoute);
+
+  // Ghi nhận vị trí cuộn của overlay bên dưới để khôi phục nguyên vẹn khi thoát chế độ đọc/làm bài
+  const prevOverlayHandle = openStack.length > 0 ? openStack[openStack.length - 1] : null;
+  const prevScrollEl =
+    prevOverlayHandle?.body?.querySelector?.('.kv-manage-scroll, .kv-app-body') || prevOverlayHandle?.body || null;
+  const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
 
   const handle = {
     overlay,
@@ -322,6 +330,11 @@ export function openOverlay(options = {}) {
         syncBodyOverlayState();
         if (prevFocus && prevFocus.isConnected && openStack.length === 0) {
           prevFocus.focus({ preventScroll: true });
+        }
+        if (prevScrollEl && prevScrollEl.isConnected) {
+          requestAnimationFrame(() => {
+            prevScrollEl.scrollTop = prevScrollTop;
+          });
         }
         try {
           onClose?.();
@@ -411,6 +424,7 @@ export function openConfirmDialog({
     openOverlay({
       title,
       size: 'narrow',
+      isDialog: true,
       onClose: () => finish(null),
       renderBody(body, modal) {
         const wrap = h('div', { className: 'kv-app-stack' });

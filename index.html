@@ -102,18 +102,19 @@
         }
         var assets = {
           lite: {
-            style: ['styles/lite.css', 'styles/lite-themes.css', 'styles/lite-motion.css'],
-            script: ['js/lite/lite-icons.js', 'js/lite/lite-theme.js', 'js/lite/lite-app.js']
+            style: ['styles/scope-finder.css', 'styles/lite.css', 'styles/lite-themes.css', 'styles/lite-motion.css'],
+            script: ['js/lite/lite-icons.js', 'js/lite/lite-theme.js', 'js/ui/scope-finder.js', 'js/lite/lite-app.js']
           },
           '3d': {
             style: [
-              'styles/blackhole.css', 'styles/hubs.css', 'styles/grade-core.css', 'styles/subject-finder.css',
-              'styles/subject-system.css', 'styles/panel.css', 'styles/detail-modal.css', 'styles/responsive.css'
+              'styles/blackhole.css', 'styles/hubs.css', 'styles/grade-core.css', 'styles/scope-finder.css',
+              'styles/subject-finder.css', 'styles/subject-system.css', 'styles/panel.css', 'styles/detail-modal.css',
+              'styles/responsive.css'
             ],
             script: [
               'js/engine/sky.js', 'js/engine/accretion.js', 'js/engine/lens.js', 'js/engine/blackhole.js',
-              'js/ui/motion.js', 'js/ui/hubs.js', 'js/ui/grade-core.js', 'js/ui/subject-finder.js', 'js/ui/panel.js',
-              'js/ui/detail-modal.js', 'js/ui/subject-system.js', 'js/app.js'
+              'js/ui/motion.js', 'js/ui/hubs.js', 'js/ui/grade-core.js', 'js/ui/scope-finder.js',
+              'js/ui/subject-finder.js', 'js/ui/panel.js', 'js/ui/detail-modal.js', 'js/ui/subject-system.js', 'js/app.js'
             ]
           }
         };
@@ -203,11 +204,6 @@
 
     <header class="lite-header" id="liteHeader">
       <div class="lite-header-left">
-        <button class="lite-back lite-press" id="liteBack" type="button" hidden aria-label="Quay về">
-          <span class="lite-back-icon" id="liteBackIcon" aria-hidden="true"></span>
-          <span>Quay về</span>
-        </button>
-
         <div class="lite-grade-picker" id="liteGradePicker">
           <button class="lite-grade-trigger lite-press" id="liteGradeBtn" type="button" aria-haspopup="true" aria-expanded="false">
             <span class="lite-grade-dot" aria-hidden="true"></span>
@@ -218,6 +214,11 @@
           </button>
           <div class="lite-grade-popover" id="liteGradePopover" role="menu" hidden></div>
         </div>
+
+        <button class="lite-back lite-press" id="liteBack" type="button" hidden aria-label="Quay về">
+          <span class="lite-back-icon" id="liteBackIcon" aria-hidden="true"></span>
+          <span>Quay về</span>
+        </button>
       </div>
     </header>
 

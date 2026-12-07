@@ -368,4 +368,8 @@ export function initScope() {
     syncScopeToMountedMode,
     onScopeChange,
   };
+
+  if (getMe()) {
+    reloadScopes();
+  }
 }

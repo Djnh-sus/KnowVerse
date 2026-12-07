@@ -76,6 +76,7 @@ export function promptSetPasswordDialog({
       title: 'Đặt mật khẩu tài khoản',
       subtitle,
       size: 'narrow',
+      isDialog: true,
       onClose: () => {
         finish({ ok: false, confirmed: false });
         onCloseAfter?.();
@@ -204,6 +205,7 @@ function openPasswordVerifyOverlay(sb) {
       title: 'Xác nhận mật khẩu',
       subtitle: 'Thao tác này yêu cầu xác nhận mật khẩu của bạn (hiệu lực 5 phút).',
       size: 'narrow',
+      isDialog: true,
       onClose: () => {
         if (countdownTimer) clearInterval(countdownTimer);
         if (!handoffToSetPassword) finish(false);

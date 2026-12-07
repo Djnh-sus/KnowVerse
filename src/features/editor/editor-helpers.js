@@ -1,0 +1,531 @@
+// src/features/editor/editor-helpers.js — Tiện ích dùng chung cho trình đăng bài & trình sửa bản nháp.
+import { getScope } from '../../app/scope.js';
+import { probeSchema05b, isMissingSchemaError } from '../../app/capabilities.js';
+import { filterLessonsForScope } from '../../app/lesson-filters.js';
+import { scanRawQuizDeterministically } from '../upload/structure-scanner.js';
+import { createCustomSelect } from '../../ui/select.js';
+import { h, clearEl } from '../../ui/dom.js';
+import { prefersReducedMotion } from '../../ui/modal.js';
+
+export const SECTION_KIND_TABS = [
+  { key: 'knowledge', label: 'Lý thuyết' },
+  { key: 'quiz', label: 'Tự luyện' },
+  { key: 'summary', label: 'Tóm tắt' },
+];
+
+export const VISIBILITY_DROPDOWN_OPTS = [
+  { value: 'scope', label: 'Công khai', sub: 'Hiện theo phạm vi sau khi duyệt' },
+  { value: 'unlisted', label: 'Không công khai', sub: 'Chia sẻ bằng liên kết & mã' },
+  { value: 'private', label: 'Riêng tư', sub: 'Chỉ mình tôi xem được' },
+];
+
+export function getKindViLabel(kind) {
+  if (kind === 'quiz') return 'Tự luyện';
+  if (kind === 'artifact') return 'HTML tương tác';
+  if (kind === 'summary') return 'Tóm tắt';
+  return 'Lý thuyết';
+}
+
+export function animateStepTransition(el, dir = 1) {
+  if (!el || !window.gsap || prefersReducedMotion()) return;
+  window.gsap.killTweensOf(el);
+  window.gsap.fromTo(
+    el,
+    { autoAlpha: 0, x: dir * 16 },
+    { autoAlpha: 1, x: 0, duration: 0.24, ease: 'power3.out', clearProps: 'transform,opacity,visibility' }
+  );
+}
+
+export async function renderQuotaStrip(container) {
+  const sb = window.KV_SB;
+  if (!sb || !container) return null;
+  clearEl(container);
+  try {
+    const { data, error } = await sb.rpc('my_quota');
+    if (error || !data) {
+      container.hidden = true;
+      return null;
+    }
+    container.hidden = false;
+    if (data.is_admin) {
+      container.appendChild(h('span', null, 'Hạn mức: Quản trị viên (không giới hạn bài đăng)'));
+      return data;
+    }
+    container.append(
+      h('span', null, `Đã đăng: ${data.total_used ?? 0}/${data.total_limit ?? 30}`),
+      h('span', null, `· Đang chờ duyệt: ${data.pending_used ?? 0}/${data.pending_limit ?? 5}`),
+      h('span', null, `· Gửi hôm nay: ${data.daily_used ?? 0}/${data.daily_limit ?? 10}`)
+    );
+    return data;
+  } catch {
+    container.hidden = true;
+    return null;
+  }
+}
+
+export function buildLimitPillText(q) {
+  if (!q) return 'Limit';
+  if (q.is_admin) return 'Admin · Không giới hạn';
+  return `${q.total_used ?? 0}/${q.total_limit ?? 30} bài · Hôm nay ${q.daily_used ?? 0}/${q.daily_limit ?? 10}`;
+}
+
+export async function fetchLessonChoices(sb, preSubjectId, preGradeId) {
+  const has05b = await probeSchema05b(sb);
+  const gradesPromise = sb.from('grades').select('id, is_open');
+  let subRes;
+  if (has05b) {
+    subRes = await sb
+      .from('subjects')
+      .select('id, grade_id, name, slug, sort, is_hidden, school_id, color_light, color_dark, icon_key')
+      .order('grade_id')
+      .order('sort');
+    if (subRes.error && isMissingSchemaError(subRes.error)) {
+      subRes = await sb
+        .from('subjects')
+        .select('id, grade_id, name, slug, sort, is_hidden, school_id')
+        .order('grade_id')
+        .order('sort');
+    }
+  } else {
+    subRes = await sb.from('subjects').select('id, grade_id, name, slug, sort').order('grade_id').order('sort');
+  }
+  const gradesRes = await gradesPromise;
+  const openGrades =
+    !gradesRes?.error && Array.isArray(gradesRes?.data) && gradesRes.data.length > 0
+      ? new Set(gradesRes.data.filter((g) => g.is_open).map((g) => Number(g.id)))
+      : null;
+
+  const subjects = subRes.data || [];
+  const visibleSubs = subjects.filter(
+    (s) => !s.is_hidden && (!openGrades || openGrades.has(Number(s.grade_id)))
+  );
+  if (!visibleSubs.length) return { subjects: [], lessonsBySubject: new Map(), defaultSub: null };
+
+  const subIds = visibleSubs.map((s) => s.id);
+  let lesRes = await sb
+    .from('lessons')
+    .select('id, subject_id, school_id, title, sort')
+    .in('subject_id', subIds)
+    .order('sort');
+  if (lesRes.error && isMissingSchemaError(lesRes.error)) {
+    lesRes = await sb
+      .from('lessons')
+      .select('id, subject_id, title, sort')
+      .in('subject_id', subIds)
+      .order('sort');
+  }
+  const rawLessons = lesRes.data || [];
+  const allLessonsBySubject = new Map();
+  for (const les of rawLessons) {
+    if (!allLessonsBySubject.has(les.subject_id)) allLessonsBySubject.set(les.subject_id, []);
+    allLessonsBySubject.get(les.subject_id).push(les);
+  }
+
+  const lessons = filterLessonsForScope(rawLessons, getScope());
+
+  const lessonsBySubject = new Map();
+  for (const les of lessons) {
+    if (!lessonsBySubject.has(les.subject_id)) lessonsBySubject.set(les.subject_id, []);
+    lessonsBySubject.get(les.subject_id).push(les);
+  }
+
+  let defaultSub = preSubjectId ? visibleSubs.find((s) => s.id === preSubjectId) : null;
+  if (!defaultSub && preGradeId) {
+    defaultSub = visibleSubs.find((s) => Number(s.grade_id) === Number(preGradeId));
+  }
+  return {
+    subjects: visibleSubs,
+    lessonsBySubject,
+    allLessonsBySubject,
+    defaultSub: defaultSub || visibleSubs[0],
+  };
+}
+
+export function getLessonsForPostingScope(
+  allLessonsBySubject,
+  subjectId,
+  { scopeType = 'public', classId = null, assignClassIds = null, isClassAssignment = false, selectedSubject = null, me = null, curScope = null } = {}
+) {
+  const rawList = allLessonsBySubject?.get?.(subjectId) || [];
+  const effType = isClassAssignment ? 'class' : scopeType;
+
+  if (effType === 'public') {
+    return filterLessonsForScope(rawList, { type: 'public', id: null, schoolId: null });
+  }
+
+  if (effType === 'class') {
+    const firstAssignCid =
+      isClassAssignment && assignClassIds
+        ? Array.from(assignClassIds)[0] || null
+        : null;
+    const activeCid = firstAssignCid || classId || (curScope?.type === 'class' ? curScope.id : null);
+    const cls = (me?.classes || []).find((c) => c && c.class_id === activeCid);
+    const schoolId =
+      cls?.school_id ||
+      selectedSubject?.school_id ||
+      (curScope?.type === 'class' ? curScope.schoolId : null) ||
+      (curScope?.type === 'school' ? curScope.id : null) ||
+      me?.schoolId ||
+      me?.managedSchoolIds?.[0] ||
+      null;
+    return filterLessonsForScope(rawList, { type: 'class', id: activeCid, schoolId });
+  }
+
+  const schoolId =
+    selectedSubject?.school_id ||
+    (curScope?.type === 'school' ? curScope.id : null) ||
+    me?.schoolId ||
+    me?.managedSchoolIds?.[0] ||
+    null;
+  return filterLessonsForScope(rawList, { type: 'school', id: schoolId, schoolId });
+}
+
+/**
+ * Bộ phân tích câu hỏi cục bộ thông minh (Tầng 1) — trả về đầy đủ questions + diagnostics.
+ */
+export function parseRawQuizDetailed(rawText) {
+  return scanRawQuizDeterministically(rawText);
+}
+
+/**
+ * Bộ phân tích câu hỏi cục bộ khi AI format = OFF (tương thích ngược trả về mảng câu hỏi).
+ */
+export function parseRawQuizLocally(rawText) {
+  return scanRawQuizDeterministically(rawText).questions;
+}
+
+export function insertAtCursor(textarea, beforeText, afterText = '', fallbackSample = '') {
+  if (!textarea) return;
+  const start = textarea.selectionStart ?? textarea.value.length;
+  const end = textarea.selectionEnd ?? textarea.value.length;
+  const selected = textarea.value.slice(start, end);
+  const middle = selected || fallbackSample;
+  const inserted = `${beforeText}${middle}${afterText}`;
+  textarea.value = `${textarea.value.slice(0, start)}${inserted}${textarea.value.slice(end)}`;
+  const nextCaret = start + inserted.length;
+  textarea.focus();
+  textarea.setSelectionRange(nextCaret, nextCaret);
+  textarea.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+export function buildSegmentedControl({
+  items = [],
+  value = '',
+  threeWay = false,
+  fullWidth = false,
+  ariaLabel = '',
+  onChange = null,
+}) {
+  let curItems = items;
+  let curValue = value;
+  const btns = [];
+  const useFullWidth = threeWay || fullWidth;
+  const root = h('div', {
+    className: 'kv-seg',
+    role: 'radiogroup',
+    'aria-label': ariaLabel,
+  });
+  const thumb = h('span', { className: 'kv-seg-thumb', 'aria-hidden': 'true' });
+
+  function syncLayoutClass() {
+    root.classList.remove('kv-seg-1', 'kv-seg-2', 'kv-seg-3');
+    if (useFullWidth) {
+      const n = Math.max(1, Math.min(3, curItems.length));
+      root.classList.add(`kv-seg-${n}`);
+    } else if (curItems.length === 3) {
+      root.classList.add('kv-seg-3');
+    } else if (curItems.length === 1) {
+      root.classList.add('kv-seg-1');
+    }
+  }
+
+  function sync() {
+    syncLayoutClass();
+    let idx = curItems.findIndex((it) => it.value === curValue);
+    if (idx < 0) idx = 0;
+    if (curItems[idx]) curValue = curItems[idx].value;
+    root.style.setProperty('--seg-idx', String(idx));
+    btns.forEach((b, i) => {
+      const it = curItems[i];
+      if (!it) return;
+      const on = it.value === curValue;
+      b.setAttribute('aria-checked', String(on));
+      b.disabled = Boolean(it.disabled);
+      b.style.opacity = it.disabled ? '0.4' : '';
+      b.style.cursor = it.disabled ? 'not-allowed' : '';
+    });
+  }
+
+  function rebuildButtons() {
+    btns.length = 0;
+    clearEl(root);
+    root.appendChild(thumb);
+    curItems.forEach((it, i) => {
+      const btn = h(
+        'button',
+        {
+          type: 'button',
+          role: 'radio',
+          className: 'kv-seg-btn',
+          disabled: Boolean(it.disabled),
+          title: it.title || it.label,
+          onClick: () => {
+            const curIt = curItems[i];
+            if (!curIt || curIt.disabled || curValue === curIt.value) return;
+            curValue = curIt.value;
+            sync();
+            onChange?.(curValue, curIt);
+          },
+        },
+        it.label
+      );
+      btns.push(btn);
+      root.appendChild(btn);
+    });
+  }
+
+  rebuildButtons();
+  sync();
+
+  return {
+    element: root,
+    get value() {
+      return curValue;
+    },
+    setValue(nextVal) {
+      curValue = nextVal;
+      sync();
+    },
+    updateItems(nextItems, nextValue = curValue) {
+      const sameShape =
+        nextItems.length === curItems.length &&
+        nextItems.every((it, idx) => curItems[idx] && curItems[idx].value === it.value);
+      curItems = nextItems;
+      curValue = nextValue;
+      if (!sameShape) {
+        rebuildButtons();
+      } else {
+        btns.forEach((b, i) => {
+          if (!curItems[i]) return;
+          b.textContent = curItems[i].label;
+          b.title = curItems[i].title || curItems[i].label;
+        });
+      }
+      sync();
+    },
+  };
+}
+
+export const QUIZ_TIME_LIMIT_OPTIONS = [
+  { value: '0', label: 'Tự do' },
+  { value: '600', label: '10 phút' },
+  { value: '900', label: '15 phút' },
+  { value: '1800', label: '30 phút' },
+  { value: '2700', label: '45 phút' },
+  { value: '3600', label: '60 phút' },
+];
+
+export function mountQuizAuthorSettings(
+  hostEl,
+  {
+    timeLimitSec = 0,
+    sessionQuestionCount = null,
+    shuffleQuestions = true,
+    totalQuestions = 0,
+    onChange = null,
+  } = {}
+) {
+  let curTimeLimitSec = Number(timeLimitSec) > 0 ? Number(timeLimitSec) : 0;
+  let curTotal = Math.max(0, Math.floor(Number(totalQuestions) || 0));
+  const initFixed = Number.isInteger(Number(sessionQuestionCount)) && Number(sessionQuestionCount) > 0
+    ? Math.floor(Number(sessionQuestionCount))
+    : null;
+  let countMode = initFixed ? 'fixed' : 'learner';
+  let fixedCount = initFixed || Math.min(20, Math.max(1, curTotal || 10));
+  let curShuffle = shuffleQuestions !== false;
+
+  const getValues = () => {
+    const safeFixed =
+      curTotal > 0 ? Math.max(1, Math.min(curTotal, Math.floor(Number(fixedCount) || 1))) : Math.max(1, Math.floor(Number(fixedCount) || 1));
+    return {
+      timeLimitSec: curTimeLimitSec,
+      sessionQuestionCount: countMode === 'fixed' ? safeFixed : null,
+      shuffleQuestions: curShuffle,
+    };
+  };
+
+  const emit = () => onChange?.(getValues());
+
+  const timeSel = createCustomSelect({
+    options: QUIZ_TIME_LIMIT_OPTIONS,
+    value: String(curTimeLimitSec),
+    searchable: false,
+    ariaLabel: 'Thời gian làm bài',
+    style: { minWidth: '205px' },
+    onChange: (val) => {
+      curTimeLimitSec = Number(val) || 0;
+      emit();
+    },
+  });
+
+  const countCapEl = h('span', { className: 'kv-app-meta', style: { margin: 0, whiteSpace: 'nowrap' } }, '');
+  const countWarnEl = h(
+    'span',
+    {
+      className: 'kv-app-err',
+      hidden: true,
+      style: { margin: 0, fontSize: '12px', flex: '1 0 100%', textAlign: 'right' },
+    },
+    ''
+  );
+
+  const countInput = h('input', {
+    type: 'text',
+    className: 'kv-app-input kv-quiz-count-input',
+    inputMode: 'numeric',
+    pattern: '[0-9]*',
+    maxLength: 3,
+    value: String(fixedCount),
+    'aria-label': 'Số câu cố định mỗi lượt làm',
+    onInput: () => {
+      const digitsOnly = countInput.value.replace(/\D+/g, '');
+      if (digitsOnly !== countInput.value) {
+        countInput.value = digitsOnly;
+      }
+      if (!digitsOnly) {
+        countWarnEl.hidden = true;
+        return;
+      }
+      const num = Math.floor(Number(digitsOnly));
+      const upper = curTotal > 0 ? curTotal : 200;
+      if (!Number.isFinite(num) || num < 1) {
+        fixedCount = 1;
+        countWarnEl.textContent = 'Số câu tối thiểu là 1.';
+        countWarnEl.hidden = false;
+      } else if (num > upper) {
+        fixedCount = upper;
+        countInput.value = String(upper);
+        countWarnEl.textContent = curTotal > 0
+          ? `Không được lớn hơn tổng số câu hiện có (${curTotal} câu).`
+          : 'Tối đa 200 câu mỗi lượt làm.';
+        countWarnEl.hidden = false;
+      } else {
+        fixedCount = num;
+        countWarnEl.hidden = true;
+      }
+      emit();
+    },
+    onBlur: () => {
+      const upper = curTotal > 0 ? curTotal : 200;
+      const parsed = Math.floor(Number(countInput.value.replace(/\D+/g, '')));
+      const clamped = Number.isFinite(parsed) && parsed > 0 ? Math.min(upper, parsed) : Math.min(upper, Math.max(1, fixedCount || 1));
+      fixedCount = clamped;
+      countInput.value = String(clamped);
+      countWarnEl.hidden = true;
+      emit();
+    },
+  });
+
+  const fixedSubBox = h(
+    'div',
+    { className: 'kv-quiz-count-inline', hidden: countMode !== 'fixed' },
+    countInput,
+    countCapEl
+  );
+
+  const syncCountUI = () => {
+    const isFixed = countMode === 'fixed';
+    fixedSubBox.hidden = !isFixed;
+    if (curTotal > 0 && fixedCount > curTotal) {
+      fixedCount = curTotal;
+      countInput.value = String(curTotal);
+    }
+    countCapEl.textContent = curTotal > 0 ? `/ ${curTotal} câu` : 'câu';
+  };
+
+  const countModeSeg = buildSegmentedControl({
+    items: [
+      { value: 'learner', label: 'Tùy chỉnh', title: 'Người làm tự chọn toàn bộ hoặc số câu tùy ý' },
+      { value: 'fixed', label: 'Cố định', title: 'Khóa số câu mỗi lượt làm' },
+    ],
+    value: countMode,
+    fullWidth: true,
+    ariaLabel: 'Chế độ số câu mỗi lượt làm',
+    onChange: (val) => {
+      countMode = val === 'fixed' ? 'fixed' : 'learner';
+      if (countMode === 'fixed') {
+        if (curTotal > 0 && (fixedCount < 1 || fixedCount > curTotal)) {
+          fixedCount = Math.min(curTotal, Math.max(1, fixedCount || curTotal));
+        }
+        countInput.value = String(fixedCount);
+        countWarnEl.hidden = true;
+      }
+      syncCountUI();
+      emit();
+      if (countMode === 'fixed') requestAnimationFrame(() => countInput.focus());
+    },
+  });
+
+  const shuffleSeg = buildSegmentedControl({
+    items: [
+      { value: 'on', label: 'Bật', title: 'Xáo trộn thứ tự câu hỏi và phương án mỗi lượt làm' },
+      { value: 'off', label: 'Tắt', title: 'Giữ đúng thứ tự câu hỏi gốc' },
+    ],
+    value: curShuffle ? 'on' : 'off',
+    fullWidth: true,
+    ariaLabel: 'Xáo trộn câu hỏi',
+    onChange: (val) => {
+      curShuffle = val === 'on';
+      emit();
+    },
+  });
+
+  const root = h(
+    'div',
+    { className: 'kv-quiz-author-settings' },
+    h(
+      'div',
+      { className: 'kv-up-setting-row' },
+      h('span', { className: 'kv-up-setting-label' }, 'Thời gian làm bài'),
+      h('div', { className: 'kv-up-setting-ctrl' }, timeSel.element)
+    ),
+    h(
+      'div',
+      { className: 'kv-up-setting-row' },
+      h('span', { className: 'kv-up-setting-label' }, 'Số câu mỗi lượt làm'),
+      h(
+        'div',
+        { className: 'kv-up-setting-ctrl kv-quiz-count-ctrl' },
+        fixedSubBox,
+        h('div', { className: 'kv-quiz-seg-wrap' }, countModeSeg.element)
+      ),
+      countWarnEl
+    ),
+    h(
+      'div',
+      { className: 'kv-up-setting-row' },
+      h('span', { className: 'kv-up-setting-label' }, 'Xáo trộn câu hỏi'),
+      h('div', { className: 'kv-up-setting-ctrl', style: { minWidth: '170px', flex: '0 1 200px' } }, shuffleSeg.element)
+    )
+  );
+
+  syncCountUI();
+  clearEl(hostEl);
+  hostEl.appendChild(root);
+
+  return {
+    element: root,
+    getValues,
+    setTotalQuestions(nextTotal) {
+      const prevFixed = fixedCount;
+      curTotal = Math.max(0, Math.floor(Number(nextTotal) || 0));
+      syncCountUI();
+      if (countMode === 'fixed' && curTotal > 0 && prevFixed !== fixedCount) {
+        emit();
+      }
+    },
+    destroy() {
+      timeSel.destroy();
+    },
+  };
+}
