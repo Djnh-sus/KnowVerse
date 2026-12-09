@@ -54,12 +54,16 @@ export function groupPublishedContributions(rows) {
       lessonTitle: row.lessons?.title || '',
       kind: row.kind || 'knowledge',
       scope: row.scope || 'public',
+      visibility: row.visibility || 'scope',
       schoolId: row.school_id || null,
       classId: row.class_id || null,
       title: pubRev.title || 'Chưa đặt tiêu đề',
       authorId: row.author_id || null,
       authorName: row.profiles?.display_name || 'Thành viên',
       publishedAt: pubRev.reviewed_at || row.created_at || null,
+      ratingAvg: row.rating_avg != null ? Number(row.rating_avg) : null,
+      ratingCount: Number(row.rating_count || 0),
+      myStars: row.my_stars != null ? Number(row.my_stars) : 0,
     });
   }
   return bySubject;
@@ -69,12 +73,21 @@ export function buildContributionSectionItem(entry, subjectMeta, index, formatDa
   const kindMeta = getContributionKindMeta(entry.kind);
   const dateText = entry.publishedAt && typeof formatDateFn === 'function' ? formatDateFn(entry.publishedAt) : '';
   const metaParts = [entry.authorName, entry.lessonTitle, dateText].filter(Boolean);
+  const visibility = entry.visibility || 'scope';
+  const visibilityTag =
+    visibility === 'private' ? 'Riêng tư' : visibility === 'unlisted' ? 'Không công khai' : '';
 
   return {
     index: index + 1,
+    iconSeed: entry.contributionId || index,
     title: entry.title,
     meta: metaParts.join(' · ') || `Môn ${subjectMeta.subjectName}`,
     tag: kindMeta.tag,
+    visibility,
+    visibilityTag,
+    ratingAvg: entry.ratingAvg != null ? Number(entry.ratingAvg) : null,
+    ratingCount: Number(entry.ratingCount || 0),
+    myStars: Number(entry.myStars || 0),
     action: kindMeta.action,
     ref: {
       type: 'contribution',
@@ -92,10 +105,14 @@ export function buildContributionSectionItem(entry, subjectMeta, index, formatDa
         lesson_id: entry.lessonId,
         title: entry.title,
         kind: entry.kind,
+        visibility,
         author_id: entry.authorId,
         author_name: entry.authorName,
         published_at: entry.publishedAt,
         scope: entry.scope,
+        rating_avg: entry.ratingAvg != null ? Number(entry.ratingAvg) : null,
+        rating_count: Number(entry.ratingCount || 0),
+        my_stars: Number(entry.myStars || 0),
       },
     },
   };

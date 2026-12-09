@@ -53,6 +53,8 @@ function emitMe(me) {
   if (me && window.KnowVersePortal?.state?.user && window.KnowVersePortal.state.user.id === me.id) {
     Object.assign(window.KnowVersePortal.state.user, {
       name: me.name,
+      email: me.email || window.KnowVersePortal.state.user.email || '',
+      provider: me.provider || window.KnowVersePortal.state.user.provider || 'email',
       role: me.role,
       avatarPath: me.avatarPath,
       isTeacher: me.isTeacher,

@@ -163,7 +163,7 @@ export async function renderSchoolPostsTab(ctx) {
   );
 
   const [subRes, contribRes] = await Promise.all([
-    sb.from('subjects').select('id, name, grade_id').or(`school_id.is.null,school_id.eq.${activeSchoolId}`),
+    sb.from('subjects').select('id, name, grade_id').eq('school_id', activeSchoolId),
     sb
       .from('contributions')
       .select(
@@ -350,15 +350,15 @@ export async function renderSchoolStatsTab({
 
   let subRes = await sb
     .from('subjects')
-    .select('id, grade_id, name, slug, school_id, is_hidden, color_light, color_dark, icon_key')
-    .or(`school_id.is.null,school_id.eq.${activeSchoolId}`)
+    .select('id, grade_id, name, full_name, slug, school_id, is_hidden, color_light, color_dark')
+    .eq('school_id', activeSchoolId)
     .order('grade_id')
     .order('sort');
   if (subRes.error && isMissingSchemaError(subRes.error)) {
     subRes = await sb
       .from('subjects')
       .select('id, grade_id, name, slug, school_id, is_hidden')
-      .or(`school_id.is.null,school_id.eq.${activeSchoolId}`)
+      .eq('school_id', activeSchoolId)
       .order('grade_id')
       .order('sort');
   }

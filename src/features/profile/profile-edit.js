@@ -143,6 +143,50 @@ export function syncOuterTopAvatar(meOverride = null) {
     .catch(() => {});
 }
 
+/**
+ * Kiểm tra định dạng/dung lượng và tải ảnh đại diện mới lên Supabase bucket avatars, đồng thời đồng bộ phiên & avatar góc phải.
+ * @param {File} file
+ * @returns {Promise<string|null>}
+ */
+export async function uploadProfileAvatarFile(file) {
+  const sb = window.KV_SB;
+  const me = getMe();
+  if (!sb || !me?.id || !file) return null;
+
+  if (!ALLOWED_AVATAR_TYPES.includes(file.type)) {
+    showToast('Chỉ hỗ trợ ảnh PNG, JPG hoặc WEBP.');
+    return null;
+  }
+  if (file.size > MAX_AVATAR_BYTES) {
+    showToast('Ảnh đại diện vượt quá 1 MB.');
+    return null;
+  }
+
+  const oldPath = getMe()?.avatarPath || null;
+  const ext = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
+  const newPath = `${me.id}/avatar-${Date.now()}.${ext}`;
+  const upRes = await sb.storage.from('avatars').upload(newPath, file, {
+    contentType: file.type,
+    upsert: true,
+  });
+  if (upRes.error) throw upRes.error;
+
+  const dbRes = await sb.from('profiles').update({ avatar_path: newPath }).eq('id', me.id);
+  if (dbRes.error) throw dbRes.error;
+
+  if (oldPath && oldPath !== newPath) {
+    Promise.resolve(sb.storage.from('avatars').remove([oldPath])).catch(() => {});
+    clearCachedAvatar(oldPath);
+  }
+
+  const freshUrl = await resolveAvatarUrl(newPath);
+  await refreshSession();
+  syncOuterTopAvatar();
+  window.KnowVersePortal?.refreshAccountOverlay?.();
+  showToast('Đã cập nhật ảnh đại diện!');
+  return freshUrl;
+}
+
 export function openEditProfileDialog({ returnToSettings = true } = {}) {
   const sb = window.KV_SB;
   const me = getMe();
@@ -154,10 +198,10 @@ export function openEditProfileDialog({ returnToSettings = true } = {}) {
   openOverlay({
     id: 'kvEditProfileOverlay',
     title: 'Chỉnh sửa hồ sơ',
-    subtitle: 'Ảnh đại diện, tên hiển thị và lời giới thiệu cá nhân',
+    subtitle: '',
     size: 'narrow',
     onClose: () => {
-      if (returnToSettings) {
+      if (returnToSettings && window.KV_SHELL?.getActivePageId?.() !== 'profile') {
         window.KnowVersePortal?.openSettingsModal?.({ expandGroup: 'security' });
       }
     },
@@ -211,39 +255,10 @@ export function openEditProfileDialog({ returnToSettings = true } = {}) {
         const f = fileInput.files?.[0];
         fileInput.value = '';
         if (!f) return;
-        if (!ALLOWED_AVATAR_TYPES.includes(f.type)) {
-          showToast('Chỉ hỗ trợ ảnh PNG, JPG hoặc WEBP.');
-          return;
-        }
-        if (f.size > MAX_AVATAR_BYTES) {
-          showToast('Ảnh đại diện vượt quá 1 MB.');
-          return;
-        }
         uploadBtn.disabled = true;
         try {
-          const oldPath = getMe()?.avatarPath || null;
-          const ext = (f.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
-          const newPath = `${me.id}/avatar-${Date.now()}.${ext}`;
-          const upRes = await sb.storage.from('avatars').upload(newPath, f, {
-            contentType: f.type,
-            upsert: true,
-          });
-          if (upRes.error) throw upRes.error;
-
-          const dbRes = await sb.from('profiles').update({ avatar_path: newPath }).eq('id', me.id);
-          if (dbRes.error) throw dbRes.error;
-
-          if (oldPath && oldPath !== newPath) {
-            Promise.resolve(sb.storage.from('avatars').remove([oldPath])).catch(() => {});
-            clearCachedAvatar(oldPath);
-          }
-
-          const freshUrl = await resolveAvatarUrl(newPath);
+          const freshUrl = await uploadProfileAvatarFile(f);
           if (freshUrl) paintPreview(freshUrl);
-          await refreshSession();
-          syncOuterTopAvatar();
-          window.KnowVersePortal?.refreshAccountOverlay?.();
-          showToast('Đã cập nhật ảnh đại diện!');
         } catch (err) {
           showToast(translateError(err));
         } finally {
@@ -368,6 +383,7 @@ export function initProfileFeature() {
   });
   window.KV_PROFILE = {
     openEditDialog: openEditProfileDialog,
+    uploadAvatarFile: uploadProfileAvatarFile,
     resolveAvatarUrl,
     getCachedAvatarUrlSync,
     syncOuterTopAvatar,

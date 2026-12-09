@@ -154,6 +154,7 @@ function currentPageDescriptor() {
 }
 
 function returnToSettings(expandGroup) {
+  if (window.KV_SHELL?.getActivePageId?.() === 'profile') return;
   window.KnowVersePortal?.openSettingsModal?.({ expandGroup });
 }
 
@@ -233,7 +234,7 @@ function openFeedbackDialog(initialFocus = 'compose') {
               if (error) throw error;
               msgArea.value = '';
               counter.textContent = '0/2000';
-              showToast('Đã gửi phản hồi. Cảm ơn bạn.');
+              showToast('Đã gửi phản hồi.');
               loadMyFeedback();
             } catch (err) {
               showToast(translateError(err));
@@ -249,7 +250,7 @@ function openFeedbackDialog(initialFocus = 'compose') {
           h('div', { className: 'kv-q-head' }, h('span', { className: 'kv-app-label' }, 'Nội dung'), counter),
           msgArea
         ),
-        h('p', { className: 'kv-app-meta', style: { margin: 0 } }, 'Hiện chưa hỗ trợ đính kèm ảnh. Hãy ghi rõ thao tác bạn vừa làm nếu gặp lỗi.'),
+        h('p', { className: 'kv-app-meta', style: { margin: 0 } }, 'Chưa hỗ trợ đính kèm ảnh. Nếu báo lỗi, vui lòng mô tả rõ thao tác thực hiện.'),
         h('div', { className: 'kv-app-actions-end' }, sendBtn)
       );
 
@@ -335,7 +336,7 @@ async function openChangePasswordDialog() {
   openOverlay({
     id: 'kvChangePasswordOverlay',
     title: 'Đổi mật khẩu',
-    subtitle: 'Xác nhận mật khẩu hiện tại trước khi đặt mật khẩu mới',
+    subtitle: '',
     size: 'narrow',
     onClose: () => {
       clearInterval(cooldownTimer);
@@ -516,7 +517,7 @@ function openDeleteAccountDialog() {
   openConfirmDialog({
     title: 'Xóa vĩnh viễn tài khoản?',
     message:
-      'Bài đã duyệt và công khai theo phạm vi sẽ được giữ lại dưới tên "Ẩn danh". Toàn bộ bài riêng tư, bài chia sẻ bằng mã (không công khai), bài chưa duyệt, bản nháp và thông tin tài khoản sẽ bị xóa vĩnh viễn. Nhập chữ XOA vào ô bên dưới để xác nhận.',
+      'Các bài đã duyệt và hiển thị công khai sẽ được giữ lại dưới tên "Ẩn danh". Toàn bộ bài riêng tư, bài chia sẻ bằng mã, bản nháp, bài chờ duyệt và thông tin tài khoản sẽ bị xóa vĩnh viễn. Nhập XOA vào ô bên dưới để xác nhận.',
     confirmText: 'Xóa tài khoản',
     danger: true,
     inputLabel: 'Nhập XOA để tiếp tục',

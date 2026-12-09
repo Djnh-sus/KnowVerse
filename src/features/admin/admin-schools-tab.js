@@ -226,8 +226,8 @@ async function renderSchoolDetailSubjects(detailStage, { sb, school, innerCleanu
   const [subRes, teachersRes, sstRes] = await Promise.all([
     sb
       .from('subjects')
-      .select('id, grade_id, name, slug, is_hidden, school_id, color_light, color_dark, icon_key')
-      .or(`school_id.is.null,school_id.eq.${school.id}`)
+      .select('id, grade_id, name, full_name, slug, is_hidden, school_id, color_light, color_dark')
+      .eq('school_id', school.id)
       .order('sort')
       .order('grade_id'),
     sb
@@ -370,8 +370,8 @@ async function renderSchoolDetailClasses(detailStage, { sb, school, innerCleanup
       .order('display_name'),
     sb
       .from('subjects')
-      .select('id, name, grade_id, is_hidden, color_light, color_dark, icon_key')
-      .or(`school_id.is.null,school_id.eq.${school.id}`)
+      .select('id, name, full_name, grade_id, is_hidden, color_light, color_dark')
+      .eq('school_id', school.id)
       .order('sort'),
     sb.from('class_subject_teachers').select('class_id, subject_id, teacher_id'),
   ]);

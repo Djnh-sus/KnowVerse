@@ -697,6 +697,7 @@ export function createSubjectGradePicker({
           key,
           slug: baseSlug,
           name: s.name || 'Môn học',
+          fullName: String(s.full_name || s.fullName || '').trim() || s.name || 'Môn học',
           isCustom,
           sample: s,
           byGrade: new Map(),
@@ -739,7 +740,8 @@ export function createSubjectGradePicker({
   function buildSubjectOptions() {
     return groups.map((g) => ({
       value: g.key,
-      label: `${g.name}${g.isCustom ? ' (Môn riêng)' : ''}`,
+      label: `${g.fullName}${g.isCustom ? ' (Môn riêng)' : ''}`,
+      sub: g.fullName !== g.name ? `Tên tắt 3D: ${g.name}` : '',
       swatch: typeof resolveSwatch === 'function' ? resolveSwatch(g.sample) : null,
     }));
   }

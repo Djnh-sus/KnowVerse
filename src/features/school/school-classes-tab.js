@@ -536,14 +536,14 @@ export async function renderSchoolClassesTab(ctx) {
 
   let subjectsRes = await sb
     .from('subjects')
-    .select('id, grade_id, name, slug, school_id, is_hidden, color_light, color_dark, icon_key')
-    .or(`school_id.is.null,school_id.eq.${activeSchoolId}`)
+    .select('id, grade_id, name, full_name, slug, school_id, is_hidden, color_light, color_dark')
+    .eq('school_id', activeSchoolId)
     .order('sort');
   if (subjectsRes.error && isMissingSchemaError(subjectsRes.error)) {
     subjectsRes = await sb
       .from('subjects')
       .select('id, grade_id, name, slug, school_id, is_hidden')
-      .or(`school_id.is.null,school_id.eq.${activeSchoolId}`)
+      .eq('school_id', activeSchoolId)
       .order('sort');
   }
 

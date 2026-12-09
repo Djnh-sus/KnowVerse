@@ -16,7 +16,7 @@
       onOpenSection,
       onHoverSection,
     } = options;
-    const { clamp, getUiScale } = global.UIMotion;
+    const { clamp, getUiScale, fitCircleLabel } = global.UIMotion;
 
     const svgNS = 'http://www.w3.org/2000/svg';
     let currentSubject = null;
@@ -27,6 +27,9 @@
     let root = null;
     let inner = null;
     let starEl = null;
+    let starLabelEl = null;
+    let starLabelTextEl = null;
+    let fittedStarUiKey = '';
     let haloEl = null;
     let coronaEl = null;
     let orbitRings = [];
@@ -34,6 +37,23 @@
     let planetNodes = [];
     let formulaOrbs = [];
     const planetScreenCoords = new Map();
+
+    function fitStarLabel() {
+      if (typeof fitCircleLabel !== 'function' || !starLabelEl || !starLabelTextEl) return true;
+      return fitCircleLabel(starLabelTextEl, starLabelEl, {
+        singleWidthRatio: 0.84,
+        wrapWidthRatio: 0.76,
+        wrapHeightRatio: 0.68,
+        minPx: 7.5,
+        wrapThresholdPx: 11,
+      });
+    }
+
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => {
+        fittedStarUiKey = '';
+      });
+    }
 
     const spring = {
       star: 0,
@@ -158,7 +178,16 @@
 
       const starLabel = document.createElement('div');
       starLabel.className = 'sys-label';
-      starLabel.textContent = subjectName;
+      const starLabelText = document.createElement('span');
+      starLabelText.className = 'sys-label-text';
+      starLabelText.textContent = subjectName;
+      starLabel.appendChild(starLabelText);
+      if (info.fullName && info.fullName !== subjectName) {
+        starLabel.title = info.fullName;
+      }
+      starLabelEl = starLabel;
+      starLabelTextEl = starLabelText;
+      fittedStarUiKey = '';
       starEl.appendChild(starLabel);
       inner.appendChild(starEl);
 
@@ -268,6 +297,9 @@
 
     function hide() {
       currentSubject = null;
+      starLabelEl = null;
+      starLabelTextEl = null;
+      fittedStarUiKey = '';
       isRetracting = false;
       retractFrom = null;
       retractBaseProgress = 1;
@@ -369,6 +401,10 @@
       systemLayerEl.inert = rawProgress < 0.85 || isRetracting;
 
       const uiScale = getUiScale();
+      const uiKey = uiScale.toFixed(3);
+      if (fittedStarUiKey !== uiKey && fitStarLabel()) {
+        fittedStarUiKey = uiKey;
+      }
       const minDim = Math.min(width, height);
       const isNarrow = width < 700;
       const isShort = height < 540;

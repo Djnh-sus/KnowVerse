@@ -123,10 +123,8 @@
   border-radius: 50%;
   display: grid;
   place-items: center;
-  white-space: nowrap;
-  font-size: max(13.5px, calc(17px * var(--ui)));
-  font-weight: 750;
-  letter-spacing: -.015em;
+  padding: 0;
+  overflow: hidden;
   color: #ffffff;
   background: radial-gradient(circle at 50% 45%,
     rgba(5, 7, 14, .96) 0%,
@@ -134,6 +132,23 @@
     color-mix(in srgb, var(--accent) 42%, rgba(16, 22, 38, .92)) 100%);
   border: 1.5px solid color-mix(in srgb, var(--accent) 68%, rgba(255, 255, 255, .45));
   box-shadow: 0 0 24px var(--glow), inset 0 0 14px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.sys-label-text {
+  display: inline-block;
+  font-size: max(13.5px, calc(17px * var(--ui)));
+  font-weight: 750;
+  letter-spacing: -.015em;
+  line-height: 1.05;
+  text-align: center;
+  white-space: nowrap;
+  transform-origin: center;
+  color: #ffffff;
+}
+.sys-label-text.is-wrapped {
+  white-space: normal;
+  text-wrap: balance;
+  word-break: break-word;
+  line-height: 1.08;
 }
 
 /* công thức nhỏ bay trên các vòng ngoài */

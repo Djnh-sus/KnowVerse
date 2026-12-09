@@ -11,26 +11,15 @@ import {
 } from './lesson-filters.js';
 import { formatDate } from '../ui/dom.js';
 
-// Lưu cấu hình gốc (màu exact2d, icon, vệ tinh) của 5 môn mặc định trước khi thay dữ liệu động
-const BASE_SUBJECT_SEEDS = new Map();
 const dataCache = new Map();
 const subjectMetaStore = new Map();
 let currentGrade = 12;
 let loadSeq = 0;
+let activeLoadSeq = 0;
 
-function captureBaseSubjectSeeds() {
+function clearDemoAssignments() {
   const SD = window.StudyData;
-  if (!SD || BASE_SUBJECT_SEEDS.size > 0) return;
-  for (const [name, info] of Object.entries(SD.SUBJECTS || {})) {
-    BASE_SUBJECT_SEEDS.set(name, {
-      paletteKey: info.paletteKey,
-      colors: info.colors ? { ...info.colors } : { light: info.accent, dark: info.accentDark },
-      icon: info.icon || null,
-      deco: Array.isArray(info.deco) ? [...info.deco] : undefined,
-      satellites: Array.isArray(info.satellites) ? info.satellites.map((s) => ({ ...s })) : undefined,
-    });
-  }
-  // Xóa dữ liệu giáo viên mẫu demo-12a2 để dùng dữ liệu thật từ DB
+  if (!SD) return;
   SD.setClassSubjectAssignments?.([], { silent: true });
 }
 
@@ -99,7 +88,7 @@ export function setSelectedGrade(gradeId) {
   if (![10, 11, 12].includes(g)) return;
   if (currentGrade === g) return;
   currentGrade = g;
-  loadForCurrentState();
+  loadForCurrentState({ force: true, reason: 'grade' });
 }
 
 export function invalidateDataCache() {
@@ -120,34 +109,30 @@ async function syncGradesFromDb(sb) {
   }
 }
 
+function resolveActiveSchoolId(scope) {
+  if (scope?.type === 'school') return scope.id || null;
+  if (scope?.type === 'class') return scope.schoolId || null;
+  return null;
+}
+
 function filterVisibleSubjects(rows, scope, me) {
+  const activeSchoolId = resolveActiveSchoolId(scope);
   return rows.filter((s) => {
     if (!s) return false;
-    // Ẩn môn is_hidden với người dùng thường
     if (s.is_hidden) {
       const canSeeHidden =
         me?.isAdmin || (s.school_id && me?.managedSchoolIds?.includes(s.school_id));
       if (!canSeeHidden) return false;
     }
-    // Môn riêng của trường: chỉ hiện khi đang chọn phạm vi Trường đó hoặc Lớp thuộc trường đó
-    if (s.school_id) {
-      if (scope.type === 'school' && scope.id === s.school_id) return true;
-      if (scope.type === 'class' && scope.schoolId === s.school_id) return true;
-      return false;
+    if (activeSchoolId) {
+      return s.school_id === activeSchoolId;
     }
-    return true;
+    return !s.school_id;
   });
 }
 
 function resolveSubjectDisplayNames(subjects) {
-  // Ưu tiên môn hệ thống trước môn riêng của trường để giữ nguyên tên gốc của môn hệ thống
-  const ordered = [...subjects].sort((a, b) => {
-    const aCustom = a.school_id ? 1 : 0;
-    const bCustom = b.school_id ? 1 : 0;
-    if (aCustom !== bCustom) return aCustom - bCustom;
-    return Number(a.sort ?? 0) - Number(b.sort ?? 0);
-  });
-
+  const ordered = [...subjects].sort((a, b) => Number(a.sort ?? 0) - Number(b.sort ?? 0));
   const usedLower = new Set();
   const nameById = new Map();
 
@@ -156,14 +141,7 @@ function resolveSubjectDisplayNames(subjects) {
     const baseName = String(sub.name || '').trim() || `Môn ${idx + 1}`;
     let displayName = baseName;
     if (usedLower.has(displayName.toLowerCase())) {
-      if (sub.school_id) {
-        const schoolCandidate = `${baseName} (Trường)`;
-        displayName = !usedLower.has(schoolCandidate.toLowerCase())
-          ? schoolCandidate
-          : `${baseName} (${sub.slug || idx + 1})`;
-      } else {
-        displayName = `${baseName} (${sub.slug || idx + 1})`;
-      }
+      displayName = `${baseName} (${sub.slug || idx + 1})`;
       if (usedLower.has(displayName.toLowerCase())) {
         displayName = `${baseName} #${idx + 1}`;
       }
@@ -194,8 +172,6 @@ function applyPayloadToStudyData(payload) {
 
   const subjectConfigs = subjects.map((sub, idx) => {
     const displayName = resolvedNames.get(sub.id) || sub.name;
-    const isFrozenSeed = !sub.school_id && BASE_SUBJECT_SEEDS.has(sub.name);
-    const base = isFrozenSeed ? BASE_SUBJECT_SEEDS.get(sub.name) || {} : {};
     const dbLessons = lessonsBySubject.get(sub.id) || [];
     const publishedBySection = publishedBySubject?.get(sub.id) || buildEmptySectionBuckets();
     const totalPublished =
@@ -209,10 +185,10 @@ function applyPayloadToStudyData(payload) {
     };
 
     const cfg = {
-      ...base,
       id: sub.id,
       gradeId: sub.grade_id,
       name: displayName,
+      fullName: sub.full_name && String(sub.full_name).trim() ? String(sub.full_name).trim() : undefined,
       slug: sub.slug,
       sort: sub.sort ?? idx + 1,
       count: totalPublished,
@@ -220,13 +196,9 @@ function applyPayloadToStudyData(payload) {
       quizzes: publishedBySection['tu-luyen'].map((p) => p.title),
       summaries: publishedBySection['tai-len'].map((p) => p.title),
     };
-    // Giữ nguyên tuyệt đối bảng màu exact2d đã đóng băng cho 5 môn mặc định (Toán, Lý, Hóa, Sinh, Tin);
-    // các môn mới (môn riêng của trường / môn hệ thống mới) nhận màu tùy chỉnh từ DB nếu có
-    if (!isFrozenSeed) {
-      if (sub.color_light) cfg.color_light = sub.color_light;
-      if (sub.color_dark) cfg.color_dark = sub.color_dark;
-      if (sub.icon_key) cfg.icon_key = sub.icon_key;
-    }
+    if (sub.color_light) cfg.color_light = sub.color_light;
+    if (sub.color_dark) cfg.color_dark = sub.color_dark;
+    if (sub.visuals && typeof sub.visuals === 'object') cfg.visuals = sub.visuals;
 
     return { cfg, displayName, dbLessons, publishedBySection, teacherPosts, raw: sub };
   });
@@ -245,7 +217,9 @@ function applyPayloadToStudyData(payload) {
     });
   }
 
+  SD.__kvSubjectsLoaded = true;
   SD.setSubjects(subjectConfigs.map((x) => x.cfg));
+  window.dispatchEvent(new CustomEvent('kv:subjects-ready', { detail: { count: subjectConfigs.length } }));
 
   // Gắn metadata bài học DB & bài đăng đã duyệt lên từng môn trong StudyData.SUBJECTS
   for (const item of subjectConfigs) {
@@ -285,7 +259,29 @@ export async function loadForCurrentState(options = {}) {
     return cached;
   }
 
+  const reason = options.reason || 'auto';
   const seq = ++loadSeq;
+  activeLoadSeq = seq;
+  window.dispatchEvent(
+    new CustomEvent('kv:subjects-loading', {
+      detail: { reason, seq, gradeId, scopeKey },
+    })
+  );
+  try {
+    return await executeLoadForState(seq, sb, me, scope, gradeId, scopeKey, cacheKey);
+  } finally {
+    if (activeLoadSeq === seq) {
+      activeLoadSeq = 0;
+      window.dispatchEvent(
+        new CustomEvent('kv:subjects-load-end', {
+          detail: { reason, seq, gradeId, scopeKey },
+        })
+      );
+    }
+  }
+}
+
+async function executeLoadForState(seq, sb, me, scope, gradeId, scopeKey, cacheKey) {
   const has05b = await probeSchema05b(sb);
 
   await syncGradesFromDb(sb);
@@ -293,10 +289,10 @@ export async function loadForCurrentState(options = {}) {
   let subjectRows = [];
   let subjectQueryFailed = false;
   if (has05b) {
-    // Thử đọc cả 3 cột màu & icon của 06a (color_light, color_dark, icon_key); nếu DB chưa chạy 06a thì fallback sang 05b
+    // Đọc cột full_name, màu 2 tông và visuals AI (06k); fallback sang 05b nếu DB cũ
     const res06 = await sb
       .from('subjects')
-      .select('id, grade_id, name, slug, sort, is_hidden, school_id, color_light, color_dark, icon_key')
+      .select('id, grade_id, name, full_name, slug, sort, is_hidden, school_id, color_light, color_dark, visuals')
       .eq('grade_id', gradeId)
       .order('sort', { ascending: true });
     if (!res06.error && Array.isArray(res06.data)) {
@@ -333,7 +329,11 @@ export async function loadForCurrentState(options = {}) {
 
   if (seq !== loadSeq) return null;
   // Nếu mạng chập chờn gây lỗi truy vấn, giữ nguyên giao diện môn học hiện có thay vì xóa trắng danh sách môn
-  if (subjectQueryFailed && subjectRows.length === 0) return null;
+  if (subjectQueryFailed && subjectRows.length === 0) {
+    if (window.StudyData) window.StudyData.__kvSubjectsLoaded = true;
+    window.dispatchEvent(new CustomEvent('kv:subjects-ready', { detail: { count: 0, error: true } }));
+    return null;
+  }
 
   const visibleSubjects = filterVisibleSubjects(subjectRows, scope, me);
   const subjectIds = visibleSubjects.map((s) => s.id).filter(Boolean);
@@ -343,7 +343,7 @@ export async function loadForCurrentState(options = {}) {
   if (subjectIds.length > 0) {
     const [lessonRes, publishedRes] = await Promise.all([
       fetchLessonsForSubjects(sb, subjectIds),
-      fetchPublishedContributionsForScope(sb, subjectIds, scope, has05b),
+      fetchPublishedContributionsForScope(sb, subjectIds, scope, has05b, me),
     ]);
 
     const scopedLessons = filterLessonsForScope(lessonRes, scope);
@@ -567,11 +567,11 @@ async function fetchLessonsForSubjects(sb, subjectIds) {
   return Array.isArray(res.data) ? res.data : [];
 }
 
-async function fetchPublishedContributionsForScope(sb, subjectIds, scope, has05b) {
+async function fetchPublishedContributionsForScope(sb, subjectIds, scope, has05b, me) {
   let q = sb
     .from('contributions')
     .select(
-      'id, subject_id, lesson_id, author_id, kind, scope, school_id, class_id, published_revision_id, created_at, lessons(id, title, subject_id), profiles!contributions_author_id_fkey(display_name), revisions!revisions_contribution_id_fkey(id, title, reviewed_at)'
+      'id, subject_id, lesson_id, author_id, kind, scope, visibility, school_id, class_id, published_revision_id, created_at, lessons(id, title, subject_id), profiles!contributions_author_id_fkey(display_name), revisions!revisions_contribution_id_fkey(id, title, reviewed_at)'
     )
     .in('subject_id', subjectIds)
     .eq('state', 'active')
@@ -579,26 +579,99 @@ async function fetchPublishedContributionsForScope(sb, subjectIds, scope, has05b
     .order('created_at', { ascending: false });
 
   if (has05b) {
-    q = q.eq('visibility', 'scope').eq('scope', scope?.type || 'public');
+    q = q.eq('scope', scope?.type || 'public');
     if (scope?.type === 'school' && scope.id) q = q.eq('school_id', scope.id);
     if (scope?.type === 'class' && scope.id) q = q.eq('class_id', scope.id);
+    if (me?.id) {
+      q = q.or(`visibility.eq.scope,and(author_id.eq.${me.id},visibility.in.(unlisted,private))`);
+    } else {
+      q = q.eq('visibility', 'scope');
+    }
   }
 
-  const res = await q.range(0, 499);
+  let res = await q.range(0, 499);
+  if (res.error && isMissingSchemaError(res.error)) {
+    const fb = await sb
+      .from('contributions')
+      .select(
+        'id, subject_id, lesson_id, author_id, kind, scope, school_id, class_id, published_revision_id, created_at, lessons(id, title, subject_id), profiles!contributions_author_id_fkey(display_name), revisions!revisions_contribution_id_fkey(id, title, reviewed_at)'
+      )
+      .in('subject_id', subjectIds)
+      .eq('state', 'active')
+      .not('published_revision_id', 'is', null)
+      .order('created_at', { ascending: false })
+      .range(0, 499);
+    res = fb;
+  }
+
   if (res.error) {
     console.error('[KV_ADAPTER] Lỗi tải danh sách bài đã duyệt:', res.error);
     return [];
   }
-  return Array.isArray(res.data) ? res.data : [];
+  const rows = Array.isArray(res.data) ? res.data : [];
+  if (!rows.length) return rows;
+
+  // Nạp điểm sao trung bình & lượt đánh giá theo từng cặp (môn, loại) đang có bài công khai
+  const pairMap = new Map();
+  for (const row of rows) {
+    const subId = row?.subject_id || row?.lessons?.subject_id;
+    const kind = row?.kind;
+    if (!subId || !kind) continue;
+    if (row.visibility && row.visibility !== 'scope') continue;
+    const key = `${subId}::${kind}`;
+    if (!pairMap.has(key)) pairMap.set(key, { subjectId: subId, kind });
+  }
+
+  if (pairMap.size > 0) {
+    const pScope = has05b ? scope?.type || 'public' : null;
+    const pScopeId = has05b && scope?.type !== 'public' ? scope?.id || null : null;
+    const cardResults = await Promise.all(
+      Array.from(pairMap.values()).map(({ subjectId, kind }) =>
+        Promise.resolve(
+          sb.rpc('list_subject_contribution_cards', {
+            p_subject: subjectId,
+            p_kind: kind,
+            p_scope: pScope,
+            p_scope_id: pScopeId,
+            p_unassigned_only: false,
+          })
+        ).catch(() => ({ data: null }))
+      )
+    );
+    const statsById = new Map();
+    for (const r of cardResults) {
+      if (!r?.error && Array.isArray(r?.data)) {
+        for (const card of r.data) {
+          if (card?.contribution_id) {
+            statsById.set(card.contribution_id, {
+              rating_avg: card.rating_avg != null ? Number(card.rating_avg) : null,
+              rating_count: Number(card.rating_count || 0),
+              my_stars: card.my_stars != null ? Number(card.my_stars) : 0,
+              view_count: Number(card.view_count || 0),
+            });
+          }
+        }
+      }
+    }
+    if (statsById.size > 0) {
+      for (const row of rows) {
+        const st = statsById.get(row.id);
+        if (st) {
+          row.rating_avg = st.rating_avg;
+          row.rating_count = st.rating_count;
+          row.my_stars = st.my_stars;
+          row.view_count = st.view_count;
+        }
+      }
+    }
+  }
+
+  return rows;
 }
 
 function handleScopeChanged() {
   if (!getMe()) return;
-  const key = `${getEffectiveGrade()}::${getScopeKey(getScope())}`;
-  if (dataCache.has(key)) {
-    applyPayloadToStudyData(dataCache.get(key));
-  }
-  loadForCurrentState({ force: true });
+  loadForCurrentState({ force: true, reason: 'scope' });
 }
 
 export function getSubjectRecord(subjectName) {
@@ -606,7 +679,7 @@ export function getSubjectRecord(subjectName) {
 }
 
 export function initStudyDataAdapter() {
-  captureBaseSubjectSeeds();
+  clearDemoAssignments();
   installSectionItemsHook();
   // Nếu 3D/2D đã mount sớm (chuyển giao diện qua handoff), báo ngay để bảng chi tiết đang mở dùng hook mới
   window.dispatchEvent(new CustomEvent('knowverse:class-assignments-changed', { detail: { type: 'hook-installed' } }));
@@ -630,6 +703,7 @@ export function initStudyDataAdapter() {
     getEffectiveGrade,
     setSelectedGrade,
     invalidateDataCache,
+    isLoading: () => activeLoadSeq > 0,
     reload: () => loadForCurrentState({ force: true }),
     getSubjectRecord,
   };

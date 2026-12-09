@@ -20,7 +20,11 @@ export function resolveSubjectThemeTokens(subjectName) {
 
 export function buildSubjectBackdropCss(tokens) {
   if (!tokens) {
-    return 'radial-gradient(56% 44% at 88% 4%, rgba(29, 91, 224, 0.2), transparent 68%), linear-gradient(160deg, #04050a 0%, #0a0f20 54%, #060913 100%)';
+    return [
+      'radial-gradient(56% 44% at 88% 4%, rgba(29, 91, 224, 0.14), transparent 68%)',
+      'linear-gradient(165deg, rgba(2, 4, 9, 0.62) 0%, rgba(3, 6, 13, 0.50) 52%, rgba(2, 3, 8, 0.68) 100%)',
+      'linear-gradient(160deg, #030408 0%, #060a14 54%, #03050b 100%)',
+    ].join(', ');
   }
   const [c0, c1, c2] = Array.isArray(tokens.bg) && tokens.bg.length >= 3
     ? tokens.bg
@@ -28,9 +32,11 @@ export function buildSubjectBackdropCss(tokens) {
   const lightRgb = tokens.lightRgb || parseHexToRgbTuple(tokens.light);
   const darkRgb = tokens.darkRgb || parseHexToRgbTuple(tokens.dark);
 
+  // Giữ nguyên chuyển sắc 2 màu đặc trưng của môn học nhưng hạ độ sáng nền để đọc bài và làm đề dịu mắt hơn
   return [
-    `radial-gradient(56% 44% at 88% 4%, rgba(${darkRgb}, 0.24), transparent 68%)`,
-    `radial-gradient(50% 42% at 6% 96%, rgba(${lightRgb}, 0.14), transparent 66%)`,
+    `radial-gradient(56% 44% at 88% 4%, rgba(${darkRgb}, 0.16), transparent 68%)`,
+    `radial-gradient(50% 42% at 6% 96%, rgba(${lightRgb}, 0.10), transparent 66%)`,
+    'linear-gradient(165deg, rgba(2, 4, 9, 0.58) 0%, rgba(3, 5, 11, 0.44) 52%, rgba(2, 3, 8, 0.64) 100%)',
     `linear-gradient(160deg, ${c0} 0%, ${c1} 54%, ${c2} 100%)`,
   ].join(', ');
 }
@@ -40,7 +46,8 @@ export function buildSubjectPageVars(subjectName) {
   if (!tokens) {
     return {
       '--kv-page-bg': buildSubjectBackdropCss(null),
-      '--kv-page-surface': 'rgba(13, 18, 32, 0.78)',
+      '--kv-page-surface': 'rgba(10, 14, 24, 0.64)',
+      '--kv-page-surface-2': 'rgba(5, 8, 16, 0.76)',
       '--kv-page-border': 'rgba(255, 255, 255, 0.14)',
     };
   }
@@ -53,8 +60,8 @@ export function buildSubjectPageVars(subjectName) {
     '--btn-grad': tokens.btnGrad,
     '--on-accent': tokens.onAccent || '#060913',
     '--kv-page-bg': buildSubjectBackdropCss(tokens),
-    '--kv-page-surface': tokens.cardBg1 || 'rgba(13, 18, 32, 0.80)',
-    '--kv-page-surface-2': tokens.cardBg2 || 'rgba(7, 10, 20, 0.88)',
+    '--kv-page-surface': 'rgba(11, 15, 26, 0.62)',
+    '--kv-page-surface-2': 'rgba(6, 9, 18, 0.76)',
     '--kv-page-border': tokens.cardBorder || 'rgba(255, 255, 255, 0.16)',
   };
 }

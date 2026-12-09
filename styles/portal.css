@@ -1886,6 +1886,17 @@ html.lite-root[data-motion="fast"] #accountOverlay .kv-account-tab-btn {
 }
 
 @media (max-width: 440px) {
+  .kv-seg {
+    max-width: 100%;
+  }
+  .kv-seg-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    white-space: normal;
+    line-height: 1.25;
+    padding: 6px 8px;
+  }
   .kv-setting-row {
     padding: 12px;
     gap: 10px;

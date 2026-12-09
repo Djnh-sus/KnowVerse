@@ -133,12 +133,16 @@ export function cleanHtmlToMarkdown(input, { inline = false } = {}) {
       return plain ? `_${plain}` : '';
     });
 
-    // Giữ in đậm / in nghiêng / code ở chế độ markdown (câu hỏi & lời giải), phẳng hóa ở chế độ inline (đáp án)
+    // Giữ in đậm / in nghiêng / gạch chân / code ở chế độ markdown (câu hỏi & lời giải), phẳng hóa ở chế độ inline (đáp án)
     if (!inline) {
       s = s
         .replace(/<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, (_, inner) => {
           const t = String(inner || '').trim();
           return t ? `**${t}**` : '';
+        })
+        .replace(/<u\b[^>]*>([\s\S]*?)<\/u>/gi, (_, inner) => {
+          const t = String(inner || '').trim();
+          return t ? `++${t}++` : '';
         })
         .replace(/<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, (_, inner) => {
           const t = String(inner || '').trim();

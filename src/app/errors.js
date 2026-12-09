@@ -9,7 +9,7 @@ export const ERROR_MESSAGES = Object.freeze({
   confirmation_required: 'Hãy nhập lại mật khẩu để tiếp tục.',
   quota_total_reached: 'Bạn đã đạt số bài tối đa. Xóa bớt bài cũ để đăng thêm.',
   quota_pending_reached: 'Bạn đang có quá nhiều bài chờ duyệt. Đợi duyệt xong rồi gửi tiếp.',
-  quota_daily_reached: 'Hôm nay bạn đã gửi đủ số bài. Mai thử lại nhé.',
+  quota_daily_reached: 'Bạn đã đạt giới hạn gửi bài trong ngày. Vui lòng thử lại vào ngày mai.',
   quota_feedback_reached: 'Hôm nay bạn đã gửi đủ phản hồi.',
   quota_ai_reached: 'Hôm nay bạn đã dùng hết lượt chuyển nội dung bằng AI.',
   lesson_not_available: 'Bài học này hiện chưa nhận nội dung.',
@@ -24,10 +24,10 @@ export const ERROR_MESSAGES = Object.freeze({
   contribution_inactive: 'Bài này đã bị ẩn hoặc xóa.',
   open_revision_exists: 'Bài này đang có một bản chưa hoàn tất.',
   nothing_published: 'Bài này chưa có bản đã duyệt để chỉnh sửa.',
-  bad_validation: 'Dữ liệu bài chưa hợp lệ, hãy kiểm tra lại.',
-  bad_questions: 'Dữ liệu bài chưa hợp lệ, hãy kiểm tra lại.',
-  bad_answers: 'Dữ liệu bài chưa hợp lệ, hãy kiểm tra lại.',
-  unknown_question: 'Dữ liệu bài chưa hợp lệ, hãy kiểm tra lại.',
+  bad_validation: 'Dữ liệu bài không hợp lệ. Vui lòng kiểm tra lại.',
+  bad_questions: 'Dữ liệu bài không hợp lệ. Vui lòng kiểm tra lại.',
+  bad_answers: 'Dữ liệu bài không hợp lệ. Vui lòng kiểm tra lại.',
+  unknown_question: 'Dữ liệu bài không hợp lệ. Vui lòng kiểm tra lại.',
   too_many_questions: 'Tối đa 200 câu hỏi cho một bộ đề.',
   questions_not_allowed: 'Loại nội dung này không có câu hỏi.',
   artifact_too_large: 'File HTML quá lớn (tối đa 200.000 ký tự).',
@@ -64,7 +64,9 @@ export const ERROR_MESSAGES = Object.freeze({
   class_has_content: 'Lớp đã có bài đăng nên không thể xóa. Hãy lưu trữ lớp thay vì xóa.',
   no_question: 'Báo lỗi này không gắn với câu hỏi nào.',
   bad_color: 'Mã màu không đúng định dạng (#RRGGBB).',
-  bad_icon: 'Mã biểu tượng không hợp lệ.',
+  bad_full_name: 'Tên đầy đủ của môn học không hợp lệ (tối đa 80 ký tự).',
+  bad_visuals: 'Dữ liệu biểu tượng tự động của môn không hợp lệ.',
+  subject_limit_reached: 'Khối này đã đạt giới hạn tối đa 23 môn học.',
   admin_cannot_delete: 'Tài khoản quản trị viên không thể tự xóa theo cách này.',
 
   // Mã lỗi Edge Function confirm-action, delete-account & Vercel Function /api/convert
@@ -74,15 +76,15 @@ export const ERROR_MESSAGES = Object.freeze({
   wrong_password: 'Mật khẩu không đúng.',
   locked: 'Bạn nhập sai quá nhiều lần. Thử lại sau 15 phút.',
   bad_request: 'Yêu cầu chưa hợp lệ, hãy kiểm tra lại nội dung.',
-  unauthorized: 'Phiên đăng nhập đã hết hạn. Bạn hãy đăng nhập lại.',
+  unauthorized: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
   too_large: 'Nội dung gửi lên vượt quá giới hạn cho phép.',
-  ai_failed: 'AI chưa chuyển đổi được nội dung này. Bạn hãy thử lại hoặc soạn thủ công.',
-  ai_overloaded: 'Máy chủ AI đang quá tải tạm thời. Bạn hãy thử lại sau vài giây.',
+  ai_failed: 'Không thể chuyển đổi nội dung bằng AI. Vui lòng thử lại hoặc soạn thủ công.',
+  ai_overloaded: 'Dịch vụ AI đang quá tải. Vui lòng thử lại sau giây lát.',
   timeout: 'Xử lý quá lâu, vui lòng thử lại với đoạn ngắn hơn.',
-  server_misconfigured: 'Máy chủ chưa được cấu hình đầy đủ. Hãy báo quản trị viên.',
+  server_misconfigured: 'Hệ thống chưa được cấu hình đầy đủ. Vui lòng báo cho quản trị viên.',
   token_invalid: 'Liên kết duyệt bài không hợp lệ hoặc đã bị thay đổi.',
   token_used: 'Liên kết duyệt bài này đã được sử dụng trước đó.',
-  token_expired: 'Liên kết duyệt bài đã hết hạn (quá 7 ngày). Hãy mở mục Quản lý trên KnowVerse để duyệt.',
+  token_expired: 'Liên kết duyệt bài đã hết hạn (quá 7 ngày). Vui lòng mở mục Quản lý để xử lý.',
   already_reviewed: 'Bài đóng góp này đã được xử lý trước đó.',
 });
 
@@ -106,7 +108,7 @@ export function extractErrorCode(err) {
   return '';
 }
 
-export function translateError(err, fallback = 'Có lỗi xảy ra, thử lại sau.') {
+export function translateError(err, fallback = 'Đã xảy ra lỗi. Vui lòng thử lại sau.') {
   const code = extractErrorCode(err);
   if (code && ERROR_MESSAGES[code]) {
     return ERROR_MESSAGES[code];

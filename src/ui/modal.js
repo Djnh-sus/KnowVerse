@@ -64,7 +64,8 @@ function syncBodyOverlayState() {
   });
   const anyOpen = hasAppOpen || hasPortalOpen;
   document.body.classList.toggle('kv-modal-open', anyOpen);
-  window.KnowVerse3D?.setOverlayOpen?.(anyOpen);
+  window.KnowVerse3D?.setOverlayOpen?.(anyOpen || document.body.classList.contains('kv-shell-open'));
+  window.KV_SHELL?.refreshDockVisibility?.();
 }
 
 function ensureEscListener() {
@@ -351,8 +352,8 @@ export function openOverlay(options = {}) {
       overlay.style.pointerEvents = 'none';
       window.gsap.killTweensOf([overlay, panel]);
       if (isPage) {
-        window.gsap.to(panel, { opacity: 0, y: 12, duration: 0.18, ease: 'power2.in' });
-        window.gsap.to(overlay, { opacity: 0, duration: 0.18, ease: 'power2.in', onComplete: finish });
+        window.gsap.to(panel, { opacity: 0, duration: 0.16, ease: 'power2.out' });
+        window.gsap.to(overlay, { opacity: 0, duration: 0.18, ease: 'power2.out', onComplete: finish });
       } else {
         window.gsap.to(panel, { opacity: 0, y: 14, scale: 0.92, duration: 0.2, ease: 'power3.out' });
         window.gsap.to(overlay, { opacity: 0, duration: 0.2, ease: 'power2.out', onComplete: finish });
@@ -376,11 +377,11 @@ export function openOverlay(options = {}) {
   if (window.gsap && !prefersReducedMotion()) {
     window.gsap.killTweensOf([overlay, panel]);
     if (isPage) {
-      window.gsap.fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.22, ease: 'power2.out', clearProps: 'opacity' });
+      window.gsap.fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.2, ease: 'power2.out', clearProps: 'opacity' });
       window.gsap.fromTo(
         panel,
-        { opacity: 0, y: 16 },
-        { opacity: 1, y: 0, duration: 0.28, ease: 'power3.out', clearProps: 'transform,opacity' }
+        { opacity: 0 },
+        { opacity: 1, duration: 0.22, ease: 'power2.out', clearProps: 'opacity' }
       );
     } else {
       window.gsap.fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.22, ease: 'power2.out', clearProps: 'opacity' });

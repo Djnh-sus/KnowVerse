@@ -34,14 +34,20 @@
       'styles/scope-finder.css',
       'styles/subject-finder.css',
       'styles/subject-system.css',
+      'styles/section-card.css',
       'styles/panel.css',
       'styles/detail-modal.css',
       'styles/responsive.css',
     ],
     lite: [
       'styles/scope-finder.css',
-      'styles/lite.css',
-      'styles/lite-themes.css',
+      'styles/section-card.css',
+      'styles/lite-base.css',
+      'styles/lite-bg.css',
+      'styles/lite-header.css',
+      'styles/lite-home.css',
+      'styles/lite-subject.css',
+      'styles/lite-detail.css',
       'styles/lite-motion.css',
     ],
   };
@@ -57,6 +63,7 @@
       'js/ui/grade-core.js',
       'js/ui/scope-finder.js',
       'js/ui/subject-finder.js',
+      'js/ui/section-card.js',
       'js/ui/panel.js',
       'js/ui/detail-modal.js',
       'js/ui/subject-system.js',
@@ -65,7 +72,16 @@
     lite: [
       'js/lite/lite-icons.js',
       'js/lite/lite-theme.js',
+      'js/lite/lite-state.js',
+      'js/lite/lite-motion.js',
+      'js/lite/lite-morph-stage.js',
+      'js/lite/lite-morph-detail.js',
       'js/ui/scope-finder.js',
+      'js/ui/section-card.js',
+      'js/lite/lite-header.js',
+      'js/lite/lite-home.js',
+      'js/lite/lite-subject.js',
+      'js/lite/lite-detail.js',
       'js/lite/lite-app.js',
     ],
   };
@@ -83,6 +99,7 @@
     mode: null,
     isBooting: false,
     bootedMode: null,
+    bootReady: false,
     handoffActive: false,
     isLoggingOut: false,
   };
@@ -244,6 +261,11 @@
   function hasAuthHash() {
     const h = window.location.hash || '';
     return /(?:^#|&)(?:access_token|refresh_token|provider_token|error_code|error_description|type)=/i.test(h);
+  }
+
+  function hasLiteRouteHash() {
+    const h = window.location.hash || '';
+    return /^#\/?(?:mon=|[a-z0-9-]+\/(?:ly-thuyet|tu-luyen|cong-thuc)(?:[/?#]|$))/i.test(h);
   }
 
   function clearUrlHash() {
@@ -890,7 +912,7 @@
         closePortalModal(overlay, { immediate: true });
         window.KV_MY_POSTS.openModal();
       } else {
-        toast('Màn quản lý bài của tôi đang sẵn sàng.');
+        toast('Đang tải trình quản lý bài viết, vui lòng thử lại sau giây lát.');
       }
     });
 
@@ -899,7 +921,7 @@
         closePortalModal(overlay, { immediate: true });
         window.KV_EDITOR.openCreate({});
       } else {
-        toast('Tính năng đăng bài sắp mở.');
+        toast('Đang tải trình soạn bài, vui lòng thử lại sau giây lát.');
       }
     });
 
@@ -1038,6 +1060,12 @@
 
   function openAccountModal() {
     closeAccountMenu(true);
+    if (window.KV_SHELL?.openProfile) {
+      if (window.KV_SHELL.getActivePageId?.() !== 'profile') {
+        window.KV_SHELL.openProfile();
+      }
+      return;
+    }
     const keepBackdrop = closeOtherInfoModalsForHandoff('#accountOverlay');
     const overlay = ensureAccountOverlay();
     refreshAccountOverlay();
@@ -1098,7 +1126,7 @@
           </span>
           <div class="kv-setting-meta">
             <h3 class="kv-setting-name">Chuyển động &amp; Hiệu ứng</h3>
-            <p class="kv-setting-desc">Chọn Đầy đủ hoặc Nhanh (áp dụng cho Giao diện Nhẹ)</p>
+            <p class="kv-setting-desc">Áp dụng cho Giao diện Nhẹ</p>
           </div>
         </div>
         <div class="kv-setting-right">
@@ -1212,7 +1240,7 @@
                 </span>
                 <div class="kv-setting-meta">
                   <h3 class="kv-setting-name">Tài khoản &amp; Bảo mật</h3>
-                  <p id="kvSecurityGroupSummary" class="kv-setting-desc">Hồ sơ cá nhân, đổi mật khẩu hoặc xóa tài khoản</p>
+                  <p id="kvSecurityGroupSummary" class="kv-setting-desc">Hồ sơ, mật khẩu và bảo mật</p>
                 </div>
               </div>
               ${chevronMarkup()}
@@ -1234,7 +1262,7 @@
                   <div class="kv-setting-subrow">
                     <div class="kv-setting-submeta">
                       <h4 class="kv-setting-subname">Đổi mật khẩu</h4>
-                      <p class="kv-setting-desc">Xác nhận mật khẩu cũ hoặc gửi liên kết quên mật khẩu</p>
+                      <p class="kv-setting-desc">Cập nhật hoặc đặt lại mật khẩu đăng nhập</p>
                     </div>
                     <div class="kv-setting-right">
                       <button type="button" class="kv-row-btn is-secondary" data-setting-action="change-password">Đổi mật khẩu</button>
@@ -1244,7 +1272,7 @@
                   <div class="kv-setting-subrow">
                     <div class="kv-setting-submeta">
                       <h4 class="kv-setting-subname">Xóa tài khoản</h4>
-                      <p class="kv-setting-desc">Xóa vĩnh viễn tài khoản khỏi KnowVerse</p>
+                      <p class="kv-setting-desc">Xóa vĩnh viễn tài khoản và dữ liệu cá nhân</p>
                     </div>
                     <div class="kv-setting-right">
                       <button type="button" class="kv-row-btn is-danger" data-setting-action="delete-account">Xóa</button>
@@ -1316,7 +1344,7 @@
                 </span>
                 <div class="kv-setting-meta">
                   <h3 class="kv-setting-name">Thông báo học tập</h3>
-                  <p id="kvNotifGroupSummary" class="kv-setting-desc">Bật tắt thông báo trên web và email</p>
+                  <p id="kvNotifGroupSummary" class="kv-setting-desc">Thông báo trên web và email</p>
                 </div>
               </div>
               ${chevronMarkup()}
@@ -1328,7 +1356,7 @@
                   <div class="kv-setting-subrow">
                     <div class="kv-setting-submeta">
                       <h4 class="kv-setting-subname">Kết quả duyệt bài</h4>
-                      <p class="kv-setting-desc">Báo trên web khi bài được duyệt hoặc cần sửa lại</p>
+                      <p class="kv-setting-desc">Nhận thông báo khi bài đóng góp có kết quả duyệt</p>
                     </div>
                     <div class="kv-setting-right">
                       <button type="button" class="kv-switch" role="switch" aria-checked="true" aria-label="Bật thông báo kết quả duyệt bài" data-notif-channel="web" data-notif-key="review_result">
@@ -1340,7 +1368,7 @@
                   <div class="kv-setting-subrow">
                     <div class="kv-setting-submeta">
                       <h4 class="kv-setting-subname">Bài tập và thông báo lớp</h4>
-                      <p class="kv-setting-desc">Báo khi giáo viên giao bài hoặc đăng tin mới cho lớp</p>
+                      <p class="kv-setting-desc">Nhận thông báo khi lớp có bài tập hoặc tin mới</p>
                     </div>
                     <div class="kv-setting-right">
                       <button type="button" class="kv-switch" role="switch" aria-checked="true" aria-label="Bật thông báo bài tập lớp" data-notif-channel="web" data-notif-key="class_posts">
@@ -1352,7 +1380,7 @@
                   <div class="kv-setting-subrow">
                     <div class="kv-setting-submeta">
                       <h4 class="kv-setting-subname">Yêu cầu vào trường, lớp</h4>
-                      <p class="kv-setting-desc">Báo khi có yêu cầu tham gia hoặc kết quả duyệt</p>
+                      <p class="kv-setting-desc">Nhận thông báo về yêu cầu tham gia trường, lớp</p>
                     </div>
                     <div class="kv-setting-right">
                       <button type="button" class="kv-switch" role="switch" aria-checked="true" aria-label="Bật thông báo yêu cầu trường và lớp" data-notif-channel="web" data-notif-key="join_requests">
@@ -1364,7 +1392,7 @@
                   <div class="kv-setting-subrow">
                     <div class="kv-setting-submeta">
                       <h4 class="kv-setting-subname">Thông báo qua email</h4>
-                      <p class="kv-setting-desc">Gửi email khi có bài cần duyệt hoặc có kết quả duyệt</p>
+                      <p class="kv-setting-desc">Nhận email khi có bài cần duyệt hoặc kết quả duyệt</p>
                     </div>
                     <div class="kv-setting-right">
                       <button type="button" class="kv-switch" role="switch" aria-checked="true" aria-label="Bật thông báo qua email" data-notif-channel="email" data-notif-key="review_result">
@@ -1376,7 +1404,6 @@
                   <div class="kv-setting-subrow">
                     <div class="kv-setting-submeta">
                       <h4 class="kv-setting-subname">Hộp thư thông báo</h4>
-                      <p class="kv-setting-desc">Xem lại các thông báo bạn đã nhận</p>
                     </div>
                     <div class="kv-setting-right">
                       <button type="button" class="kv-row-btn is-secondary" data-setting-action="open-inbox">Mở hộp thư</button>
@@ -1398,7 +1425,7 @@
                 </span>
                 <div class="kv-setting-meta">
                   <h3 class="kv-setting-name">Góp ý &amp; Báo lỗi</h3>
-                  <p class="kv-setting-desc">Báo lỗi gặp phải hoặc góp ý cải thiện</p>
+                  <p class="kv-setting-desc">Gửi phản hồi hoặc theo dõi trạng thái xử lý</p>
                 </div>
               </div>
               ${chevronMarkup()}
@@ -1410,7 +1437,7 @@
                   <div class="kv-setting-subrow">
                     <div class="kv-setting-submeta">
                       <h4 class="kv-setting-subname">Gửi góp ý hoặc báo lỗi</h4>
-                      <p class="kv-setting-desc">Phản hồi được chuyển thẳng tới quản trị viên</p>
+                      <p class="kv-setting-desc">Gửi trực tiếp tới quản trị viên</p>
                     </div>
                     <div class="kv-setting-right">
                       <button type="button" class="kv-row-btn" data-setting-action="feedback-compose">Viết góp ý</button>
@@ -1420,7 +1447,7 @@
                   <div class="kv-setting-subrow">
                     <div class="kv-setting-submeta">
                       <h4 class="kv-setting-subname">Góp ý đã gửi</h4>
-                      <p class="kv-setting-desc">Xem trạng thái xử lý và phản hồi từ quản trị viên</p>
+                      <p class="kv-setting-desc">Theo dõi trạng thái và phản hồi</p>
                     </div>
                     <div class="kv-setting-right">
                       <button type="button" class="kv-row-btn is-secondary" data-setting-action="feedback-history">Xem lịch sử</button>
@@ -1476,7 +1503,7 @@
       btn.addEventListener('click', () => {
         const action = btn.dataset.settingAction;
         if (!window.KV_SETTINGS?.runAction) {
-          toast('Mục cài đặt này đang được nạp.');
+          toast('Đang tải tính năng, vui lòng thử lại sau giây lát.');
           return;
         }
         closePortalModal(overlay, { immediate: true });
@@ -1498,6 +1525,12 @@
 
   function openSettingsModal(options = {}) {
     closeAccountMenu(true);
+    if (window.KV_SHELL?.openProfile) {
+      if (window.KV_SHELL.getActivePageId?.() !== 'profile') {
+        window.KV_SHELL.openProfile();
+      }
+      return;
+    }
     const keepBackdrop = closeOtherInfoModalsForHandoff('#settingsOverlay');
     const overlay = ensureSettingsOverlay();
     collapseAllSettingGroups(overlay);
@@ -1531,7 +1564,7 @@
       <div class="kv-modal-panel kv-mode-panel">
         <div class="kv-sheet-top">
           <div>
-            <h2 id="kvSwitchTitle" class="kv-modal-title">Chọn giao diện bạn muốn dùng</h2>
+            <h2 id="kvSwitchTitle" class="kv-modal-title">Chọn giao diện hiển thị</h2>
           </div>
           <button type="button" class="kv-close-btn" data-close-switch aria-label="Đóng bảng đổi giao diện">
             ${closeIconMarkup()}
@@ -1554,7 +1587,7 @@
                 <span class="kv-mode-tag is-highlight" data-active-badge="3d" hidden>Đang dùng</span>
               </span>
             </div>
-            <p class="kv-mode-desc">Bản đồ môn học 3D quanh hố đen, hợp với máy mạnh.</p>
+            <p class="kv-mode-desc">Không gian 3D tương tác quanh hố đen, phù hợp thiết bị cấu hình cao.</p>
             <span class="kv-mode-cta" data-switch-cta="3d">Chuyển sang 3D →</span>
           </button>
 
@@ -1574,13 +1607,9 @@
                 <span class="kv-mode-tag is-highlight" data-active-badge="lite" hidden>Đang dùng</span>
               </span>
             </div>
-            <p class="kv-mode-desc">Dạng thẻ 2D nhẹ, mượt trên điện thoại và máy yếu.</p>
+            <p class="kv-mode-desc">Giao diện 2D gọn nhẹ, tối ưu cho điện thoại và thiết bị cấu hình thấp.</p>
             <span class="kv-mode-cta" data-switch-cta="lite">Chuyển sang Nhẹ →</span>
           </button>
-        </div>
-
-        <div class="kv-mode-foot">
-          <button type="button" id="kvBackToSettingsBtn" class="kv-link-btn">← Quay lại Cài đặt</button>
         </div>
       </div>
     `;
@@ -1591,10 +1620,6 @@
       if (e.target === overlay || e.target.closest('[data-close-switch]')) {
         closePortalModal(overlay);
       }
-    });
-
-    overlay.querySelector('#kvBackToSettingsBtn')?.addEventListener('click', () => {
-      openSettingsModal({ expandDisplay: true });
     });
 
     overlay.querySelectorAll('[data-switch-mode]').forEach((btn) => {
@@ -1699,10 +1724,31 @@
     const me = $('#me');
     const letterEl = $('#avatarLetter');
     const whoEl = $('#who');
-    if (letterEl) letterEl.textContent = (user.name || 'B')[0].toUpperCase();
-    if (whoEl) whoEl.textContent = user.name || 'Bạn';
+    const metaEl = $('#whoMeta');
+    const providerEl = $('#whoProvider');
+    const displayName = user?.name || 'Bạn';
+    const email = (user?.email || '').trim();
+    const provider = String(user?.provider || '').toLowerCase();
+
+    if (letterEl) letterEl.textContent = displayName[0].toUpperCase();
+    if (whoEl) whoEl.textContent = displayName;
+    if (metaEl) {
+      metaEl.textContent = email;
+      metaEl.hidden = !email;
+    }
+    if (providerEl) {
+      const providerLabel =
+        provider === 'google'
+          ? 'Tài khoản Google'
+          : email
+            ? 'Tài khoản Email'
+            : '';
+      providerEl.textContent = providerLabel;
+      providerEl.hidden = !providerLabel;
+    }
     if (me) me.hidden = false;
     window.KV_PROFILE?.syncOuterTopAvatar?.();
+    window.KV_SHELL?.refreshDockVisibility?.();
   }
 
   function bindAccountControls() {
@@ -1782,7 +1828,7 @@
                 <h3 class="kv-mode-name">Không gian 3D (Hố đen)</h3>
               </div>
             </div>
-            <p class="kv-mode-desc">Bản đồ môn học 3D quanh hố đen, hợp với máy mạnh.</p>
+            <p class="kv-mode-desc">Không gian 3D tương tác quanh hố đen, phù hợp thiết bị cấu hình cao.</p>
             <span class="kv-mode-cta">Vào giao diện 3D →</span>
           </button>
 
@@ -1799,7 +1845,7 @@
                 <h3 class="kv-mode-name">Giao diện Nhẹ (2D)</h3>
               </div>
             </div>
-            <p class="kv-mode-desc">Dạng thẻ 2D nhẹ, mượt trên điện thoại và máy yếu.</p>
+            <p class="kv-mode-desc">Giao diện 2D gọn nhẹ, tối ưu cho điện thoại và thiết bị cấu hình thấp.</p>
             <span class="kv-mode-cta">Vào Giao diện Nhẹ →</span>
           </button>
         </div>
@@ -1866,14 +1912,64 @@
     document.body.classList.add('choosing-mode');
     syncMotionSegGroups();
     overlay.hidden = false;
+    window.KV_SHELL?.refreshDockVisibility?.();
     animateModalOpen(overlay);
     endBoot();
+  }
+
+  function waitForSubjectsReady(timeoutMs = 4500, reason = '') {
+    if (IS_FILE_PROTOCOL || window.StudyData?.__kvSubjectsLoaded) {
+      return Promise.resolve();
+    }
+    if (!window.KV_SB && reason !== 'switch') {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let pollId = 0;
+      let timerId = 0;
+      let fallbackReloadId = 0;
+
+      function done() {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timerId);
+        clearTimeout(fallbackReloadId);
+        clearInterval(pollId);
+        window.removeEventListener('kv:subjects-ready', done);
+        resolve();
+      }
+
+      window.addEventListener('kv:subjects-ready', done, { once: true });
+      timerId = setTimeout(done, timeoutMs);
+
+      pollId = setInterval(() => {
+        if (window.StudyData?.__kvSubjectsLoaded) {
+          done();
+        }
+      }, 60);
+
+      // Không gọi KV_ADAPTER.reload() ngay lập tức vì initStudyDataAdapter đang tải (gọi đè sẽ hủy loadSeq).
+      // Chỉ kích dự phòng 1 lần nếu sau 1.5s vẫn chưa thấy cờ __kvSubjectsLoaded.
+      fallbackReloadId = setTimeout(() => {
+        if (settled || window.StudyData?.__kvSubjectsLoaded) return;
+        if (window.KV_ADAPTER?.isLoading?.()) return;
+        if (window.KV_ADAPTER?.reload) {
+          Promise.resolve(window.KV_ADAPTER.reload())
+            .then(() => {
+              if (window.StudyData?.__kvSubjectsLoaded) done();
+            })
+            .catch(() => done());
+        }
+      }, 1500);
+    });
   }
 
   // ---------- Khởi chạy chế độ đã chọn (3D hoặc Nhẹ) ----------
   async function bootMode(mode, user, options = {}) {
     if (!isValidMode(mode) || !user || state.isBooting) return;
     state.isBooting = true;
+    state.bootReady = false;
     state.mode = mode;
     state.user = user;
     syncDocumentMotionAttr();
@@ -1927,7 +2023,13 @@
       syncTopAccount(user);
       syncSettingsDisplayUI();
       window.KV_SCOPE?.syncScopeToMountedMode?.();
-      window.KV_ADAPTER?.reload?.();
+
+      // Chờ tải xong danh sách môn từ DB trước khi ẩn màn chờ #kvBoot để tránh giật khung trống
+      await waitForSubjectsReady(4500, options.reason || '');
+
+      if (mode === 'lite' && deferLiteIntro && window.LiteApp?.prepareHomeIntro) {
+        window.LiteApp.prepareHomeIntro();
+      }
 
       if (options.settleMs > 0) {
         await waitMs(options.settleMs);
@@ -1935,6 +2037,8 @@
 
       afterPaint(() => {
         endBoot(() => {
+          state.bootReady = true;
+          window.dispatchEvent(new CustomEvent('kv:portal-ready', { detail: { mode } }));
           if (deferLiteIntro && window.LiteApp && typeof window.LiteApp.playHomeIntroBounce === 'function') {
             window.LiteApp.playHomeIntroBounce();
           }
@@ -1966,9 +2070,32 @@
       }
       document.body.classList.remove('locked');
       document.body.classList.add('choosing-mode');
-      endBoot();
+      const savedMode = getSavedMode();
+      const willAutoBoot = Boolean(savedMode && (!ALWAYS_ASK_MODE_ON_LOGIN || isModeChosenFor(user)));
 
-      if (window.KV_ONBOARDING?.beforeModeSelect) {
+      if (!willAutoBoot) {
+        endBoot();
+        if (window.KV_ONBOARDING?.beforeModeSelect) {
+          try {
+            await window.KV_ONBOARDING.beforeModeSelect(user);
+          } catch (err) {
+            console.error('[KV_PORTAL] onboarding error:', err);
+          }
+        }
+        showModePicker(user);
+        return;
+      }
+
+      let needsOnboardingCheck = false;
+      if (window.KV_ONBOARDING?.beforeModeSelect && user?.id && !user.schoolId) {
+        try {
+          needsOnboardingCheck = window.localStorage.getItem(`knowverse_school_prompt_done_${user.id}`) !== '1';
+        } catch {
+          needsOnboardingCheck = true;
+        }
+      }
+      if (needsOnboardingCheck) {
+        endBoot();
         try {
           await window.KV_ONBOARDING.beforeModeSelect(user);
         } catch (err) {
@@ -1976,13 +2103,10 @@
         }
       }
 
-      const savedMode = getSavedMode();
-      // Hỏi giao diện 1 lần sau mỗi lượt đăng nhập; tải lại / vào lại web khi còn phiên thì vào thẳng giao diện đã lưu (không hiện Toast)
-      if (savedMode && (!ALWAYS_ASK_MODE_ON_LOGIN || isModeChosenFor(user))) {
-        bootMode(savedMode, user, { showToast: false, reason: 'auto' });
-      } else {
-        showModePicker(user);
+      if (!isBootVeilOn()) {
+        await showVeil();
       }
+      bootMode(savedMode, user, { showToast: false, reason: 'auto' });
     };
 
     if (loginEl && !loginEl.hidden && window.gsap && !isBootVeilOn()) {
@@ -1999,6 +2123,7 @@
   }
 
   function showLoginStep() {
+    state.bootReady = false;
     delete document.documentElement.dataset.motion;
     document.body.classList.remove('choosing-mode', 'booting-3d', 'kv-modal-open');
     document.body.classList.add('locked');
@@ -2074,6 +2199,12 @@
     }
     state.user = null;
     state.mode = null;
+    state.bootReady = false;
+    try {
+      window.sessionStorage.removeItem('kv_pending_deep_route_v1');
+    } catch {
+      // Bỏ qua
+    }
     clearUrlHash();
     window.location.reload();
   }
@@ -2096,13 +2227,21 @@
     }
 
     // Luôn bắt đầu sạch ở màn hình đăng nhập 1 màu (giữ nguyên hash nếu là callback xác thực Supabase hoặc đang mở deep route)
-    if (!hasAuthHash() && !window.__kvInitialRoute && !window.__kvPendingDeepRoute) clearUrlHash();
+    let hasStoredDeep = false;
+    try {
+      hasStoredDeep = Boolean(window.sessionStorage.getItem('kv_pending_deep_route_v1'));
+    } catch {
+      hasStoredDeep = false;
+    }
+    if (!hasAuthHash() && !hasLiteRouteHash() && !window.__kvInitialRoute && !window.__kvPendingDeepRoute && !hasStoredDeep) {
+      clearUrlHash();
+    }
     document.body.className = 'locked';
 
     if (IS_FILE_PROTOCOL) {
       endBoot(); // chạy cục bộ không có bước khôi phục phiên
       // Dự phòng đăng nhập mẫu khi người dùng mở trực tiếp bằng file:/// (trình duyệt chặn ES module)
-      toast('Chế độ cục bộ (file://): dùng đăng nhập mẫu', { duration: 3200 });
+      toast('Đang chạy chế độ ngoại tuyến (dữ liệu mẫu).', { duration: 3200 });
       const emailEl = $('#email');
       const passEl = $('#pass');
       const emailErr = $('[data-err="email"]');

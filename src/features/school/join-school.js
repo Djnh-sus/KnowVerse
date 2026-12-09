@@ -52,7 +52,7 @@ export function openJoinDialog(initialTab = 'school', options = {}) {
   const modal = openOverlay({
     id: 'kvJoinOrgOverlay',
     title: isOnboarding ? 'Chọn hình thức tham gia' : 'Trường & Lớp học',
-    subtitle: isOnboarding ? '' : 'Xem và tham gia trường học hoặc lớp học của bạn',
+    subtitle: '',
     size: isOnboarding ? 'medium' : 'narrow',
     closeOnBackdrop: !isOnboarding,
     onClose: () => {
@@ -259,7 +259,7 @@ export function openJoinDialog(initialTab = 'school', options = {}) {
           content.appendChild(
             renderStateBox(
               'empty',
-              'Tính năng Trường học hiện chưa mở trên máy chủ. Bạn vẫn có thể học bình thường ở Cộng đồng.'
+              'Tính năng Trường học hiện chưa khả dụng. Bạn vẫn có thể học tại phạm vi Cộng đồng.'
             )
           );
           return;
@@ -350,7 +350,6 @@ export function openJoinDialog(initialTab = 'school', options = {}) {
             'div',
             { className: 'kv-app-card' },
             h('h3', { className: 'kv-app-card-title' }, 'Cách 1: Nhập mã mời trường'),
-            h('p', { className: 'kv-app-desc' }, 'Nhập mã 8 ký tự do giáo viên quản lý trường cung cấp để vào thẳng.'),
             h('div', { className: 'kv-inline-form', style: { marginTop: '10px' } }, codeInput, codeBtn)
           )
         );
@@ -447,7 +446,7 @@ export function openJoinDialog(initialTab = 'school', options = {}) {
           h(
             'p',
             { className: 'kv-app-meta' },
-            'Cách 3: Bạn cũng có thể gửi email hoặc tên hiển thị cho giáo viên quản lý trường / giáo viên chủ nhiệm để được thêm trực tiếp.'
+            'Hoặc gửi email / tên hiển thị cho quản lý trường để được thêm trực tiếp.'
           )
         );
       }
@@ -590,7 +589,6 @@ export function openJoinDialog(initialTab = 'school', options = {}) {
               'div',
               { className: 'kv-app-card' },
               h('h3', { className: 'kv-app-card-title' }, 'Cách 1: Nhập mã mời lớp'),
-              h('p', { className: 'kv-app-desc' }, 'Nhập mã mời từ giáo viên quản lý lớp để vào thẳng lớp và trường.'),
               h('div', { className: 'kv-inline-form', style: { marginTop: '10px' } }, codeInput, joinBtn)
             )
           );
@@ -694,7 +692,7 @@ export function openJoinDialog(initialTab = 'school', options = {}) {
                   h(
                     'p',
                     { className: 'kv-app-desc' },
-                    'Để tìm lớp và gửi yêu cầu, hãy tham gia trường ở mục "Trường học" trước (hoặc dùng mã mời lớp ở Cách 1 để vào thẳng).'
+                    'Tham gia trường ở mục Trường học để tìm lớp, hoặc nhập mã mời lớp ở trên để vào thẳng.'
                   ),
                   h(
                     'div',
@@ -718,7 +716,7 @@ export function openJoinDialog(initialTab = 'school', options = {}) {
             h(
               'p',
               { className: 'kv-app-meta' },
-              'Bạn cũng có thể gửi email hoặc tên hiển thị cho giáo viên quản lý lớp để được thêm trực tiếp.'
+              'Hoặc gửi email / tên hiển thị cho giáo viên quản lý lớp để được thêm trực tiếp.'
             )
           );
         });

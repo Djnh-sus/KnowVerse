@@ -3,7 +3,6 @@ import { getMe, onMeChange } from '../app/session.js';
 import {
   h,
   clearEl,
-  iconShield,
   iconClass,
   iconInbox,
   iconSchool,
@@ -12,10 +11,10 @@ import {
   iconMenu,
   iconSearch,
 } from './dom.js';
-import { openOverlay, closeAllOverlays, attachScopedLenis, prefersReducedMotion } from './modal.js';
+import { closeAllOverlays, attachScopedLenis, prefersReducedMotion } from './modal.js';
+import { openShellPage, iconShellBackChevron } from './shell/full-page.js';
 
 const sectionRenderers = new Map();
-let activeModal = null;
 let pendingReviewCount = 0;
 
 export function registerManageTab(key, renderer) {
@@ -26,12 +25,21 @@ export function registerManageTab(key, renderer) {
 
 export function setReviewBadgeCount(count) {
   pendingReviewCount = Math.max(0, Number(count) || 0);
-  syncMenuEntries(getMe());
+  window.KV_SHELL?.setManageBadge?.(pendingReviewCount);
   const rowBadge = document.querySelector('#kvManageReviewBadge');
   if (rowBadge) {
     rowBadge.textContent = pendingReviewCount > 99 ? '99+' : String(pendingReviewCount);
     rowBadge.hidden = pendingReviewCount === 0;
   }
+}
+
+/**
+ * Trả về số lượng phân khu quản lý người dùng hiện có quyền truy cập.
+ * @param {object|null} me
+ * @returns {number}
+ */
+export function getManageSectionCount(me) {
+  return getAvailableSections(me).length;
 }
 
 function getAvailableSections(me) {
@@ -41,7 +49,7 @@ function getAvailableSections(me) {
     items.push({
       key: 'review',
       label: 'Duyệt bài',
-      desc: 'Xem và duyệt các bài được giao hoặc thuộc phạm vi bạn quản lý',
+      desc: 'Kiểm duyệt bài đóng góp thuộc phạm vi phụ trách',
       icon: iconInbox,
       primary: true,
       hasBadge: true,
@@ -57,8 +65,8 @@ function getAvailableSections(me) {
       key: 'classes',
       label: 'Lớp của tôi',
       desc: classNames.length
-        ? `Lớp quản lý: ${classNames.slice(0, 4).join(', ')}${classNames.length > 4 ? ` (+${classNames.length - 4})` : ''}`
-        : 'Bài tập, môn của lớp, học sinh và thống kê',
+        ? `Lớp phụ trách: ${classNames.slice(0, 4).join(', ')}${classNames.length > 4 ? ` (+${classNames.length - 4})` : ''}`
+        : 'Bài tập, môn học, học sinh và thống kê lớp',
       icon: iconClass,
     });
   }
@@ -71,11 +79,11 @@ function getAvailableSections(me) {
       label: isSchoolMgr ? 'Quản lý trường' : 'Quản lý môn trường',
       desc: isSchoolMgr
         ? me.schoolName
-          ? `${me.schoolName} · thành viên, giáo viên, lớp, môn riêng và thống kê`
-          : 'Thành viên, giáo viên, lớp học, môn riêng và thống kê'
+          ? `${me.schoolName} · Thành viên, lớp, môn và thống kê`
+          : 'Thành viên, giáo viên, lớp, môn và thống kê'
         : me.schoolName
-          ? `${me.schoolName} · duyệt bài, bài đăng, thống kê môn và báo lỗi`
-          : 'Duyệt bài, quản lý bài đăng, thống kê môn và xử lý báo lỗi',
+          ? `${me.schoolName} · Duyệt bài, bài đăng và thống kê môn`
+          : 'Duyệt bài, bài đăng, thống kê môn và báo lỗi',
       icon: iconSchool,
     });
   }
@@ -84,7 +92,7 @@ function getAvailableSections(me) {
     items.push({
       key: 'admin',
       label: 'Quản trị hệ thống',
-      desc: 'Người dùng, trường học, môn chung, bài đã đăng, hạn mức và báo lỗi',
+      desc: 'Người dùng, trường học, môn học, bài đăng và báo lỗi',
       icon: iconSliders,
     });
   }
@@ -120,17 +128,6 @@ function buildManageRoleBadges(me) {
   const stNames = [...new Set(managedCls.filter((c) => c.my_role === 'subject_teacher').map((c) => c.name).filter(Boolean))];
   stNames.forEach((n) => out.push({ kind: 'class_subject', label: `GV bộ môn · Lớp ${n}` }));
   return out;
-}
-
-function animateBodySwap(targetEl, direction = 'in') {
-  if (!targetEl || !window.gsap || prefersReducedMotion()) return;
-  const startY = direction === 'back' || direction === 'up' ? -8 : 8;
-  window.gsap.killTweensOf(targetEl);
-  window.gsap.fromTo(
-    targetEl,
-    { autoAlpha: 0, y: startY },
-    { autoAlpha: 1, y: 0, duration: 0.22, ease: 'power3.out', overwrite: 'auto', clearProps: 'transform,opacity,visibility' }
-  );
 }
 
 function moveNavThumb(listEl, thumbEl, activeBtn, animate = true) {
@@ -226,16 +223,33 @@ export function createManageWorkspace(
     iconSearch()
   );
 
-  const mobileCloseBtn = h(
-    'button',
-    {
-      type: 'button',
-      className: 'kv-close-btn kv-mws-close',
-      'aria-label': 'Quay lại Quản lý',
-      onClick: () => onClose?.(),
-    },
-    iconClose()
-  );
+  const inShellManage = Boolean(container?.classList?.contains('kv-shell-manage-wrap'));
+  const showBackPill = inShellManage && container?.dataset?.canGoBack === '1';
+  const hideCloseBtn = inShellManage && !showBackPill;
+
+  const mobileCloseBtn = showBackPill
+    ? h(
+        'button',
+        {
+          type: 'button',
+          className: 'kv-mws-back-pill is-mobile',
+          'aria-label': 'Quay về Quản lý',
+          onClick: () => onClose?.(),
+        },
+        h('span', { className: 'kv-shell-back-icon', 'aria-hidden': 'true' }, iconShellBackChevron()),
+        h('span', null, 'Quay về')
+      )
+    : h(
+        'button',
+        {
+          type: 'button',
+          className: 'kv-close-btn kv-mws-close',
+          'aria-label': 'Quay lại Quản lý',
+          hidden: hideCloseBtn,
+          onClick: () => onClose?.(),
+        },
+        iconClose()
+      );
 
   const mobileBar = h(
     'div',
@@ -270,16 +284,29 @@ export function createManageWorkspace(
   const searchWrap = h('div', { className: 'kv-mws-search-wrap', hidden: true }, iconSearch(), searchInput);
   const topbar = h('div', { className: 'kv-mws-topbar' }, topHeadRow, searchWrap);
 
-  const desktopCloseBtn = h(
-    'button',
-    {
-      type: 'button',
-      className: 'kv-close-btn kv-mws-close kv-mws-desktop-close',
-      'aria-label': 'Quay lại Quản lý',
-      onClick: () => onClose?.(),
-    },
-    iconClose()
-  );
+  const desktopCloseBtn = showBackPill
+    ? h(
+        'button',
+        {
+          type: 'button',
+          className: 'kv-mws-back-pill kv-mws-desktop-close',
+          'aria-label': 'Quay về Quản lý',
+          onClick: () => onClose?.(),
+        },
+        h('span', { className: 'kv-shell-back-icon', 'aria-hidden': 'true' }, iconShellBackChevron()),
+        h('span', null, 'Quay về')
+      )
+    : h(
+        'button',
+        {
+          type: 'button',
+          className: 'kv-close-btn kv-mws-close kv-mws-desktop-close',
+          'aria-label': 'Quay lại Quản lý',
+          hidden: hideCloseBtn,
+          onClick: () => onClose?.(),
+        },
+        iconClose()
+      );
 
   const topRow = h('div', { className: 'kv-mws-top-row' }, topbar, desktopCloseBtn);
 
@@ -592,292 +619,199 @@ function renderPlaceholderSection(container, section, me) {
   );
 }
 
-export function openManageHub(initialSection = null) {
-  let currentMe = getMe();
-  if (!currentMe) return;
-  let sections = getAvailableSections(currentMe);
-  if (!sections.length) return;
+/**
+ * Dựng một phân khu Quản lý cụ thể vào khung toàn màn hình, giữ nguyên 100% bố cục .kv-mws cũ bên trong.
+ * @param {HTMLElement} hostEl
+ * @param {object} sec
+ * @param {object} ctx
+ * @param {{ canGoBack: boolean, openSection: (key: string) => void }} opts
+ */
+function mountManageSection(hostEl, sec, ctx, { canGoBack, openSection }) {
+  clearEl(hostEl);
+  const currentMe = getMe();
+  if (!currentMe || !sec) return;
 
-  if (activeModal) {
-    activeModal.close(true);
-    activeModal = null;
+  const wrap = h('div', {
+    className: `kv-shell-manage-wrap${canGoBack ? ' is-subview' : ''}`,
+    dataset: { canGoBack: canGoBack ? '1' : '0' },
+  });
+  hostEl.appendChild(wrap);
+
+  const renderer = sectionRenderers.get(sec.key);
+  if (renderer) {
+    const maybeCleanup = renderer(wrap, {
+      me: currentMe,
+      modal: ctx.modal,
+      goBack: canGoBack ? () => ctx.popSubView() : () => ctx.closePage(),
+      openSection,
+    });
+    if (typeof maybeCleanup === 'function') {
+      ctx.onCleanup(maybeCleanup);
+    }
+    return;
   }
 
-  let currentView = 'home';
-  let activeCleanup = null;
-  let activeLenis = null;
-  let offMe = null;
+  const card = h('div', { className: 'kv-shell-card' });
+  wrap.appendChild(card);
+  renderPlaceholderSection(card, sec, currentMe);
+}
 
-  activeModal = openOverlay({
-    id: 'kvManageOverlay',
-    title: 'Quản lý',
-    subtitle: '',
-    size: 'narrow',
-    onClose: () => {
-      try {
-        offMe?.();
-      } catch {
-        // Bỏ qua
-      }
-      offMe = null;
-      try {
-        activeLenis?.destroy?.();
-      } catch {
-        // Bỏ qua
-      }
-      activeLenis = null;
-      try {
-        activeCleanup?.();
-      } catch (err) {
-        console.error('[KV_MANAGE] cleanup error:', err);
-      }
-      activeCleanup = null;
-      activeModal = null;
-    },
-    renderBody(body, modal) {
-      function teardownView() {
-        if (activeLenis) {
-          activeLenis.destroy();
-          activeLenis = null;
-        }
-        if (activeCleanup) {
-          try {
-            activeCleanup();
-          } catch (err) {
-            console.error('[KV_MANAGE] section cleanup error:', err);
+/**
+ * Dựng màn chọn cấp quản lý khi người dùng có từ 2 phân khu quản lý trở lên.
+ * @param {HTMLElement} hostEl
+ * @param {object} me
+ * @param {Array<object>} sections
+ * @param {(key: string) => void} openSection
+ */
+function renderManageSelectorView(hostEl, me, sections, openSection) {
+  clearEl(hostEl);
+
+  const badges = buildManageRoleBadges(me);
+  const roleBar = badges.length
+    ? h(
+        'div',
+        { className: 'kv-pill-row kv-manage-roles' },
+        badges.map((b) =>
+          h('span', { className: 'kv-role-chip', dataset: { roleKind: b.kind || '' } }, b.label)
+        )
+      )
+    : null;
+
+  const list = h('div', { className: 'kv-setting-list' });
+  for (const sec of sections) {
+    const badgeEl = sec.hasBadge
+      ? h(
+          'span',
+          {
+            id: 'kvManageReviewBadge',
+            className: 'kv-app-badge',
+            hidden: pendingReviewCount === 0,
+          },
+          pendingReviewCount > 99 ? '99+' : String(pendingReviewCount)
+        )
+      : null;
+
+    const openBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'kv-row-btn',
+        onClick: (e) => {
+          e.stopPropagation();
+          openSection(sec.key);
+        },
+      },
+      'Mở'
+    );
+
+    const row = h(
+      'div',
+      {
+        className: `kv-setting-row kv-manage-row${sec.primary ? ' is-primary-row' : ''}`,
+        role: 'button',
+        tabindex: '0',
+        onClick: () => openSection(sec.key),
+        onKeydown: (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openSection(sec.key);
           }
-          activeCleanup = null;
-        }
-      }
+        },
+      },
+      h(
+        'div',
+        { className: 'kv-setting-left' },
+        h('span', { className: 'kv-setting-icon', 'aria-hidden': 'true' }, sec.icon()),
+        h(
+          'div',
+          { className: 'kv-setting-meta' },
+          h('h3', { className: 'kv-setting-name' }, sec.label),
+          h('p', { className: 'kv-setting-desc' }, sec.desc)
+        )
+      ),
+      h('div', { className: 'kv-setting-right' }, badgeEl, openBtn)
+    );
+    list.appendChild(row);
+  }
 
-      // Khi đang ở phân khu con: bấm X, Esc hoặc nền ngoài quay về màn chính Quản lý
-      modal.setBeforeClose(() => {
-        if (currentView !== 'home') {
-          showMenuHome(true);
-          return false;
-        }
-        return true;
-      });
+  hostEl.append(h('section', { className: 'kv-shell-card kv-app-stack' }, roleBar, list));
+}
 
-      function showMenuHome(animate = false) {
-        teardownView();
-        currentMe = getMe() || currentMe;
-        sections = getAvailableSections(currentMe);
-        if (!sections.length) {
-          modal.close(true);
+/**
+ * Mở khu vực Quản lý dạng toàn màn hình:
+ * - Nếu chỉ có 1 cấp quản lý duy nhất (hoặc truyền sẵn initialSection): vào thẳng khu quản lý đó.
+ * - Nếu có từ 2 cấp trở lên: hiện danh sách cấp quản lý, bấm chọn mở trang con kèm nút Quay về.
+ * @param {string|null} [initialSection]
+ */
+export function openManageHub(initialSection = null) {
+  const me = getMe();
+  if (!me) return;
+  const sections = getAvailableSections(me);
+  if (!sections.length) return;
+
+  const directSection =
+    (initialSection && sections.find((s) => s.key === initialSection)) ||
+    (sections.length === 1 ? sections[0] : null);
+
+  openShellPage({
+    id: 'manage',
+    dockKey: 'manage',
+    title: directSection ? directSection.label : 'Quản lý',
+    showTitle: !directSection,
+    loadLabel: 'Đang tải khu vực quản lý...',
+    render(pageCtx) {
+      const openSection = (key) => {
+        const latestSections = getAvailableSections(getMe() || me);
+        const target = latestSections.find((s) => s.key === key);
+        if (!target) return;
+
+        if (latestSections.length === 1) {
+          mountManageSection(pageCtx.host, target, pageCtx, { canGoBack: false, openSection });
           return;
         }
-        currentView = 'home';
-        modal.panel.classList.remove('is-mws-mode');
-        modal.setSize('narrow');
-        modal.setTitle('Quản lý', '');
-        modal.setCloseLabel('Đóng bảng quản lý');
-        clearEl(body);
 
-        const badges = buildManageRoleBadges(currentMe);
-        const roleBar = badges.length
-          ? h(
-              'div',
-              { className: 'kv-pill-row kv-manage-roles' },
-              badges.map((b) =>
-                h('span', { className: 'kv-role-chip', dataset: { roleKind: b.kind || '' } }, b.label)
-              )
-            )
-          : null;
+        pageCtx.pushSubView({
+          title: target.label,
+          hideHeader: true,
+          backLabel: 'Quay về',
+          loadLabel: `Đang tải ${target.label.toLowerCase()}...`,
+          render(subCtx) {
+            mountManageSection(subCtx.host, target, subCtx, { canGoBack: true, openSection });
+          },
+        });
+      };
 
-        const list = h('div', { className: 'kv-setting-list' });
-
-        for (const sec of sections) {
-          const badgeEl = sec.hasBadge
-            ? h(
-                'span',
-                {
-                  id: 'kvManageReviewBadge',
-                  className: 'kv-app-badge',
-                  hidden: pendingReviewCount === 0,
-                },
-                pendingReviewCount > 99 ? '99+' : String(pendingReviewCount)
-              )
-            : null;
-
-          const openBtn = h(
-            'button',
-            {
-              type: 'button',
-              className: 'kv-row-btn',
-              onClick: (e) => {
-                e.stopPropagation();
-                openSection(sec.key);
-              },
-            },
-            'Mở'
-          );
-
-          const row = h(
-            'div',
-            {
-              className: `kv-setting-row kv-manage-row${sec.primary ? ' is-primary-row' : ''}`,
-              role: 'button',
-              tabindex: '0',
-              onClick: () => openSection(sec.key),
-              onKeydown: (e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  openSection(sec.key);
-                }
-              },
-            },
-            h(
-              'div',
-              { className: 'kv-setting-left' },
-              h('span', { className: 'kv-setting-icon', 'aria-hidden': 'true' }, sec.icon()),
-              h(
-                'div',
-                { className: 'kv-setting-meta' },
-                h('h3', { className: 'kv-setting-name' }, sec.label),
-                h('p', { className: 'kv-setting-desc' }, sec.desc)
-              )
-            ),
-            h('div', { className: 'kv-setting-right' }, badgeEl, openBtn)
-          );
-
-          list.appendChild(row);
-        }
-
-        const homeSurface = h('div', { className: 'kv-manage-home-surface' }, roleBar, list);
-        const homeScroll = h('div', { className: 'kv-manage-scroll', 'data-lenis-prevent': '' }, homeSurface);
-        body.appendChild(homeScroll);
-        activeLenis = attachScopedLenis(homeScroll, homeSurface);
-        if (animate) animateBodySwap(homeSurface, 'back');
+      if (directSection) {
+        mountManageSection(pageCtx.host, directSection, pageCtx, { canGoBack: false, openSection });
+        return;
       }
 
-      function openSection(key) {
-        const sec = sections.find((s) => s.key === key);
-        if (!sec) return showMenuHome(false);
-        teardownView();
-        currentView = sec.key;
-        modal.setSize('detail');
-        modal.panel.classList.add('is-mws-mode');
-        modal.setTitle(sec.label, sec.desc);
-        modal.setCloseLabel('Quay lại Quản lý');
-        clearEl(body);
-
-        const renderer = sectionRenderers.get(sec.key);
-        if (renderer) {
-          const maybeCleanup = renderer(body, { me: currentMe, modal, goBack: () => showMenuHome(true), openSection });
-          if (typeof maybeCleanup === 'function') {
-            activeCleanup = maybeCleanup;
-          }
-          // Phòng hờ trường hợp renderer trả sớm state lỗi mà chưa dựng khung .kv-mws
-          if (!body.querySelector('.kv-mws')) {
-            modal.panel.classList.remove('is-mws-mode');
-          }
-          animateBodySwap(body.firstElementChild || body, 'in');
-        } else {
-          modal.panel.classList.remove('is-mws-mode');
-          const stage = h('div', { className: 'kv-manage-stage' });
-          const scrollWrap = h('div', { className: 'kv-manage-scroll', 'data-lenis-prevent': '' });
-          const contentHost = h('div', { className: 'kv-manage-detail-host' });
-          scrollWrap.appendChild(contentHost);
-          stage.appendChild(scrollWrap);
-          body.appendChild(stage);
-          renderPlaceholderSection(contentHost, sec, currentMe);
-          activeLenis = attachScopedLenis(scrollWrap, contentHost);
-          animateBodySwap(stage, 'in');
+      renderManageSelectorView(pageCtx.host, me, sections, openSection);
+      const offMe = onMeChange((nextMe) => {
+        if (!nextMe || !pageCtx.host.isConnected) return;
+        const nextSections = getAvailableSections(nextMe);
+        if (!nextSections.length) {
+          pageCtx.closePage();
+          return;
         }
-      }
-
-      offMe = onMeChange((nextMe) => {
-        if (!nextMe) return;
-        currentMe = nextMe;
-        sections = getAvailableSections(currentMe);
-        if (currentView === 'home') {
-          showMenuHome(false);
-        }
+        renderManageSelectorView(pageCtx.host, nextMe, nextSections, openSection);
       });
-
-      if (initialSection && sections.some((s) => s.key === initialSection)) {
-        openSection(initialSection);
-      } else {
-        showMenuHome(false);
-      }
+      pageCtx.onCleanup(offMe);
     },
   });
 }
 
-function ensureMenuButtons() {
-  const list = document.querySelector('#menu .kv-menu-list');
-  const settingsBtn = document.querySelector('#openSettings');
-  if (!list || !settingsBtn) return null;
-
-  document.querySelector('#kvOpenMyClasses')?.remove();
-
-  let manageBtn = document.querySelector('#kvOpenManage');
-  if (!manageBtn) {
-    const badge = h('span', {
-      id: 'kvMenuManageBadge',
-      className: 'kv-app-badge',
-      hidden: true,
-    });
-    manageBtn = h(
-      'button',
-      {
-        id: 'kvOpenManage',
-        className: 'kv-menu-item',
-        type: 'button',
-        role: 'menuitem',
-        hidden: true,
-        onClick: () => openManageHub(),
-      },
-      h('span', { className: 'kv-menu-icon', 'aria-hidden': 'true' }, iconShield()),
-      h(
-        'span',
-        { className: 'kv-menu-text' },
-        h('span', { className: 'kv-menu-title' }, 'Quản lý'),
-        h('span', { className: 'kv-menu-sub', id: 'kvMenuManageSub' }, 'Duyệt bài & lớp học')
-      ),
-      badge
-    );
-    list.insertBefore(manageBtn, settingsBtn);
-  }
-
-  return { manageBtn };
-}
-
-function syncMenuEntries(me) {
-  const refs = ensureMenuButtons();
-  if (!refs) return;
-  const { manageBtn } = refs;
-
-  if (!me) {
-    manageBtn.hidden = true;
-    closeAllOverlays();
-    return;
-  }
-
-  const sections = getAvailableSections(me);
-  const showManage = sections.length > 0;
-  manageBtn.hidden = !showManage;
-
-  const badge = document.querySelector('#kvMenuManageBadge');
-  if (badge) {
-    badge.textContent = pendingReviewCount > 99 ? '99+' : String(pendingReviewCount);
-    badge.hidden = !showManage || pendingReviewCount === 0;
-  }
-
-  const manageSub = document.querySelector('#kvMenuManageSub');
-  if (manageSub && showManage) {
-    manageSub.textContent = sections
-      .slice(0, 2)
-      .map((s) => s.label)
-      .join(' · ');
-  }
-}
-
+/**
+ * Khởi tạo tính năng Quản lý, nạp badge chờ duyệt và đăng ký API toàn cục window.KV_MANAGE.
+ */
 export function initManageShell() {
-  ensureMenuButtons();
   onMeChange((me) => {
-    syncMenuEntries(me);
+    if (!me) {
+      closeAllOverlays();
+      setReviewBadgeCount(0);
+      return;
+    }
+    window.KV_SHELL?.syncDock?.(me);
     if (me?.canReview && window.KV_SB) {
       window.KV_SB.rpc('my_review_queue')
         .then(({ data, error }) => {
@@ -894,5 +828,6 @@ export function initManageShell() {
     open: openManageHub,
     registerTab: registerManageTab,
     setReviewBadgeCount,
+    getSectionCount: getManageSectionCount,
   };
 }

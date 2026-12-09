@@ -23,8 +23,13 @@
     let lastMeasureKey = '';
 
     function applyCardTheme(card, info) {
+      if (global.StudySectionCard?.applySectionCardTheme) {
+        global.StudySectionCard.applySectionCardTheme(card, info);
+        return;
+      }
       if (!card || !info) return;
       card.style.setProperty('--accent', info.accent || '#7dd3fc');
+      card.style.setProperty('--accent-dark', info.accentDark || '#0284c7');
       card.style.setProperty('--glow', info.glow || 'rgba(125, 211, 252, 0.34)');
     }
 
@@ -37,26 +42,14 @@
       if (!info) return;
 
       sections.forEach((sec, idx) => {
-        const card = document.createElement('button');
-        card.type = 'button';
-        card.className = 'sec-card pin';
-        card.dataset.key = sec.key;
-        applyCardTheme(card, info);
-        card.setAttribute('aria-label', `${sec.title}: ${sec.desc}. Bấm để mở danh sách chi tiết.`);
-
-        const beak = document.createElement('span');
-        beak.className = 'card-beak';
-        beak.setAttribute('aria-hidden', 'true');
-
-        const title = document.createElement('h2');
-        title.className = 'sec-card-title';
-        title.textContent = sec.title;
-
-        const desc = document.createElement('p');
-        desc.className = 'sec-card-desc';
-        desc.textContent = sec.desc;
-
-        card.append(beak, title, desc);
+        const built = global.StudySectionCard.createSectionCard(sec, {
+          variant: '3d',
+          info,
+          extraClass: 'sec-card pin',
+          includeBeak: true,
+        });
+        const card = built.card;
+        const beak = built.beak;
 
         const entry = {
           key: sec.key,
@@ -356,6 +349,10 @@
       }
     }
 
+    function refreshCounts() {
+      // Bảng rút gọn 3D giữ sạch 2 thành phần (Tiêu đề + Mô tả) để khớp morph detail-modal.js
+    }
+
     function getCardElement(key) {
       return cards.get(key)?.card || null;
     }
@@ -368,6 +365,7 @@
       getCardTip,
       getCardElement,
       refreshTheme,
+      refreshCounts,
       get isShown() { return isShown; },
     };
   }

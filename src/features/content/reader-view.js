@@ -3,7 +3,7 @@ import { getMe } from '../../app/session.js';
 import { translateError } from '../../app/errors.js';
 import { isMissingSchemaError } from '../../app/capabilities.js';
 import { buildSubjectPageVars } from '../../app/subject-backdrop.js';
-import { buildContentRoutePath } from '../../app/content-router.js';
+import { buildContentRoutePath, buildShareUrl, copyTextToClipboard } from '../../app/content-router.js';
 import { renderDoc, renderArtifact, resolveStorageSignedUrl } from '../editor/doc.js';
 import { recordLocalView, isLocalFavorite, checkFavoriteStatus, toggleFavoriteContribution } from './history-store.js';
 import { h, clearEl, formatDate, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
@@ -12,6 +12,170 @@ import { showToast } from '../../ui/toast.js';
 
 export function buildSubjectAccentVars(subjectName) {
   return buildSubjectPageVars(subjectName);
+}
+
+export function createContributionRatingWidget({
+  contributionId = null,
+  authorId = null,
+  initialMyStars = 0,
+  compact = false,
+  promptText = 'Chấm sao đánh giá bài viết này:',
+  ownText = 'Đây là bài đóng góp của bạn.',
+  onRated = null,
+} = {}) {
+  const sb = window.KV_SB;
+  const me = getMe();
+  if (!sb || !contributionId) return null;
+
+  const isOwnPost = Boolean(me?.id && authorId && me.id === authorId);
+  if (isOwnPost) {
+    if (compact) return null;
+    const bar = h('div', { className: 'kv-reader-rating-bar' });
+    bar.appendChild(h('span', { className: 'kv-app-meta' }, ownText));
+    return bar;
+  }
+
+  let currentMyStars = Number(initialMyStars) || 0;
+  const starWrap = h('div', {
+    className: 'kv-star-picker',
+    role: 'radiogroup',
+    'aria-label': 'Chấm sao đánh giá',
+  });
+  const starLabel = compact
+    ? null
+    : h(
+        'span',
+        { className: 'kv-app-meta' },
+        currentMyStars > 0 ? `Bạn đã chấm ${currentMyStars}/5 sao` : promptText
+      );
+
+  const syncStarsUI = () => {
+    starBtns.forEach((b, idx) => {
+      const lit = idx + 1 <= currentMyStars;
+      b.classList.toggle('is-lit', lit);
+      b.setAttribute('aria-checked', String(idx + 1 === currentMyStars));
+    });
+    if (starLabel) {
+      starLabel.textContent = currentMyStars > 0 ? `Bạn đã chấm ${currentMyStars}/5 sao` : promptText;
+    }
+  };
+
+  const starBtns = [1, 2, 3, 4, 5].map((starVal) =>
+    h(
+      'button',
+      {
+        type: 'button',
+        role: 'radio',
+        className: `kv-star-pick-btn${starVal <= currentMyStars ? ' is-lit' : ''}`,
+        'aria-label': `${starVal} sao`,
+        'aria-checked': String(starVal === currentMyStars),
+        onClick: async () => {
+          starBtns.forEach((b) => { b.disabled = true; });
+          try {
+            const { error: rateErr } = await sb.rpc('rate_contribution', {
+              p_contribution: contributionId,
+              p_stars: starVal,
+            });
+            if (rateErr) throw rateErr;
+            currentMyStars = starVal;
+            syncStarsUI();
+            showToast(`Đã chấm ${starVal} sao!`);
+            window.KV_ADAPTER?.invalidateDataCache?.();
+            window.KV_ADAPTER?.reload?.();
+            onRated?.(starVal);
+          } catch (err) {
+            showToast(translateError(err));
+          } finally {
+            starBtns.forEach((b) => { b.disabled = false; });
+          }
+        },
+      },
+      '★'
+    )
+  );
+
+  starWrap.append(...starBtns);
+
+  if (me?.id && !currentMyStars) {
+    Promise.resolve(
+      sb
+        .from('contribution_ratings')
+        .select('stars')
+        .eq('contribution_id', contributionId)
+        .eq('user_id', me.id)
+        .maybeSingle()
+    )
+      .then((res) => {
+        const s = Number(res?.data?.stars || 0);
+        if (s > 0 && starWrap.isConnected && !currentMyStars) {
+          currentMyStars = s;
+          syncStarsUI();
+        }
+      })
+      .catch(() => {});
+  }
+
+  if (compact) return starWrap;
+  const bar = h('div', { className: 'kv-reader-rating-bar' });
+  bar.append(starLabel, starWrap);
+  return bar;
+}
+
+export function createShareActionButton({
+  contributionId = null,
+  classPostId = null,
+  kind = 'knowledge',
+  visibility = 'scope',
+  scope = 'public',
+  state = 'active',
+  hasPublished = true,
+  accessCode = null,
+  authorId = null,
+  me = null,
+} = {}) {
+  const isClassPost = Boolean(classPostId);
+  if (!isClassPost) {
+    if (!contributionId || state !== 'active' || !hasPublished) return null;
+    if (visibility === 'private') return null;
+  }
+
+  const isOwnOrAdmin = Boolean(me?.isAdmin || (me?.id && authorId && me.id === authorId));
+  if (!isClassPost && visibility === 'unlisted') {
+    if (!isOwnOrAdmin || !accessCode) return null;
+  }
+
+  const shareUrl = isClassPost
+    ? buildShareUrl('class_post', classPostId)
+    : visibility === 'unlisted'
+      ? buildShareUrl(kind, contributionId, { accessCode })
+      : buildShareUrl(kind, contributionId);
+
+  if (!shareUrl) return null;
+
+  return h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-app-btn is-ghost is-sm',
+      onClick: async () => {
+        const ok = await copyTextToClipboard(shareUrl);
+        if (!ok) {
+          showToast('Không sao chép được liên kết. Vui lòng thử lại.');
+          return;
+        }
+        if (!isClassPost && visibility === 'unlisted' && accessCode) {
+          showToast(`Đã sao chép liên kết chia sẻ (Mã: ${accessCode}).`);
+        } else if (isClassPost || scope === 'class') {
+          showToast('Đã sao chép liên kết bài viết (chỉ thành viên lớp mới xem được).');
+        } else if (scope === 'school') {
+          showToast('Đã sao chép liên kết bài viết (chỉ thành viên trường mới xem được).');
+        } else {
+          showToast(kind === 'quiz' ? 'Đã sao chép liên kết bộ đề.' : 'Đã sao chép liên kết bài viết.');
+        }
+      },
+    },
+    'Chia sẻ'
+  );
 }
 
 export async function openPublicProfileCard(userId, fallbackName = 'Thành viên') {
@@ -179,7 +343,7 @@ export function openReportContributionDialog({ contributionId = null, questionId
       if (error) {
         throw new Error(translateError(error));
       }
-      showToast('Đã gửi báo lỗi. Cảm ơn bạn!');
+      showToast('Đã gửi báo lỗi thành công.');
       return true;
     },
   });
@@ -374,7 +538,7 @@ export function openContributionReader(cardInfo, context = {}) {
             if (!contributionId) return null;
             let res = await sb
               .from('contributions')
-              .select('id, subject_id, author_id, kind, scope, school_id, class_id, visibility, state, published_revision_id, lessons(subject_id)')
+              .select('id, subject_id, author_id, kind, scope, school_id, class_id, visibility, access_code, state, published_revision_id, lessons(subject_id)')
               .eq('id', contributionId)
               .maybeSingle();
             if (res.error && isMissingSchemaError(res.error)) {
@@ -507,6 +671,20 @@ export function openContributionReader(cardInfo, context = {}) {
             'Báo lỗi'
           );
 
+          const shareBtn = contribMeta
+            ? createShareActionButton({
+                contributionId,
+                kind: actualKind,
+                visibility: contribMeta.visibility || 'scope',
+                scope: contribMeta.scope || cardInfo.scope || 'public',
+                state: contribMeta.state || 'active',
+                hasPublished: Boolean(contribMeta.published_revision_id),
+                accessCode: contribMeta.access_code || null,
+                authorId,
+                me,
+              })
+            : null;
+
           const isOwnPost = Boolean(me?.id && authorId && me.id === authorId);
           const canMod =
             Boolean(contributionId && contribMeta && !isOwnPost) &&
@@ -586,53 +764,7 @@ export function openContributionReader(cardInfo, context = {}) {
           const isArtifactView = actualKind === 'artifact' || (rev.body && typeof rev.body.html === 'string');
 
           // Thanh chấm sao 1–5 (ẩn với chính tác giả)
-          let currentMyStars = Number(cardInfo.my_stars) || 0;
-
-          const buildStarPicker = (compact = false) => {
-            if (isOwnPost || !contributionId) return null;
-            const starWrap = h('div', { className: 'kv-star-picker', role: 'radiogroup', 'aria-label': 'Chấm sao bài viết' });
-            const starLabel = compact
-              ? null
-              : h(
-                  'span',
-                  { className: 'kv-app-meta' },
-                  currentMyStars > 0 ? `Bạn đã chấm ${currentMyStars}/5 sao` : 'Chấm sao đánh giá bài viết này:'
-                );
-
-            const starBtns = [1, 2, 3, 4, 5].map((starVal) =>
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: `kv-star-pick-btn${starVal <= currentMyStars ? ' is-lit' : ''}`,
-                  'aria-label': `${starVal} sao`,
-                  onClick: async () => {
-                    starBtns.forEach((b) => { b.disabled = true; });
-                    try {
-                      const { error: rateErr } = await sb.rpc('rate_contribution', {
-                        p_contribution: contributionId,
-                        p_stars: starVal,
-                      });
-                      if (rateErr) throw rateErr;
-                      currentMyStars = starVal;
-                      starBtns.forEach((b, idx) => b.classList.toggle('is-lit', idx + 1 <= currentMyStars));
-                      if (starLabel) starLabel.textContent = `Bạn đã chấm ${currentMyStars}/5 sao`;
-                      showToast(`Đã chấm ${starVal} sao!`);
-                      onRated?.(starVal);
-                    } catch (err) {
-                      showToast(translateError(err));
-                    } finally {
-                      starBtns.forEach((b) => { b.disabled = false; });
-                    }
-                  },
-                },
-                '★'
-              )
-            );
-
-            starWrap.append(...starBtns);
-            return compact ? starWrap : { starLabel, starWrap };
-          };
+          const initialMyStars = Number(cardInfo.my_stars) || 0;
 
           if (isArtifactView) {
             modal.setArtifactFullscreen(true);
@@ -641,7 +773,13 @@ export function openContributionReader(cardInfo, context = {}) {
             }
             artifactVeil.armSafetyTimeout(4500);
 
-            const compactStars = buildStarPicker(true);
+            const compactStars = createContributionRatingWidget({
+              contributionId,
+              authorId,
+              initialMyStars,
+              compact: true,
+              onRated,
+            });
             const hideBarBtn = h(
               'button',
               {
@@ -655,7 +793,7 @@ export function openContributionReader(cardInfo, context = {}) {
               'Toàn trang'
             );
 
-            modal.setHeaderExtra(authorBtn, compactStars, favBtn, reportBtn, modHideBtn, modDelBtn, hideBarBtn);
+            modal.setHeaderExtra(authorBtn, compactStars, shareBtn, favBtn, reportBtn, modHideBtn, modDelBtn, hideBarBtn);
             floatBarEl = buildArtifactFloatBar(modal);
 
             clearEl(body);
@@ -683,7 +821,7 @@ export function openContributionReader(cardInfo, context = {}) {
               authorBtn,
               rev.reviewed_at ? h('span', { className: 'kv-app-meta' }, `· Cập nhật ${formatDate(rev.reviewed_at)}`) : null
             ),
-            h('div', { className: 'kv-reader-meta-actions' }, favBtn, reportBtn, modHideBtn, modDelBtn)
+            h('div', { className: 'kv-reader-meta-actions' }, shareBtn, favBtn, reportBtn, modHideBtn, modDelBtn)
           );
 
           const tocSlot = h('nav', { className: 'kv-reader-toc', 'aria-label': 'Mục lục bài viết', hidden: true });
@@ -716,13 +854,15 @@ export function openContributionReader(cardInfo, context = {}) {
             }
           }
 
-          const ratingBar = h('div', { className: 'kv-reader-rating-bar' });
-          if (isOwnPost) {
-            ratingBar.appendChild(h('span', { className: 'kv-app-meta' }, 'Đây là bài đóng góp của bạn.'));
-          } else {
-            const picked = buildStarPicker(false);
-            if (picked) ratingBar.append(picked.starLabel, picked.starWrap);
-          }
+          const ratingBar = createContributionRatingWidget({
+            contributionId,
+            authorId,
+            initialMyStars,
+            compact: false,
+            promptText: 'Chấm sao đánh giá bài viết này:',
+            ownText: 'Đây là bài đóng góp của bạn.',
+            onRated,
+          });
 
           await swapLoadingToContent(host, () => {
             host.append(metaBar, tocSlot, articleEl, ratingBar);
@@ -753,6 +893,12 @@ export function openClassPostReader(post, subjectName = '') {
     routePath: buildContentRoutePath('class_post', post?.id),
     accentVars: buildSubjectAccentVars(subjectName),
     renderBody(body, modal) {
+      const shareBtn = createShareActionButton({
+        classPostId: post?.id || null,
+        scope: 'class',
+      });
+      if (shareBtn) modal.setHeaderExtra(shareBtn);
+
       const stage = h('div', { className: 'kv-manage-stage' });
       const scrollWrap = h('div', { className: 'kv-manage-scroll', 'data-lenis-prevent': '' });
       const host = h('div', { className: 'kv-reader-host' });
@@ -838,6 +984,7 @@ export async function openClassPostById(postId) {
       .eq('id', cleanId)
       .maybeSingle();
     if (error || !data) {
+      window.__kvPendingDeepRoute = null;
       showToast(translateError(error, 'Không tìm thấy bài giao lớp hoặc bạn không có quyền xem.'));
       return false;
     }
@@ -863,6 +1010,7 @@ export async function openContributionById(contributionId, { preferQuiz = false 
       .eq('id', cleanId)
       .maybeSingle();
     if (error || !data) {
+      window.__kvPendingDeepRoute = null;
       showToast(translateError(error, 'Không tìm thấy bài viết hoặc bạn không có quyền xem.'));
       return false;
     }
@@ -872,7 +1020,7 @@ export async function openContributionById(contributionId, { preferQuiz = false 
     const lessonTitle = data.lessons?.title || '';
     const title = pub?.title || 'Bài viết';
 
-    if (data.kind === 'quiz' || preferQuiz) {
+    if (data.kind === 'quiz' || (!data.kind && preferQuiz)) {
       window.KV_CONTENT?.openQuizSet?.({
         title,
         subjectId: data.subject_id || null,
@@ -915,10 +1063,12 @@ export async function openContributionByCode(rawCode) {
   try {
     const { data, error } = await sb.rpc('get_contribution_by_code', { p_code: code });
     if (error || !data) {
+      window.__kvPendingDeepRoute = null;
       showToast(translateError(error, 'Mã bài không đúng hoặc không còn hiệu lực.'));
       return false;
     }
     if (data.kind === 'quiz') {
+      window.__kvPendingDeepRoute = buildContentRoutePath('quiz', data.contribution_id);
       window.KV_CONTENT?.openQuizSet?.({
         title: data.title,
         subjectId: data.subject_id || null,
@@ -929,6 +1079,7 @@ export async function openContributionByCode(rawCode) {
         revisionId: data.revision_id,
       });
     } else {
+      window.__kvPendingDeepRoute = buildContentRoutePath('contribution', data.contribution_id);
       openContributionReader(
         {
           contribution_id: data.contribution_id,

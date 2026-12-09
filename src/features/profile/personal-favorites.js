@@ -161,7 +161,7 @@ function renderFavoriteList(listHost, allItems, query, modal, onReload) {
         'empty',
         q
           ? 'Không có mục yêu thích nào khớp từ khóa.'
-          : 'Bạn chưa lưu bài học nào. Bấm "Yêu thích" khi đọc bài để giữ lại ở đây.'
+          : 'Chưa có bài học yêu thích nào.'
       )
     );
     return;

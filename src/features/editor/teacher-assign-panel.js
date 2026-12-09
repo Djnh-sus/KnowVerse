@@ -230,7 +230,7 @@ export function mountTeacherAssignPanel({
     'div',
     { className: 'kv-up-setting-row', hidden: true },
     h('span', { className: 'kv-up-setting-label' }, 'Bộ đề đính kèm'),
-    h('div', { className: 'kv-up-setting-ctrl', style: { flex: '1 1 240px', maxWidth: '340px' } }, attachSel.element)
+    h('div', { className: 'kv-up-setting-ctrl is-w-xl' }, attachSel.element)
   );
 
   const classesWrap = h('div', { className: 'kv-up-setting-row is-block', hidden: isEditPost });
@@ -245,28 +245,28 @@ export function mountTeacherAssignPanel({
       h('span', { className: 'kv-up-setting-label' }, isEditPost ? 'Đang sửa bài giao lớp' : 'Tùy chọn giáo viên'),
       h('span', { className: 'kv-chip' }, 'GV')
     ),
-    h('div', { className: 'kv-up-setting-ctrl', style: { minWidth: '260px', flex: '0 1 300px' } }, modeSeg.element)
+    h('div', { className: 'kv-up-setting-ctrl is-w-lg' }, modeSeg.element)
   );
 
   const sectionRow = h(
     'div',
     { className: 'kv-up-setting-row' },
     h('span', { className: 'kv-up-setting-label' }, 'Đưa vào mục lớp'),
-    h('div', { className: 'kv-up-setting-ctrl', style: { minWidth: '260px', flex: '0 1 300px' } }, secSeg.element)
+    h('div', { className: 'kv-up-setting-ctrl is-w-lg' }, secSeg.element)
   );
 
   const sourceRow = h(
     'div',
     { className: 'kv-up-setting-row', hidden: isEditPost },
     h('span', { className: 'kv-up-setting-label' }, 'Hình thức giao'),
-    h('div', { className: 'kv-up-setting-ctrl', style: { minWidth: '260px', flex: '0 1 300px' } }, sourceSeg.element)
+    h('div', { className: 'kv-up-setting-ctrl is-w-lg' }, sourceSeg.element)
   );
 
   const dueRow = h(
     'div',
     { className: 'kv-up-setting-row' },
     h('span', { className: 'kv-up-setting-label' }, 'Hạn nộp (tùy chọn)'),
-    h('div', { className: 'kv-up-setting-ctrl', style: { minWidth: '260px', flex: '0 1 300px' } }, dueInp)
+    h('div', { className: 'kv-up-setting-ctrl is-w-lg' }, dueInp)
   );
 
   assignBody.append(sectionRow, sourceRow, attachWrap, dueRow, classesWrap);

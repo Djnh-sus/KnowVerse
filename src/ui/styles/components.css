@@ -383,7 +383,7 @@ h4 + .kv-app-state.is-empty {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 12px;
+  gap: 10px 16px;
   padding: 10px 12px;
   border-radius: 12px;
   border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
@@ -393,6 +393,7 @@ h4 + .kv-app-state.is-empty {
 .kv-compact-row > :first-child {
   min-width: 0;
   flex: 1 1 0;
+  overflow-wrap: break-word;
 }
 
 .kv-compact-row > :last-child:not(:first-child) {
@@ -425,12 +426,13 @@ h4 + .kv-app-state.is-empty {
 .kv-row-main-flex {
   min-width: 0;
   flex: 1 1 0;
+  overflow-wrap: break-word;
 }
 
 .kv-row-actions-flex {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
 
@@ -574,16 +576,22 @@ h4 + .kv-app-state.is-empty {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 12px;
+  gap: 10px 16px;
   flex-wrap: wrap;
   padding: 6px 4px;
   margin-bottom: 10px;
   flex-shrink: 0;
 }
 
+.kv-lesson-toolbar > .kv-subtabs {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
 .kv-lesson-toolbar > .kv-pill-row {
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .kv-lesson-toolbar.is-editor-topbar {
@@ -611,13 +619,23 @@ h4 + .kv-app-state.is-empty {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 16px;
   padding: 13px 15px;
   border-radius: 14px;
   border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
   background: rgba(255, 255, 255, 0.04);
   cursor: pointer;
   transition: background 0.16s var(--kv-ease-out), border-color 0.16s var(--kv-ease-out), transform 0.1s var(--kv-ease-out);
+}
+
+.kv-contrib-card > :first-child {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.kv-contrib-card > :last-child:not(:first-child) {
+  flex-shrink: 0;
 }
 
 .kv-contrib-card:active {

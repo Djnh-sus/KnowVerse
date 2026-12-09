@@ -1,33 +1,27 @@
 /**
  * js/lite/lite-theme.js
- * Lớp Presenter mỏng của Giao diện Nhẹ đọc trực tiếp hệ token 2 màu (light + dark)
- * từ nguồn chân lý duy nhất `window.StudyData` (js/subjects-data.js):
- * - Không còn bảng PALETTES hardcode theo tên môn hay biến chết --spark.
- * - Đổ trọn bộ CSS custom properties lên `document.body.style` và lên từng thẻ qua `applyCardVars()`.
- * - Tự động xóa cache nền SVG khi danh sách môn học Thêm / Sửa / Xóa qua `StudyData.onSubjectsChange`.
+ * Lớp Presenter mỏng đọc hệ màu 2 tông giàu chiều sâu từ nguồn duy nhất window.StudyData:
+ * - Nền trang chính Lite 2D dùng tông xanh-đen sâu cùng họ bảng Cài đặt (#05070d) kết hợp họa tiết trắng & ánh sắc môn trầm.
+ * - Thẻ dùng gradient 2 màu thuần suy từ đúng 2 màu đã chọn + viền 1.5px 2 màu sáng rõ hơn nền.
+ * - applyCardVars() đổ đủ toàn bộ biến CSS lên từng thẻ / stage / hero / detail panel để không chớp xám khi morph.
  */
 (function (global) {
   'use strict';
 
-  const Study = global.StudyData;
-  const { SUBJECTS } = Study;
-  const Icons = global.LiteIcons;
-
-  const DEFAULT_DECO = ['star', 'planet', 'orbit', 'comet', 'constellation', 'star', 'planet'];
-  const TILE = 440;
-  const SLOTS = [
-    [44, 52, 34, -12, 0.08], [156, 34, 26, 18, 0.055], [276, 72, 40, 8, 0.07], [392, 44, 28, -20, 0.05],
-    [92, 166, 30, 24, 0.06], [216, 178, 46, -6, 0.08], [346, 176, 32, 14, 0.055], [38, 290, 40, 6, 0.07],
-    [146, 270, 28, -18, 0.05], [266, 300, 34, 22, 0.075], [392, 290, 42, -10, 0.06], [86, 392, 30, 12, 0.055],
-    [206, 400, 26, -24, 0.07], [326, 396, 36, 4, 0.05],
-  ];
-
+  const DEEP_BG = '#05070d';
   const cache = new Map();
   let unsubscribeSubjects = null;
+  let currentKey = null;
+  let currentSig = null;
+
+  function sd() {
+    return global.StudyData || {};
+  }
 
   function slugOf(name) {
     if (!name || name === 'home') return 'home';
-    const info = SUBJECTS[name];
+    const subjects = sd().SUBJECTS || {};
+    const info = subjects[name];
     if (info && typeof info.slug === 'string' && info.slug.trim()) {
       return info.slug.trim();
     }
@@ -43,11 +37,13 @@
   function nameOfSlug(slug) {
     const clean = String(slug || '').trim().toLowerCase();
     if (!clean) return null;
-    return Object.keys(SUBJECTS).find((n) => slugOf(n) === clean) || null;
+    const subjects = sd().SUBJECTS || {};
+    return Object.keys(subjects).find((name) => slugOf(name) === clean) || null;
   }
 
   function rgb(hex) {
-    const clean = Study.parseHexColor ? Study.parseHexColor(hex) : null;
+    const study = sd();
+    const clean = typeof study.parseHexColor === 'function' ? study.parseHexColor(hex) : null;
     if (clean) {
       const n = parseInt(clean.slice(1), 16);
       return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
@@ -59,200 +55,190 @@
     return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`;
   }
 
-  function buildSignature(key, tokens, decoList, iconKey) {
-    return `${key}|${tokens.light}|${tokens.dark}|${tokens.bgHex}|${iconKey || ''}|${decoList.join(',')}`;
+  function computeSurfaceColors(accentHex, darkHex) {
+    const study = sd();
+    if (typeof study.computeCardSurface === 'function') {
+      return study.computeCardSurface(accentHex, darkHex);
+    }
+    return {
+      bg1: '#161b2b',
+      bg2: '#0b0e18',
+      bg1Hover: '#1e253a',
+      bg2Hover: '#101524',
+      bd1: 'rgba(255, 255, 255, 0.26)',
+      bd2: 'rgba(255, 255, 255, 0.12)',
+      bd1Hover: 'rgba(255, 255, 255, 0.50)',
+      bd2Hover: 'rgba(255, 255, 255, 0.24)',
+      rimTop: 'rgba(255, 255, 255, 0.16)',
+      iconBg: 'radial-gradient(circle at 38% 28%, rgba(255, 255, 255, 0.18) 0%, #0b0e18 100%)',
+      iconBorder: 'rgba(255, 255, 255, 0.32)',
+      arrowBg: 'linear-gradient(145deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.06) 100%)',
+      arrowBorder: 'rgba(255, 255, 255, 0.28)',
+      washA: 'rgba(148, 163, 184, 0.08)',
+      washB: 'rgba(51, 65, 85, 0.05)',
+    };
+  }
+
+  function buildSignature(key, tokens) {
+    return `${key}|${tokens.light}|${tokens.dark}|${tokens.surface?.bg1 || ''}|${tokens.surface?.bg2 || ''}`;
   }
 
   function getTheme(key) {
-    const isHome = !key || key === 'home' || !SUBJECTS[key];
+    const study = sd();
+    const subjects = study.SUBJECTS || {};
+    const isHome = !key || key === 'home' || !subjects[key];
     const resolvedKey = isHome ? 'home' : key;
-    const info = isHome ? null : SUBJECTS[resolvedKey];
+    const info = isHome ? null : subjects[resolvedKey];
+
     const tokens = isHome
-      ? Study.getHomeTheme()
-      : (Study.getSubjectTheme(resolvedKey) || Study.resolveSubjectTheme(info));
-    const decoList = isHome
-      ? tokens.deco
-      : (Array.isArray(info?.deco) && info.deco.length ? info.deco : DEFAULT_DECO);
-    const iconKey = isHome ? null : (info?.icon || null);
-    const sig = buildSignature(resolvedKey, tokens, decoList, iconKey);
+      ? (typeof study.getHomeTheme === 'function' ? study.getHomeTheme() : {})
+      : (typeof study.getSubjectTheme === 'function'
+          ? study.getSubjectTheme(resolvedKey)
+          : study.resolveSubjectTheme?.(info)) || {};
+
+    const light = tokens.light || tokens.accent || '#dfe5eb';
+    const dark = tokens.dark || tokens.accentDark || '#1d5be0';
+    const surface = tokens.surface || computeSurfaceColors(light, dark);
+    const sig = buildSignature(resolvedKey, { light, dark, surface });
 
     const cached = cache.get(resolvedKey);
     if (cached && cached.sig === sig) return cached;
 
     const theme = {
+      ...tokens,
       key: resolvedKey,
       sig,
       slug: isHome ? 'home' : slugOf(resolvedKey),
-      icon: iconKey,
-      deco: decoList,
-      ...tokens,
-      background: '',
+      light,
+      dark,
+      accent: light,
+      accentDark: dark,
+      lightRgb: tokens.lightRgb || rgb(light),
+      darkRgb: tokens.darkRgb || rgb(dark),
+      bgHex: DEEP_BG,
+      surface,
+      cardBg1: surface.bg1,
+      cardBg2: surface.bg2,
+      cardBorder: tokens.cardBorder || surface.bd1,
+      btnGrad: tokens.btnGrad || `linear-gradient(135deg, ${light}, ${dark})`,
+      onAccent: tokens.onAccent || '#060913',
+      soft: tokens.soft || '#a1a1aa',
     };
     cache.set(resolvedKey, theme);
     return theme;
   }
 
   function clearCache(key) {
-    if (typeof key === 'string' && key) {
-      cache.delete(key);
-    } else {
-      cache.clear();
-    }
+    if (typeof key === 'string' && key) cache.delete(key);
+    else cache.clear();
+    currentSig = null;
   }
 
-  const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const url = (markup) => `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}")`;
-  const FONT = "Georgia, 'Times New Roman', serif";
-
-  function decoMarkup(ic, color, strokeWidth) {
-    let out = '';
-    if (ic.d) {
-      out += `<g fill="none" stroke="${color}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round">${ic.d.replace(/%C%/g, color).replace(/currentColor/g, color)}</g>`;
+  function resolveThemeFromArg(subjectOrInfo) {
+    if (typeof subjectOrInfo === 'string') {
+      return getTheme(subjectOrInfo);
     }
-    if (ic.t) {
-      out += `<text x="12" y="${ic.y || 17}" text-anchor="middle" font-family="${FONT}" font-size="${ic.size || 16}"${ic.italic ? ' font-style="italic"' : ''} fill="${color}">${esc(ic.t)}</text>`;
-    }
-    if (ic.texts) {
-      for (const t of ic.texts) {
-        out += `<text x="${t.x}" y="${t.y}" text-anchor="middle" font-family="${FONT}" font-size="${t.size}" fill="${color}">${esc(t.t)}</text>`;
+    if (subjectOrInfo && typeof subjectOrInfo === 'object') {
+      if (subjectOrInfo.name && sd().SUBJECTS?.[subjectOrInfo.name]) {
+        return getTheme(subjectOrInfo.name);
       }
-    }
-    return out;
-  }
-
-  function buildPattern(theme) {
-    let s = `<svg xmlns="http://www.w3.org/2000/svg" width="${TILE}" height="${TILE}" viewBox="0 0 ${TILE} ${TILE}">`;
-    SLOTS.forEach(([x, y, size, rot, op], i) => {
-      const ic = Icons.deco[theme.deco[i % theme.deco.length]] || Icons.deco.star;
-      if (!ic) return;
-      const k = size / 24;
-      const sw = (1.32 / k).toFixed(2);
-      // Xen kẽ nhẹ màu nhạt (light) và màu đậm (dark) cho họa tiết nền chìm thêm chiều sâu 2 tông
-      const slotColor = i % 3 === 1 ? theme.dark : theme.light;
-      s += `<g opacity="${op}" transform="translate(${x} ${y}) rotate(${rot}) scale(${k.toFixed(3)}) translate(-12 -12)">${decoMarkup(ic, slotColor, sw)}</g>`;
-    });
-    return s + '</svg>';
-  }
-
-  function buildMark(theme) {
-    let inner = Icons.deco.planet.d;
-    if (theme.key !== 'home') {
-      if (theme.icon && Icons.deco[theme.icon]?.d) {
-        inner = Icons.deco[theme.icon].d;
-      } else {
-        inner = Icons.subjectInner(theme.key);
+      if (subjectOrInfo.theme) {
+        const t = subjectOrInfo.theme;
+        const light = t.light || t.accent || '#7dd3fc';
+        const dark = t.dark || t.accentDark || '#0284c7';
+        const surface = t.surface || computeSurfaceColors(light, dark);
+        return {
+          ...t,
+          light,
+          dark,
+          accent: light,
+          accentDark: dark,
+          lightRgb: t.lightRgb || rgb(light),
+          darkRgb: t.darkRgb || rgb(dark),
+          bgHex: DEEP_BG,
+          surface,
+        };
       }
+      const light = subjectOrInfo.accent || subjectOrInfo.colors?.light || '#7dd3fc';
+      const dark = subjectOrInfo.accentDark || subjectOrInfo.colors?.dark || '#0284c7';
+      const resolved = sd().resolveSubjectTheme?.({ light, dark }) || {};
+      const surface = resolved.surface || computeSurfaceColors(light, dark);
+      return {
+        ...resolved,
+        light,
+        dark,
+        accent: light,
+        accentDark: dark,
+        lightRgb: resolved.lightRgb || rgb(light),
+        darkRgb: resolved.darkRgb || rgb(dark),
+        bgHex: DEEP_BG,
+        surface,
+      };
     }
-    const markup = inner.replace(/currentColor/g, theme.light).replace(/%C%/g, theme.light);
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 26 26"><g fill="none" stroke="${theme.light}" stroke-width=".42" stroke-linecap="round" stroke-linejoin="round" opacity=".06">${markup}</g></svg>`;
+    return getTheme('home');
   }
 
-  function buildBackground(theme) {
-    if (theme.background) return theme.background;
-    const [c0, c1, c2] = theme.bg;
-    const layers = [
-      `${url(buildMark(theme))} right -12vmin bottom -10vmin / min(80vmin, 640px) no-repeat`,
-      `${url(buildPattern(theme))} 0 0 / ${TILE}px ${TILE}px repeat`,
-      `radial-gradient(54% 42% at 88% 4%, rgba(${theme.darkRgb}, .095), transparent 68%)`,
-      `radial-gradient(48% 40% at 6% 96%, rgba(${theme.lightRgb}, .04), transparent 66%)`,
-      `linear-gradient(160deg, ${c0} 0%, ${c1} 54%, ${c2} 100%)`,
-    ];
-    theme.background = layers.join(', ');
-    return theme.background;
+  function writeSurfaceVars(styleObj, theme) {
+    const s = theme.surface || computeSurfaceColors(theme.light, theme.dark);
+    styleObj.setProperty('--bg', DEEP_BG);
+    styleObj.setProperty('--lite-bg', DEEP_BG);
+    styleObj.setProperty('--lite-wash-a', s.washA || `rgba(${theme.lightRgb}, 0.10)`);
+    styleObj.setProperty('--lite-wash-b', s.washB || `rgba(${theme.darkRgb}, 0.065)`);
+    styleObj.setProperty('--accent', theme.light);
+    styleObj.setProperty('--accent-rgb', theme.lightRgb);
+    styleObj.setProperty('--accent-dark', theme.dark);
+    styleObj.setProperty('--accent-dark-rgb', theme.darkRgb);
+    styleObj.setProperty('--support', theme.dark);
+    styleObj.setProperty('--support-rgb', theme.darkRgb);
+    styleObj.setProperty('--glow', theme.glow2d || theme.glow || `rgba(${theme.lightRgb}, 0.28)`);
+    styleObj.setProperty('--glow-dark', theme.glow2dDark || theme.glowDark || `rgba(${theme.darkRgb}, 0.34)`);
+    styleObj.setProperty('--soft', theme.soft || '#a1a1aa');
+    styleObj.setProperty('--btn-grad', theme.btnGrad);
+    styleObj.setProperty('--on-accent', theme.onAccent || '#060913');
+
+    styleObj.setProperty('--card-accent', theme.light);
+    styleObj.setProperty('--card-accent-rgb', theme.lightRgb);
+    styleObj.setProperty('--card-accent-dark', theme.dark);
+    styleObj.setProperty('--card-accent-dark-rgb', theme.darkRgb);
+    styleObj.setProperty('--card-glow', theme.glow2d || theme.glow || `rgba(${theme.lightRgb}, 0.28)`);
+    styleObj.setProperty('--card-glow-dark', theme.glow2dDark || theme.glowDark || `rgba(${theme.darkRgb}, 0.34)`);
+    styleObj.setProperty('--card-spot', theme.cardSpot || `rgba(${theme.lightRgb}, 0.12)`);
+    styleObj.setProperty('--card-bg-1', s.bg1);
+    styleObj.setProperty('--card-bg-2', s.bg2);
+    styleObj.setProperty('--card-bg-1-hover', s.bg1Hover);
+    styleObj.setProperty('--card-bg-2-hover', s.bg2Hover);
+    styleObj.setProperty('--card-bd-1', s.bd1);
+    styleObj.setProperty('--card-bd-2', s.bd2);
+    styleObj.setProperty('--card-bd-1-hover', s.bd1Hover);
+    styleObj.setProperty('--card-bd-2-hover', s.bd2Hover);
+    styleObj.setProperty('--card-rim-top', s.rimTop || `rgba(${theme.lightRgb}, 0.28)`);
+    styleObj.setProperty('--card-border', theme.cardBorder || s.bd1);
+    styleObj.setProperty('--card-icon-bg', s.iconBg);
+    styleObj.setProperty('--card-icon-border', s.iconBorder);
+    styleObj.setProperty('--card-arrow-bg', s.arrowBg);
+    styleObj.setProperty('--card-arrow-border', s.arrowBorder);
+    styleObj.setProperty('--card-btn-grad', theme.btnGrad);
+
+    styleObj.setProperty('--sc-accent', theme.light);
+    styleObj.setProperty('--sc-accent-dark', theme.dark);
+    styleObj.setProperty('--sc-bg-top', s.bg1);
+    styleObj.setProperty('--sc-bg-bottom', s.bg2);
+    styleObj.setProperty('--sc-bg-top-hover', s.bg1Hover);
+    styleObj.setProperty('--sc-bg-bottom-hover', s.bg2Hover);
+    styleObj.setProperty('--sc-border-top', s.bd1);
+    styleObj.setProperty('--sc-border-bottom', s.bd2);
+    styleObj.setProperty('--sc-border-top-hover', s.bd1Hover);
+    styleObj.setProperty('--sc-border-bottom-hover', s.bd2Hover);
+    styleObj.setProperty('--sc-rim-top', s.rimTop || `rgba(${theme.lightRgb}, 0.28)`);
   }
 
-  let layers = [];
-  let activeIndex = -1;
-  let currentKey = null;
-  let currentSig = null;
-
-  function init(layerEls) {
-    layers = Array.from(layerEls || []);
-    if (!unsubscribeSubjects && typeof Study.onSubjectsChange === 'function') {
-      unsubscribeSubjects = Study.onSubjectsChange((detail) => {
-        if (detail && detail.name && (detail.type === 'update' || detail.type === 'remove')) {
-          clearCache(detail.name);
-        } else {
-          clearCache();
-        }
-      });
-    }
+  function applyCardVars(el, subjectOrInfo) {
+    if (!el || !subjectOrInfo) return;
+    const theme = resolveThemeFromArg(subjectOrInfo);
+    writeSurfaceVars(el.style, theme);
   }
 
-  /**
-   * Đổ bộ biến 2 màu trực tiếp lên `.lite-subject-card`, `.lite-subject-stage`, hoặc `.lite-subject-hero`
-   * để thẻ môn & 3 thẻ phân hệ giữ nguyên màu môn suốt nhịp thu về Trang chủ (không bị chớp xám khi body đổi sang theme `home`).
-   */
-  function applyCardVars(el, subjectName) {
-    if (!el || !subjectName || !SUBJECTS[subjectName]) return;
-    const theme = getTheme(subjectName);
-    const st = el.style;
-    st.setProperty('--bg', theme.bgHex);
-    st.setProperty('--accent', theme.light);
-    st.setProperty('--accent-rgb', theme.lightRgb);
-    st.setProperty('--accent-dark', theme.dark);
-    st.setProperty('--accent-dark-rgb', theme.darkRgb);
-    st.setProperty('--support', theme.dark);
-    st.setProperty('--support-rgb', theme.darkRgb);
-    st.setProperty('--glow', theme.glow2d);
-    st.setProperty('--glow-dark', theme.glow2dDark);
-    st.setProperty('--soft', theme.soft);
-    st.setProperty('--btn-grad', theme.btnGrad);
-    st.setProperty('--card-accent', theme.light);
-    st.setProperty('--card-accent-rgb', theme.lightRgb);
-    st.setProperty('--card-accent-dark', theme.dark);
-    st.setProperty('--card-accent-dark-rgb', theme.darkRgb);
-    st.setProperty('--card-glow', theme.glow2d);
-    st.setProperty('--card-glow-dark', theme.glow2dDark);
-    st.setProperty('--card-spot', theme.cardSpot);
-    st.setProperty('--card-bg-1', theme.cardBg1);
-    st.setProperty('--card-bg-2', theme.cardBg2);
-    st.setProperty('--card-border', theme.cardBorder);
-    st.setProperty('--card-btn-grad', theme.btnGrad);
-    st.setProperty('--on-accent', theme.onAccent);
-  }
-
-  function setVars(theme) {
-    const target = document.body || document.documentElement;
-    const st = target.style;
-    st.setProperty('--bg', theme.bgHex);
-    st.setProperty('--base-rgb', theme.baseRgb);
-    st.setProperty('--mid-rgb', theme.midRgb);
-    st.setProperty('--accent', theme.light);
-    st.setProperty('--accent-rgb', theme.lightRgb);
-    st.setProperty('--accent-dark', theme.dark);
-    st.setProperty('--accent-dark-rgb', theme.darkRgb);
-    st.setProperty('--support', theme.dark);
-    st.setProperty('--support-rgb', theme.darkRgb);
-    st.setProperty('--glow', theme.glow2d);
-    st.setProperty('--glow-dark', theme.glow2dDark);
-    st.setProperty('--soft', theme.soft);
-    st.setProperty('--btn-grad', theme.btnGrad);
-    st.setProperty('--on-accent', theme.onAccent);
-
-    st.setProperty('--card-accent', theme.light);
-    st.setProperty('--card-accent-rgb', theme.lightRgb);
-    st.setProperty('--card-accent-dark', theme.dark);
-    st.setProperty('--card-accent-dark-rgb', theme.darkRgb);
-    st.setProperty('--card-glow', theme.glow2d);
-    st.setProperty('--card-glow-dark', theme.glow2dDark);
-    st.setProperty('--card-spot', theme.cardSpot);
-    st.setProperty('--card-bg-1', theme.cardBg1);
-    st.setProperty('--card-bg-2', theme.cardBg2);
-    st.setProperty('--card-border', theme.cardBorder);
-    st.setProperty('--card-btn-grad', theme.btnGrad);
-
-    if (document.documentElement) {
-      document.documentElement.style.setProperty('--bg', theme.bgHex);
-    }
-    if (document.body) {
-      document.body.dataset.theme = theme.slug;
-    }
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme.bgHex || theme.bg[0]);
-  }
-
-  function applyTheme(key, opts = {}) {
+  function applyTheme(key, opts) {
     const force = Boolean(opts && opts.force);
     const theme = getTheme(key);
     if (!force && currentKey === theme.key && currentSig === theme.sig) {
@@ -260,23 +246,35 @@
     }
     currentKey = theme.key;
     currentSig = theme.sig;
-    setVars(theme);
-    if (!layers.length) return theme;
 
-    const nextIndex = activeIndex === 0 ? 1 : 0;
-    const next = layers[nextIndex];
-    const prev = activeIndex >= 0 ? layers[activeIndex] : null;
-    next.style.background = buildBackground(theme);
-
-    if (!prev) {
-      next.classList.add('is-on', 'no-fade');
-      requestAnimationFrame(() => next.classList.remove('no-fade'));
-    } else {
-      next.classList.add('is-on');
-      prev.classList.remove('is-on');
+    const root = document.documentElement;
+    const body = document.body;
+    if (root) {
+      root.style.setProperty('--bg', DEEP_BG);
+      root.style.setProperty('--lite-bg', DEEP_BG);
     }
-    activeIndex = nextIndex;
+    if (body) {
+      writeSurfaceVars(body.style, theme);
+      body.style.setProperty('--lite-accent', theme.light);
+      body.style.setProperty('--lite-accent-dark', theme.dark);
+      body.dataset.theme = theme.slug || 'home';
+    }
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', DEEP_BG);
     return theme;
+  }
+
+  function init() {
+    if (!unsubscribeSubjects && typeof sd().onSubjectsChange === 'function') {
+      unsubscribeSubjects = sd().onSubjectsChange((detail) => {
+        if (detail && detail.name && (detail.type === 'update' || detail.type === 'remove')) {
+          clearCache(detail.name);
+        } else {
+          clearCache();
+        }
+      });
+    }
+    applyTheme('home', { force: true });
   }
 
   global.LiteTheme = {
@@ -284,6 +282,7 @@
     getTheme,
     applyTheme,
     applyCardVars,
+    computeSurfaceColors,
     clearCache,
     slugOf,
     nameOfSlug,

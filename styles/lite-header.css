@@ -1,0 +1,389 @@
+/* styles/lite-header.css
+ * Thanh tiêu đề trong suốt cố định của Giao diện Nhẹ (#liteHeader):
+ * - Góc trái: nút viên thuốc Khối | Phạm vi (40px, 999px radius) + nút Quay về kế bên phải.
+ * - Popover Phạm vi + Chọn Khối + Tìm môn giữ nguyên kích thước 276px × 440px (scope-finder.css),
+ *   bề mặt OLED tối sạch không blur, áp viền & điểm nhấn theo môn khi đang mở môn học.
+ */
+
+.lite-header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: calc(var(--safe-top) + 52px);
+  padding: var(--safe-top) var(--safe-right) 10px var(--safe-left);
+  background: transparent;
+  border-bottom: 0;
+  pointer-events: none;
+}
+
+.lite-header > * {
+  pointer-events: auto;
+}
+
+.lite-header.is-scrolled {
+  background: transparent;
+  border-bottom-color: transparent;
+}
+
+.lite-header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.lite-grade-picker {
+  position: relative;
+}
+
+.lite-grade-trigger,
+.lite-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background:
+    linear-gradient(155deg, var(--card-bg-1, #161b2b) 0%, var(--card-bg-2, #0b0e18) 100%) padding-box,
+    linear-gradient(135deg, var(--card-bd-1, rgba(255, 255, 255, 0.26)) 0%, var(--card-bd-2, rgba(255, 255, 255, 0.12)) 100%) border-box;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 8px 22px rgba(0, 0, 0, 0.50);
+  color: #f5f5f7;
+  font-size: 0.84375rem;
+  white-space: nowrap;
+}
+
+.lite-grade-trigger {
+  gap: 8px;
+  padding: 7px 14px;
+  font-weight: 680;
+}
+
+.lite-back {
+  gap: 7px;
+  padding: 7px 15px 7px 11px;
+  font-weight: 650;
+}
+
+.lite-back[hidden] {
+  display: none !important;
+}
+
+.lite-back-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.lite-grade-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), var(--accent-dark, var(--accent)));
+  flex-shrink: 0;
+}
+
+#liteGradeLabel {
+  max-width: 152px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lite-grade-sep {
+  width: 1px;
+  height: 13px;
+  background: rgba(255, 255, 255, 0.22);
+  flex-shrink: 0;
+}
+
+.lite-scope-tag {
+  font-size: 0.78125rem;
+  font-weight: 600;
+  color: var(--soft);
+  white-space: nowrap;
+  transition: color 0.18s ease;
+}
+
+.lite-grade-trigger:hover .lite-scope-tag,
+.lite-grade-trigger[aria-expanded="true"] .lite-scope-tag {
+  color: #ffffff;
+}
+
+.lite-grade-chev {
+  width: 15px;
+  height: 15px;
+  color: var(--soft);
+  flex-shrink: 0;
+  transition: transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1), color 0.18s ease;
+}
+
+.lite-grade-trigger[aria-expanded="true"] {
+  background:
+    linear-gradient(155deg, var(--card-bg-1-hover, #1d1f26) 0%, var(--card-bg-2-hover, #101217) 100%) padding-box,
+    linear-gradient(135deg, var(--card-bd-1-hover, rgba(255, 255, 255, 0.48)) 0%, var(--card-bd-2-hover, rgba(255, 255, 255, 0.24)) 100%) border-box;
+}
+
+.lite-grade-trigger[aria-expanded="true"] .lite-grade-chev {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+
+/* Popover kế thừa đúng kích thước 276px × 440px, bán kính 18px, z-index 40 của scope-finder.css;
+ * bề mặt tối OLED sạch không blur, áp viền & điểm nhấn theo môn khi đang mở môn học */
+.lite-grade-popover.kv-finder-popover {
+  background: linear-gradient(165deg, #101524 0%, #0a0d16 100%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: border-color 0.22s ease;
+}
+
+.lite-grade-popover[hidden] {
+  display: none !important;
+}
+
+body.lite:not([data-theme="home"]) .lite-grade-popover.kv-finder-popover {
+  background: linear-gradient(160deg, var(--card-bg-1, #161b2b) 0%, var(--card-bg-2, #0a0d16) 100%);
+  border-color: var(--card-bd-1, rgba(255, 255, 255, 0.26));
+}
+
+body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-scope,
+body.lite:not([data-theme="home"]) .lite-grade-drop {
+  border-color: color-mix(in srgb, var(--accent) 28%, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.04);
+}
+
+body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-scope.is-open,
+body.lite:not([data-theme="home"]) .lite-grade-drop.is-open {
+  border-color: color-mix(in srgb, var(--accent) 62%, rgba(255, 255, 255, 0.22));
+}
+
+body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-scope-opt.is-selected,
+body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-ctx-badge,
+body.lite:not([data-theme="home"]) .lite-grade-option.is-active .grade-state {
+  background: var(--btn-grad, var(--accent));
+  border-color: color-mix(in srgb, var(--accent) 72%, var(--accent-dark, var(--accent)));
+  color: var(--on-accent, #060913);
+}
+
+body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-school-card,
+body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-class-card {
+  border-color: color-mix(in srgb, var(--accent) 36%, rgba(255, 255, 255, 0.18));
+  background: rgba(255, 255, 255, 0.045);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-ctx-icon {
+  border-color: color-mix(in srgb, var(--accent) 42%, rgba(255, 255, 255, 0.16));
+  color: var(--accent);
+}
+
+body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-ctx-dot,
+body.lite:not([data-theme="home"]) .lite-grade-option.is-active .grade-dot {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-input:focus {
+  border-color: color-mix(in srgb, var(--accent) 76%, #ffffff);
+  box-shadow: none;
+}
+
+body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-list {
+  border-color: color-mix(in srgb, var(--accent) 24%, rgba(255, 255, 255, 0.10));
+}
+
+body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-item.is-current {
+  border-color: color-mix(in srgb, var(--accent) 46%, rgba(255, 255, 255, 0.16));
+  background: rgba(var(--accent-rgb), 0.12);
+}
+
+/* Accordion Chọn Khối (đồng bộ kích thước .kv-finder-scope) */
+.lite-grade-drop {
+  flex-shrink: 0;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  overflow: hidden;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.lite-grade-drop[hidden] {
+  display: none !important;
+}
+
+.lite-grade-drop.is-open {
+  border-color: rgba(255, 255, 255, 0.30);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.lite-grade-drop-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8.5px 11px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lite-grade-drop-head:hover,
+.lite-grade-drop-head:focus-visible {
+  background: rgba(255, 255, 255, 0.05);
+  outline: none;
+}
+
+.lite-grade-drop.is-open .kv-finder-scope-chev {
+  transform: rotate(180deg);
+  color: #ffffff;
+}
+
+.lite-grade-drop-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  transition:
+    grid-template-rows 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s linear 0.3s;
+}
+
+.lite-grade-drop.is-open .lite-grade-drop-wrap {
+  grid-template-rows: 1fr;
+  visibility: visible;
+  transition:
+    grid-template-rows 0.3s cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0s linear 0s;
+}
+
+.lite-grade-drop-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lite-grade-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 7px 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.lite-grade-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 39px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.04);
+  color: #f5f5f7;
+  font-size: 0.84375rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+.lite-grade-option-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.lite-grade-option .grade-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.5;
+  flex-shrink: 0;
+}
+
+.lite-grade-option .grade-lock {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13.5px;
+  height: 13.5px;
+  color: #a1a1aa;
+  opacity: 0.8;
+  flex-shrink: 0;
+}
+
+.lite-grade-option .grade-state {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: #a1a1aa;
+}
+
+.lite-grade-option.is-active {
+  background: rgba(255, 255, 255, 0.10);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.lite-grade-option.is-active .grade-dot {
+  background: #f5f5f7;
+  opacity: 1;
+}
+
+.lite-grade-option.is-active .grade-state {
+  background: #f5f5f7;
+  border-color: #f5f5f7;
+  color: #06070a;
+  font-weight: 700;
+}
+
+.lite-grade-option.is-locked {
+  background: rgba(255, 255, 255, 0.025);
+  color: #86868b;
+  opacity: 0.8;
+}
+
+/* Màn hình nhỏ (<= 480px): giữ nguyên chữ "Quay về" rõ ràng giống HEAD */
+@media (max-width: 480px) {
+  .lite-header-left {
+    gap: 7px;
+  }
+
+  .lite-back {
+    min-height: 36px;
+    padding: 6px 10px 6px 8px;
+    gap: 5px;
+    font-size: 0.8125rem;
+  }
+
+  .lite-grade-trigger {
+    min-height: 36px;
+    padding: 6px 10px;
+    gap: 6px;
+    font-size: 0.8125rem;
+  }
+
+  #liteGradeLabel {
+    max-width: 112px;
+  }
+
+  .lite-scope-tag {
+    font-size: 0.75rem;
+  }
+}

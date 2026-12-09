@@ -106,8 +106,26 @@
   flex-wrap: wrap;
 }
 
-.kv-app-head-extra:empty {
+.kv-app-head-extra:empty,
+.kv-app-head-extra:has(> .kv-pill-row:empty) {
   display: none;
+}
+
+@media (max-width: 600px) {
+  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra:not(:empty)):not(:has(.kv-app-head-extra > .kv-pill-row:empty)) {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra:not(:empty)):not(:has(.kv-app-head-extra > .kv-pill-row:empty)) > .kv-app-head-right {
+    display: contents;
+  }
+  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra:not(:empty)):not(:has(.kv-app-head-extra > .kv-pill-row:empty)) .kv-close-btn {
+    order: 2;
+  }
+  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra:not(:empty)):not(:has(.kv-app-head-extra > .kv-pill-row:empty)) .kv-app-head-extra {
+    order: 3;
+    flex: 1 0 100%;
+  }
 }
 
 /* ==========================================================================
@@ -232,25 +250,25 @@ body:has(.kv-app-overlay.is-page:not([hidden])) #back {
 
 .kv-app-panel.is-page .kv-reader-host,
 .kv-app-panel.is-page .kv-quiz-host {
-  width: min(920px, 100%);
+  width: min(880px, 100%);
   margin: 0 auto;
   padding: clamp(18px, 2.8vw, 30px);
   border-radius: 22px;
   border: 1px solid color-mix(in srgb, var(--accent, #7dd3fc) 26%, rgba(255, 255, 255, 0.14));
   background: linear-gradient(
     165deg,
-    var(--kv-page-surface, rgba(14, 20, 36, 0.82)),
-    var(--kv-page-surface-2, rgba(7, 10, 20, 0.90))
+    var(--kv-page-surface, rgba(11, 15, 26, 0.62)),
+    var(--kv-page-surface-2, rgba(6, 9, 18, 0.76))
   );
   box-shadow:
     0 24px 70px rgba(0, 0, 0, 0.48),
-    0 0 28px color-mix(in srgb, var(--accent, #7dd3fc) 12%, transparent);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+    0 0 28px color-mix(in srgb, var(--accent, #7dd3fc) 10%, transparent);
+  backdrop-filter: blur(20px) saturate(145%);
+  -webkit-backdrop-filter: blur(20px) saturate(145%);
 }
 
 .kv-app-panel.is-page .kv-quiz-topstrip {
-  width: min(920px, calc(100% - 28px));
+  width: min(880px, calc(100% - 28px));
   margin: 14px auto 0;
 }
 

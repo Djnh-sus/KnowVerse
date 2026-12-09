@@ -1,6 +1,8 @@
 // src/app/content-router.js — Đồng bộ URL sâu (/bai/<id>, /bai/lop-<id>, /de/<id>, /de/ngan-hang-<slug>, /de/on-cau-sai-<slug>) trên cùng phiên, hỗ trợ Back & F5 giữ nguyên ngữ cảnh xuất phát.
 
 const ORIGIN_STORAGE_KEY = 'kv_nav_origin_v1';
+const PENDING_DEEP_ROUTE_KEY = 'kv_pending_deep_route_v1';
+const PENDING_ROUTE_TTL_MS = 30 * 60 * 1000;
 const routeStack = [];
 let popListenerBound = false;
 let routeSeq = 0;
@@ -66,6 +68,120 @@ export function buildContentRoutePath(type, idOrMode, subjectName = '') {
   return null;
 }
 
+export function buildShareUrl(kindOrType, id, { accessCode = null } = {}) {
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null'
+      ? window.location.origin
+      : '';
+  const cleanCode = String(accessCode || '').trim().toUpperCase();
+  if (cleanCode) {
+    return `${origin}/?code=${encodeURIComponent(cleanCode)}`;
+  }
+  const cleanId = String(id || '').trim();
+  if (!cleanId) return '';
+  if (kindOrType === 'class_post') {
+    return `${origin}/bai/lop-${encodeURIComponent(cleanId)}`;
+  }
+  if (kindOrType === 'quiz') {
+    return `${origin}/de/${encodeURIComponent(cleanId)}`;
+  }
+  return `${origin}/bai/${encodeURIComponent(cleanId)}`;
+}
+
+export async function copyTextToClipboard(text) {
+  const str = String(text || '');
+  if (!str) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(str);
+      return true;
+    }
+  } catch {
+    // Dự phòng bằng textarea khi trình duyệt chặn navigator.clipboard
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = str;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-9999px';
+    ta.style.left = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, str.length);
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}
+
+export function savePendingDeepRoute(rawRoute) {
+  const clean = String(rawRoute || '').trim();
+  if (!clean) return;
+  try {
+    sessionStorage.setItem(PENDING_DEEP_ROUTE_KEY, JSON.stringify({ route: clean, savedAt: Date.now() }));
+  } catch {
+    // Bỏ qua nếu sessionStorage bị chặn
+  }
+}
+
+export function clearPendingDeepRoute() {
+  try {
+    sessionStorage.removeItem(PENDING_DEEP_ROUTE_KEY);
+  } catch {
+    // Bỏ qua
+  }
+}
+
+function readPendingDeepRouteFromStorage() {
+  try {
+    const raw = sessionStorage.getItem(PENDING_DEEP_ROUTE_KEY);
+    if (!raw) return '';
+    sessionStorage.removeItem(PENDING_DEEP_ROUTE_KEY);
+    if (raw.startsWith('{')) {
+      const parsed = JSON.parse(raw);
+      if (!parsed?.route) return '';
+      if (parsed.savedAt && Date.now() - Number(parsed.savedAt) > PENDING_ROUTE_TTL_MS) return '';
+      return String(parsed.route);
+    }
+    return raw;
+  } catch {
+    return '';
+  }
+}
+
+export function parseInitialRouteInput(rawInput) {
+  const raw = String(rawInput || '').trim();
+  if (!raw) return null;
+
+  try {
+    const url = new URL(raw, 'https://knowverse.local');
+    const codeParam = (url.searchParams.get('code') || '').trim();
+    if (/^[A-Za-z0-9]{6,12}$/.test(codeParam)) {
+      return {
+        type: 'code',
+        code: codeParam.toUpperCase(),
+        canonicalPath: null,
+      };
+    }
+    const contribParam = (url.searchParams.get('contribution') || '').trim();
+    if (contribParam) {
+      return {
+        type: 'contribution',
+        id: contribParam,
+        preferQuiz: false,
+        canonicalPath: `/bai/${encodeURIComponent(contribParam)}`,
+      };
+    }
+    return parseContentRoutePath(url.pathname);
+  } catch {
+    return parseContentRoutePath(raw);
+  }
+}
+
 function ensurePopstateListener() {
   if (popListenerBound) return;
   popListenerBound = true;
@@ -94,7 +210,11 @@ export function pushContentRoute(path, onPopClose) {
   ensurePopstateListener();
 
   const id = ++routeSeq;
-  const fromDeepLink = Boolean(window.__kvPendingDeepRoute === path);
+  const pendingDeep = window.__kvPendingDeepRoute || '';
+  const tailSeg = path.split('/').pop() || '';
+  const fromDeepLink = Boolean(
+    pendingDeep && (pendingDeep === path || (tailSeg && pendingDeep.endsWith(`/${tailSeg}`)))
+  );
   if (fromDeepLink) {
     window.__kvPendingDeepRoute = null;
   }
@@ -149,18 +269,38 @@ export function pushContentRoute(path, onPopClose) {
 }
 
 export function consumeInitialContentRoute() {
-  const raw = window.__kvInitialRoute || '';
-  if (raw) {
+  const memRaw = window.__kvInitialRoute || '';
+  if (memRaw) {
     window.__kvInitialRoute = null;
-    const parsed = parseContentRoutePath(raw);
+    clearPendingDeepRoute();
+    const parsed = parseInitialRouteInput(memRaw);
     if (parsed) {
-      window.__kvPendingDeepRoute = parsed.canonicalPath;
+      if (parsed.canonicalPath) window.__kvPendingDeepRoute = parsed.canonicalPath;
+      return parsed;
+    }
+  }
+
+  const storedRaw = readPendingDeepRouteFromStorage();
+  if (storedRaw) {
+    const parsed = parseInitialRouteInput(storedRaw);
+    if (parsed) {
+      if (parsed.canonicalPath) window.__kvPendingDeepRoute = parsed.canonicalPath;
       return parsed;
     }
   }
 
   try {
     const url = new URL(window.location.href);
+    const codeParam = (url.searchParams.get('code') || '').trim();
+    if (/^[A-Za-z0-9]{6,12}$/.test(codeParam)) {
+      url.searchParams.delete('code');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+      return {
+        type: 'code',
+        code: codeParam.toUpperCase(),
+        canonicalPath: null,
+      };
+    }
     const fromPath = parseContentRoutePath(url.pathname);
     if (fromPath) {
       window.__kvPendingDeepRoute = fromPath.canonicalPath;
@@ -170,6 +310,7 @@ export function consumeInitialContentRoute() {
     if (contribParam) {
       url.searchParams.delete('contribution');
       window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+      window.__kvPendingDeepRoute = `/bai/${encodeURIComponent(contribParam)}`;
       return {
         type: 'contribution',
         id: contribParam,

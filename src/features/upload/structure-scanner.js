@@ -580,8 +580,9 @@ export function expandInlineOptionLines(rawLine) {
     return [trimmed];
   }
 
-  // 1) Dạng trắc nghiệm A. / A) ... B. / B) ...
-  const mcqRegex = /(?:^|[\s\t])(\*?\s*[A-F][.)])\s+/g;
+  // 1) Dạng trắc nghiệm A. / A) ... B. / B) ... (hỗ trợ cả nhãn in đậm/gạch chân như **B.** hoặc ++B.++)
+  const mcqRegex =
+    /(?:^|[\s\t])((?:\*|\*\*|__|\+\+){0,2}\s*[A-F](?:\*\*|__|\+\+)?[.)](?:\*\*|__|\+\+)?)\s+/g;
   const mcqHits = [];
   let m;
   while ((m = mcqRegex.exec(trimmed)) !== null) {
@@ -648,10 +649,165 @@ export function expandInlineOptionLines(rawLine) {
   return [trimmed];
 }
 
+function splitTableCells(line) {
+  const s = String(line || '').trim();
+  if (!s) return [];
+  if (s.includes('|')) {
+    return s
+      .replace(/^\|/, '')
+      .replace(/\|$/, '')
+      .split('|')
+      .map((c) => c.trim());
+  }
+  if (s.includes('\t')) {
+    return s.split('\t').map((c) => c.trim());
+  }
+  if (/\s{2,}/.test(s)) {
+    return s.split(/\s{2,}/).map((c) => c.trim());
+  }
+  return [];
+}
+
+function isMarkdownDividerRow(cells) {
+  return cells.length >= 2 && cells.every((c) => !c || /^:?-+:?$/.test(c));
+}
+
+function extractDetailedSolutionsBlock(lines) {
+  const explainByPart = new Map([
+    ['mcq', new Map()],
+    ['tf', new Map()],
+    ['short', new Map()],
+  ]);
+  const globalExplain = new Map();
+  const ansFromExplainByPart = new Map([
+    ['mcq', new Map()],
+    ['tf', new Map()],
+    ['short', new Map()],
+  ]);
+  const ansFromExplainGlobal = new Map();
+
+  const headingIdx = lines.findIndex((ln, idx) => {
+    if (idx < Math.max(4, Math.floor(lines.length * 0.3))) return false;
+    return /^(?:#{1,3}\s*)?(?:\*\*|__)?(?:hướng\s+dẫn\s+giải(?:\s+chi\s+tiết)?|lời\s+giải(?:\s+chi\s+tiết)?|giải\s+chi\s+tiết)(?:\*\*|__)?\s*[:\-]*$/i.test(
+      ln.trim()
+    );
+  });
+  if (headingIdx < 0) {
+    return {
+      lines,
+      explainKey: {
+        lookup: () => '',
+        size: 0,
+      },
+      fallbackAnswers: {
+        lookup: () => '',
+      },
+    };
+  }
+
+  const tail = lines.slice(headingIdx + 1);
+  let activePart = null;
+  let curQNum = null;
+  let curPart = null;
+  let curBuf = [];
+  let count = 0;
+
+  const flush = () => {
+    if (curQNum == null || !curBuf.length) return;
+    const text = curBuf.join('\n').trim();
+    if (!text) return;
+    if (curPart && explainByPart.has(curPart)) {
+      explainByPart.get(curPart).set(curQNum, text);
+    }
+    if (!globalExplain.has(curQNum) || !curPart) {
+      globalExplain.set(curQNum, text);
+    }
+    const mcqHint = text.match(/(?:chọn|đáp\s+án)\s*[:\-]?\s*\*?\s*([A-F])\b/i);
+    const tfHint = curPart === 'tf' ? parseTfAnswerString(text) : null;
+    if (tfHint) {
+      const tfStr = tfHint.map((v) => (v === true ? 'Đ' : v === false ? 'S' : '?')).join('');
+      if (!tfStr.includes('?')) {
+        ansFromExplainByPart.get('tf').set(curQNum, tfStr);
+        if (!ansFromExplainGlobal.has(curQNum)) ansFromExplainGlobal.set(curQNum, tfStr);
+      }
+    } else if (mcqHint && curPart !== 'short') {
+      const ch = mcqHint[1].toUpperCase();
+      if (curPart && ansFromExplainByPart.has(curPart)) ansFromExplainByPart.get(curPart).set(curQNum, ch);
+      if (!ansFromExplainGlobal.has(curQNum)) ansFromExplainGlobal.set(curQNum, ch);
+    }
+    count += 1;
+  };
+
+  for (const raw of tail) {
+    const t = raw.trim();
+    if (!t) continue;
+    const pHint = detectSectionPartHint(t);
+    if (pHint) {
+      flush();
+      curQNum = null;
+      curBuf = [];
+      activePart = pHint;
+      continue;
+    }
+    const qm = t.match(/^(?:\*\*|__|#{1,4}\s*)?(?:\[)?(?:câu|bài)\s*(\d{1,3})(?:\])?\s*[:.)\-]?(?:\*\*|__)?\s*(.*)$/i);
+    if (qm) {
+      flush();
+      curQNum = Number(qm[1]);
+      curPart = activePart;
+      curBuf = qm[2]?.trim() ? [qm[2].trim()] : [];
+      continue;
+    }
+    if (curQNum != null) curBuf.push(t);
+  }
+  flush();
+
+  if (count < 2) {
+    return {
+      lines,
+      explainKey: { lookup: () => '', size: 0 },
+      fallbackAnswers: { lookup: () => '' },
+    };
+  }
+
+  const hasPartExplain =
+    explainByPart.get('mcq').size > 0 || explainByPart.get('tf').size > 0 || explainByPart.get('short').size > 0;
+  const hasPartFallbackAns =
+    ansFromExplainByPart.get('mcq').size > 0 ||
+    ansFromExplainByPart.get('tf').size > 0 ||
+    ansFromExplainByPart.get('short').size > 0;
+
+  return {
+    lines: lines.slice(0, headingIdx),
+    explainKey: {
+      size: count,
+      lookup(partHint, qNum) {
+        if (partHint && explainByPart.get(partHint)?.has(qNum)) {
+          return explainByPart.get(partHint).get(qNum);
+        }
+        if (partHint && hasPartExplain) return '';
+        return globalExplain.get(qNum) || '';
+      },
+    },
+    fallbackAnswers: {
+      lookup(partHint, qNum) {
+        if (partHint && ansFromExplainByPart.get(partHint)?.has(qNum)) {
+          return ansFromExplainByPart.get(partHint).get(qNum);
+        }
+        if (partHint && hasPartFallbackAns) return '';
+        return ansFromExplainGlobal.get(qNum) || '';
+      },
+    },
+  };
+}
+
 /**
- * Tách bảng / khối đáp án ở cuối đề (hỗ trợ cả đề 1 phần lẫn đề THPT 3 phần PHẦN I / PHẦN II / PHẦN III reset số Câu 1).
+ * Tách bảng / khối đáp án ở cuối đề (hỗ trợ cả đề 1 phần lẫn đề THPT 3 phần PHẦN I / PHẦN II / PHẦN III reset số Câu 1,
+ * bảng đáp án nhiều tầng hàng Word/Markdown/tab và tách riêng khối Lời giải chi tiết cuối đề).
  */
 export function extractTrailingAnswerKey(lines) {
+  const solSplit = extractDetailedSolutionsBlock(lines);
+  const workLines = solSplit.lines;
+
   const byPart = new Map([
     ['mcq', new Map()],
     ['tf', new Map()],
@@ -659,17 +815,17 @@ export function extractTrailingAnswerKey(lines) {
   ]);
   const globalMap = new Map();
   let totalEntries = 0;
-  let cutIndex = lines.length;
+  let cutIndex = workLines.length;
 
-  const headingIdx = lines.findIndex((ln, idx) => {
-    if (idx < Math.max(2, Math.floor(lines.length * 0.25))) return false;
-    return /^(?:#{1,3}\s*)?(?:bảng\s+đáp\s+án|đáp\s+án(?:\s+tham\s+khảo|\s+chi\s+tiết)?|hướng\s+dẫn\s+chấm|key)\s*[:\-]*$/i.test(
+  const headingIdx = workLines.findIndex((ln, idx) => {
+    if (idx < Math.max(2, Math.floor(workLines.length * 0.22))) return false;
+    return /^(?:#{1,3}\s*)?(?:\*\*|__)?(?:bảng\s+đáp\s+án|đáp\s+án(?:\s+tham\s+khảo|\s+chi\s+tiết|\s+trắc\s+nghiệm)?|hướng\s+dẫn\s+chấm|key)(?:\*\*|__)?\s*[:\-]*$/i.test(
       ln.trim()
     );
   });
 
-  const scanStart = headingIdx >= 0 ? headingIdx : Math.max(0, lines.length - 30);
-  const candidateLines = lines.slice(scanStart);
+  const scanStart = headingIdx >= 0 ? headingIdx : Math.max(0, workLines.length - 45);
+  const candidateLines = workLines.slice(scanStart);
 
   const recordAnswer = (part, qNum, ansVal) => {
     if (!Number.isInteger(qNum) || qNum < 1 || qNum > 300 || !ansVal) return;
@@ -685,8 +841,8 @@ export function extractTrailingAnswerKey(lines) {
   };
 
   const pairRegex =
-    /(?:câu\s*)?(\d{1,3})\s*(?:[:.\-)]\s*|\s+)([ĐDSTF](?:[\s,\-/]+[ĐDSTF]){3}(?![A-ZĐ0-9])|[ĐDSTF]{4}(?![A-ZĐ0-9])|[A-F](?![A-ZĐ0-9]))/gi;
-  const compactPairRegex = /\b(\d{1,3})([A-F])\b/g;
+    /(?:[Cc][âÂ][Uu]\s*)?(\d{1,3})\s*(?:[:.\-)]\s*|\s+)([ĐDSTF](?:[\s,\-/]+[ĐDSTF]){3}(?![\p{L}\p{N}])|[ĐDSTF]{4}(?![\p{L}\p{N}])|[A-F](?![\p{L}\p{N}]))/gu;
+  const compactPairRegex = /(?<![\p{L}\p{N}])(\d{1,3})([A-F])(?![\p{L}\p{N}])/gu;
 
   let activeKeyPart = null;
   const matchedLineIndices = [];
@@ -695,6 +851,16 @@ export function extractTrailingAnswerKey(lines) {
     const raw = candidateLines[i].trim();
     if (!raw) continue;
     if (headingIdx >= 0 && i === 0) continue;
+
+    // Khi không có tiêu đề "BẢNG ĐÁP ÁN", tuyệt đối bỏ qua dòng câu hỏi, câu dẫn dài chứa '?' hoặc dòng phương án A./B./a)
+    if (
+      headingIdx < 0 &&
+      (raw.includes('?') ||
+        (/^(?:câu|bài)\s*\d+\s*[:.)\-]/i.test(raw) && raw.length > 26) ||
+        /^(?:\*|\*\*|__|\+\+){0,2}[A-Fa-d](?:\*\*|__|\+\+)?[.)]\s+/u.test(raw))
+    ) {
+      continue;
+    }
 
     const partHint = detectSectionPartHint(raw);
     if (partHint) {
@@ -722,24 +888,59 @@ export function extractTrailingAnswerKey(lines) {
       }
     }
 
-    // Bảng Markdown / Word table dạng: "Câu | 1 | 2 | 3" + "Đáp án | A | B | C"
-    if (raw.includes('|') && i + 1 < candidateLines.length && candidateLines[i + 1].includes('|')) {
-      const rowA = raw.split('|').map((c) => c.trim()).filter(Boolean);
-      const rowB = candidateLines[i + 1].split('|').map((c) => c.trim()).filter(Boolean);
-      const nums = rowA.map((c) => (/^\d{1,3}$/.test(c) ? Number(c) : null));
-      const numCount = nums.filter((n) => n != null).length;
-      if (numCount >= 2 && rowA.length === rowB.length) {
-        let added = 0;
-        for (let k = 0; k < rowA.length; k += 1) {
-          if (nums[k] != null && rowB[k]) {
-            recordAnswer(activeKeyPart, nums[k], rowB[k]);
-            added += 1;
+    // Bảng Markdown / Word table / Tab nhiều tầng hàng:
+    // "Câu | 1 | 2 | 3" (+ tùy chọn "|---|---|---|") + "Đáp án | A | B | C" (hoặc giá trị ngắn / ĐSĐS)
+    const rowA = splitTableCells(raw);
+    if (rowA.length >= 2) {
+      let nextIdx = i + 1;
+      while (nextIdx < candidateLines.length && !candidateLines[nextIdx].trim()) nextIdx += 1;
+      if (nextIdx < candidateLines.length && isMarkdownDividerRow(splitTableCells(candidateLines[nextIdx]))) {
+        nextIdx += 1;
+      }
+      if (nextIdx < candidateLines.length) {
+        const rowB = splitTableCells(candidateLines[nextIdx]);
+        const nums = rowA.map((c) => {
+          const m = c.match(/^(?:câu\s*)?(\d{1,3})$/i);
+          return m ? Number(m[1]) : null;
+        });
+        const numCount = nums.filter((n) => n != null).length;
+        if (numCount >= 2 && rowB.length >= numCount) {
+          let added = 0;
+          for (let k = 0; k < rowA.length; k += 1) {
+            const cellVal = rowB[k];
+            if (nums[k] != null && cellVal && cellVal.length <= 60) {
+              const looksLikeAns =
+                activeKeyPart === 'short' ||
+                /^[A-F]$/i.test(cellVal) ||
+                Boolean(parseTfAnswerString(cellVal)) ||
+                (headingIdx >= 0 && /^[-+]?\d+(?:[.,/]\d+)?$/.test(cellVal));
+              if (looksLikeAns) {
+                const effPart =
+                  activeKeyPart ||
+                  (parseTfAnswerString(cellVal) ? 'tf' : /^[A-F]$/i.test(cellVal) ? 'mcq' : 'short');
+                recordAnswer(effPart, nums[k], cellVal);
+                added += 1;
+              }
+            }
+          }
+          if (added >= 2) {
+            for (let x = i; x <= nextIdx; x += 1) matchedLineIndices.push(scanStart + x);
+            i = nextIdx;
+            continue;
           }
         }
-        if (added >= 2) {
-          matchedLineIndices.push(scanStart + i, scanStart + i + 1);
-          i += 1;
-          continue;
+      }
+
+      // Bảng Đúng/Sai dạng 1 câu / 1 hàng: "Câu 1 | Đ | S | Đ | S"
+      if (rowA.length >= 5) {
+        const firstNum = rowA[0].match(/^(?:câu\s*)?(\d{1,3})$/i);
+        if (firstNum) {
+          const joinedRest = rowA.slice(1, 5).join(' ');
+          if (parseTfAnswerString(joinedRest)) {
+            recordAnswer(activeKeyPart || 'tf', Number(firstNum[1]), joinedRest);
+            matchedLineIndices.push(scanStart + i);
+            continue;
+          }
         }
       }
     }
@@ -772,14 +973,29 @@ export function extractTrailingAnswerKey(lines) {
   }
 
   if (totalEntries >= 2) {
-    cutIndex = headingIdx >= 0 ? headingIdx : Math.min(...matchedLineIndices);
+    const candidateCut = headingIdx >= 0 ? headingIdx : Math.min(...matchedLineIndices);
+    // Khi không có tiêu đề BẢNG ĐÁP ÁN, đảm bảo phía sau candidateCut không còn chứa dòng câu hỏi + phương án thật
+    const tailHasRealQuestions =
+      headingIdx < 0 &&
+      workLines
+        .slice(candidateCut)
+        .some((l) => /^(?:\*|\*\*|__|\+\+){0,2}A(?:\*\*|__|\+\+)?[.)]\s+/u.test(l.trim()));
+    if (tailHasRealQuestions) {
+      byPart.forEach((mp) => mp.clear());
+      globalMap.clear();
+    } else {
+      cutIndex = candidateCut;
+    }
   } else {
     byPart.forEach((mp) => mp.clear());
     globalMap.clear();
   }
 
+  const hasPartKeys = byPart.get('mcq').size > 0 || byPart.get('tf').size > 0 || byPart.get('short').size > 0;
+
   return {
-    contentLines: lines.slice(0, cutIndex),
+    contentLines: workLines.slice(0, cutIndex),
+    explainKey: solSplit.explainKey,
     answerKey: {
       byPart,
       global: globalMap,
@@ -787,6 +1003,9 @@ export function extractTrailingAnswerKey(lines) {
         if (partHint && byPart.get(partHint)?.has(qNum)) {
           return byPart.get(partHint).get(qNum);
         }
+        const fromSol = solSplit.fallbackAnswers.lookup(partHint, qNum);
+        if (fromSol) return fromSol;
+        if (partHint && hasPartKeys) return '';
         return globalMap.get(qNum) || '';
       },
     },
@@ -829,7 +1048,62 @@ function matchTfStatementLine(line) {
   return { letter: m[1] || m[2], body: m[3].trim() };
 }
 
-function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', partHint = null) {
+function parseMcqOptionLine(rawLine) {
+  const s = String(rawLine || '').trim();
+  const m = s.match(/^(\*?)\s*((?:\*\*|__|\+\+){0,2})([A-F])((?:\*\*|__|\+\+){0,2})([.)])((?:\*\*|__|\+\+){0,2})\s*(.+)$/);
+  if (!m) return null;
+
+  const starred = m[1] === '*';
+  const preMark = m[2] || '';
+  const midMark = m[4] || '';
+  const postMark = m[6] || '';
+  let body = m[7].trim();
+
+  const hasUnderlineLabel = preMark.includes('++') || midMark.includes('++') || postMark.includes('++');
+  const hasBoldLabel =
+    preMark.includes('**') ||
+    preMark.includes('__') ||
+    midMark.includes('**') ||
+    midMark.includes('__') ||
+    postMark.includes('**') ||
+    postMark.includes('__');
+
+  let boldFull = false;
+  let underlineFull = false;
+
+  if (preMark.includes('++') && !midMark.includes('++') && !postMark.includes('++') && body.endsWith('++')) {
+    underlineFull = true;
+    body = body.slice(0, -2).trim();
+  }
+  if ((preMark.includes('**') || preMark.includes('__')) && !midMark && !postMark) {
+    if (body.endsWith('**') || body.endsWith('__')) {
+      boldFull = true;
+      body = body.slice(0, -2).trim();
+    }
+  }
+  if (/^(?:\*\*|__).+(?:\*\*|__)$/.test(body)) {
+    boldFull = true;
+    body = body.slice(2, -2).trim();
+  }
+  if (/^\+\+.+\+\+$/.test(body)) {
+    underlineFull = true;
+    body = body.slice(2, -2).trim();
+  }
+  body = body.replace(/^\+\+(.+)\+\+$/, '$1').trim();
+
+  return {
+    starred,
+    label: m[3],
+    text: cleanHtmlToMarkdown(body, { inline: true }),
+    clue: {
+      underline: hasUnderlineLabel || underlineFull,
+      boldLabel: hasBoldLabel || boldFull,
+      boldFull,
+    },
+  };
+}
+
+function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', partHint = null, externalExplain = '') {
   const expanded = [];
   for (const raw of blockLines) {
     const parts = expandInlineOptionLines(raw);
@@ -838,6 +1112,7 @@ function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', partHint
 
   const stemLines = [];
   const mcqOpts = [];
+  const mcqClues = [];
   const tfOpts = [];
   const tfVals = [];
   const ansLines = [];
@@ -864,7 +1139,6 @@ function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', partHint
     if (/^(?:\*\*|__)?(?:đáp án|đa|key|chọn đáp án|kết quả)(?:\*\*|__)?\s*[:\-]?\s*(.*)$/i.test(t)) {
       const m = t.match(/^(?:\*\*|__)?(?:đáp án|đa|key|chọn đáp án|kết quả)(?:\*\*|__)?\s*[:\-]?\s*(.*)$/i);
       const rest = (m?.[1] || '').trim();
-      // Tránh nhầm câu dẫn "Kết quả của phép tính là..." với dòng đáp án
       if (/[:\-]/.test(t) || /^(?:đáp án|đa|key|chọn đáp án)\b/i.test(t)) {
         inAnswer = true;
         if (rest) ansLines.push(rest);
@@ -891,19 +1165,20 @@ function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', partHint
       continue;
     }
 
-    const mcqMatch = t.match(/^(\*?)\s*(?:\*\*|__)?([A-F])[.)](?:\*\*|__)?\s*(.+)$/);
-    if (mcqMatch) {
-      if (mcqMatch[1] === '*') starredIdx = mcqOpts.length;
-      mcqOpts.push(cleanHtmlToMarkdown(mcqMatch[3], { inline: true }));
+    const parsedMcq = parseMcqOptionLine(t);
+    if (parsedMcq) {
+      if (parsedMcq.starred) starredIdx = mcqOpts.length;
+      mcqOpts.push(parsedMcq.text);
+      mcqClues.push(parsedMcq.clue);
       continue;
     }
 
     // Dòng tiếp nối của phương án trước đó
-    if (mcqOpts.length > 0 && !/^(?:câu|bài)\s*\d+/i.test(t)) {
+    if (mcqOpts.length > 0 && !/^(?:\[)?(?:câu|bài)\s*\d+/i.test(t)) {
       mcqOpts[mcqOpts.length - 1] = `${mcqOpts[mcqOpts.length - 1]} ${cleanHtmlToMarkdown(t, { inline: true })}`.trim();
       continue;
     }
-    if (tfOpts.length > 0 && !/^(?:câu|bài)\s*\d+/i.test(t)) {
+    if (tfOpts.length > 0 && !/^(?:\[)?(?:câu|bài)\s*\d+/i.test(t)) {
       tfOpts[tfOpts.length - 1] = `${tfOpts[tfOpts.length - 1]} ${cleanHtmlToMarkdown(t, { inline: true })}`.trim();
       continue;
     }
@@ -915,14 +1190,15 @@ function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', partHint
   const rawStem = cleanHtmlToMarkdown(
     stemLines
       .join('\n')
-      .replace(/^(?:\*\*|__)?(?:câu|bài|question)\s*\d+\s*(?:\([^)]*\))?\s*[:.)\-]?(?:\*\*|__)?\s*/i, '')
+      .replace(/^(?:\*\*|__|#{1,4}\s*)?(?:\[)?(?:câu|bài|question)\s*\d+(?:\])?\s*(?:\([^)]*\))?\s*[:.)\-]?(?:\*\*|__)?\s*/i, '')
       .replace(/^\d+\s*[.)]\s*/, '')
       .trim(),
     { inline: false }
   );
 
   const contentDoc = markdownToDoc(rawStem || cleanHtmlToMarkdown(expanded.join('\n')));
-  const explainDoc = explainLines.length ? markdownToDoc(cleanHtmlToMarkdown(explainLines.join('\n'))) : null;
+  const finalExplainText = explainLines.length ? explainLines.join('\n') : String(externalExplain || '').trim();
+  const explainDoc = finalExplainText ? markdownToDoc(cleanHtmlToMarkdown(finalExplainText)) : null;
 
   // Trường hợp giáo viên viết 4 ý A./B./C./D. nhưng nằm trong PHẦN II (Đúng/Sai)
   const promotedTfOpts =
@@ -954,9 +1230,22 @@ function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', partHint
   }
 
   if (mcqOpts.length >= 2) {
-    let ansIdx = starredIdx;
-    if (ansIdx == null && effectiveAns) {
-      ansIdx = parseLetterToIndex(effectiveAns, mcqOpts.length);
+    // 1. Ưu tiên đáp án tường minh (dòng "Đáp án:" hoặc Bảng đáp án cuối đề)
+    let ansIdx = effectiveAns ? parseLetterToIndex(effectiveAns, mcqOpts.length) : null;
+    // 2. Nếu không có đáp án tường minh -> lấy dấu `*` (từ .docx/.html highlight/màu đỏ/gạch chân/in đậm hoặc đánh dấu tay)
+    if (ansIdx == null) ansIdx = starredIdx;
+    // 3. Nếu vẫn chưa có -> lấy lựa chọn duy nhất được gạch chân hoặc in đậm (chỉ cần ở nhãn A/B/C/D)
+    if (ansIdx == null) {
+      for (const tier of ['underline', 'boldLabel', 'boldFull']) {
+        const hits = [];
+        for (let k = 0; k < mcqClues.length; k += 1) {
+          if (mcqClues[k]?.[tier] === true) hits.push(k);
+        }
+        if (hits.length === 1) {
+          ansIdx = hits[0];
+          break;
+        }
+      }
     }
     return normalizeIncomingQuestion(
       { qtype: 'mcq', content: contentDoc, options: mcqOpts.slice(0, 6), answer: { index: ansIdx }, explain: explainDoc },
@@ -1001,15 +1290,20 @@ export function computeQuizDiagnostics(questions, extra = {}) {
   let short = 0;
   let missingAnswerCount = 0;
   let oversizedOptionCount = 0;
+  const questionIssues = [];
 
-  for (const q of list) {
+  for (let i = 0; i < list.length; i += 1) {
+    const q = list[i];
     if (q.qtype === 'mcq') mcq += 1;
     else if (q.qtype === 'tf') tf += 1;
     else short += 1;
 
-    if (isQuestionMissingAnswer(q)) missingAnswerCount += 1;
-    if (Array.isArray(q.options) && q.options.some((o) => String(o || '').length > 260)) {
-      oversizedOptionCount += 1;
+    const missing = isQuestionMissingAnswer(q);
+    const oversized = Array.isArray(q.options) && q.options.some((o) => String(o || '').length > 260);
+    if (missing) missingAnswerCount += 1;
+    if (oversized) oversizedOptionCount += 1;
+    if (missing || oversized) {
+      questionIssues.push({ index: i, missing, oversized });
     }
   }
 
@@ -1018,7 +1312,7 @@ export function computeQuizDiagnostics(questions, extra = {}) {
     warnings.push(`${missingAnswerCount}/${list.length} câu chưa có đáp án.`);
   }
   if (oversizedOptionCount > 0) {
-    warnings.push(`${oversizedOptionCount} câu có phương án dài bất thường (nên chạy AI nhẹ quét cấu trúc).`);
+    warnings.push(`${oversizedOptionCount} câu có phương án dài bất thường, nên quét lại cấu trúc bằng AI.`);
   }
 
   const confidence =
@@ -1037,7 +1331,9 @@ export function computeQuizDiagnostics(questions, extra = {}) {
     short,
     missingAnswerCount,
     oversizedOptionCount,
+    questionIssues,
     answerKeyAppliedCount: extra.answerKeyAppliedCount || 0,
+    explainAppliedCount: extra.explainAppliedCount || 0,
     source: extra.source || 'local_text',
     confidence,
     warnings,
@@ -1073,12 +1369,12 @@ export function scanRawQuizDeterministically(rawText) {
   }
 
   const allLines = clean.split('\n');
-  const { contentLines, answerKey } = extractTrailingAnswerKey(allLines);
+  const { contentLines, answerKey, explainKey } = extractTrailingAnswerKey(allLines);
 
   const isQuestionStart = (line) => {
     const t = line.trim();
     return (
-      /^(?:\*\*|__|#{1,4}\s*)?(?:câu|bài|question)\s*\d+\s*(?:\([^)]*\))?\s*[:.)\-]?/i.test(t) ||
+      /^(?:\*\*|__|#{1,4}\s*)?(?:\[)?(?:câu|bài|question)\s*\d+(?:\])?\s*(?:\([^)]*\))?\s*[:.)\-]?/i.test(t) ||
       /^(?:\*\*|__)?\d{1,3}\s*[.)]\s+\S/.test(t)
     );
   };
@@ -1086,23 +1382,26 @@ export function scanRawQuizDeterministically(rawText) {
   const extractQuestionNumber = (line) => {
     const t = line.trim();
     const m =
-      t.match(/^(?:\*\*|__|#{1,4}\s*)?(?:câu|bài|question)\s*(\d+)/i) ||
+      t.match(/^(?:\*\*|__|#{1,4}\s*)?(?:\[)?(?:câu|bài|question)\s*(\d+)/i) ||
       t.match(/^(?:\*\*|__)?(\d{1,3})\s*[.)]\s+\S/);
     return m ? Number(m[1]) : null;
   };
 
   const blocks = [];
+  const preambleLines = [];
   let curLines = [];
   let curQNum = null;
   let curPartHint = null;
   let activePartHint = null;
   let sawNumberedStart = false;
+  let sawAnySection = false;
 
   for (const rawLine of contentLines) {
     const trimmed = rawLine.trim();
 
     const detectedPart = detectSectionPartHint(trimmed);
     if (detectedPart && !isQuestionStart(trimmed)) {
+      sawAnySection = true;
       if (curLines.length) {
         blocks.push({ lines: curLines, qNum: curQNum, partHint: curPartHint });
         curLines = [];
@@ -1116,6 +1415,7 @@ export function scanRawQuizDeterministically(rawText) {
       (/^#{1,3}\s+/.test(trimmed) || /^(?:phần|part)\s+[IVX0-9]+/i.test(trimmed)) &&
       !isQuestionStart(trimmed)
     ) {
+      sawAnySection = true;
       if (curLines.length) {
         blocks.push({ lines: curLines, qNum: curQNum, partHint: curPartHint });
         curLines = [];
@@ -1135,12 +1435,25 @@ export function scanRawQuizDeterministically(rawText) {
       continue;
     }
 
+    if (!sawNumberedStart && !sawAnySection) {
+      if (trimmed) preambleLines.push(trimmed);
+      continue;
+    }
+
     if (trimmed || curLines.length > 0) {
       curLines.push(rawLine);
     }
   }
   if (curLines.length > 0) {
     blocks.push({ lines: curLines, qNum: curQNum, partHint: curPartHint });
+  }
+
+  let detectedTitle = '';
+  if (sawNumberedStart && preambleLines.length > 0) {
+    const firstPreamble = preambleLines[0].replace(/^#{1,4}\s+/, '').trim();
+    if (firstPreamble.length >= 4 && firstPreamble.length <= 160 && !/^[A-F][.)]\s+/.test(firstPreamble)) {
+      detectedTitle = firstPreamble;
+    }
   }
 
   let finalBlocks = blocks;
@@ -1152,10 +1465,13 @@ export function scanRawQuizDeterministically(rawText) {
       .filter((arr) => arr.length > 0);
     if (byParagraph.length >= 2) {
       finalBlocks = byParagraph.map((arr, idx) => ({ lines: arr, qNum: idx + 1, partHint: activePartHint }));
+    } else if (finalBlocks.length === 0 && preambleLines.length > 0) {
+      finalBlocks = [{ lines: preambleLines, qNum: 1, partHint: activePartHint }];
     }
   }
 
   let answerKeyAppliedCount = 0;
+  let explainAppliedCount = 0;
   const questions = [];
   for (let i = 0; i < finalBlocks.length && questions.length < 200; i += 1) {
     const blk = finalBlocks[i];
@@ -1163,16 +1479,19 @@ export function scanRawQuizDeterministically(rawText) {
     if (!nonEmpty.length) continue;
     const keyNum = blk.qNum || questions.length + 1;
     const extAns = answerKey.lookup(blk.partHint, keyNum);
+    const extExp = explainKey?.lookup ? explainKey.lookup(blk.partHint, keyNum) : '';
     if (extAns) answerKeyAppliedCount += 1;
-    questions.push(parseQuizBlockLines(nonEmpty, questions.length, extAns, blk.partHint));
+    if (extExp) explainAppliedCount += 1;
+    questions.push(parseQuizBlockLines(nonEmpty, questions.length, extAns, blk.partHint, extExp));
   }
 
   const diagnostics = computeQuizDiagnostics(questions, {
     source: 'local_text',
     answerKeyAppliedCount,
+    explainAppliedCount,
   });
 
-  return { questions, title: '', diagnostics };
+  return { questions, title: detectedTitle, diagnostics };
 }
 
 /**
@@ -1187,20 +1506,20 @@ export function shouldRecommendAiScan(scanResult, rawText, kind) {
     const diag = scanResult?.diagnostics;
     if (diag?.source === 'json_quiz') return { recommended: false, reason: '' };
     if (len > 450 && qs.length <= 1) {
-      return { recommended: true, reason: 'Văn bản dài nhưng chỉ tách được 1 câu — nên chạy AI nhẹ quét cấu trúc.' };
+      return { recommended: true, reason: 'Văn bản dài nhưng chỉ tách được 1 câu, nên quét lại cấu trúc bằng AI.' };
     }
     if (diag?.oversizedOptionCount > 0) {
-      return { recommended: true, reason: 'Có phương án dài bất thường — nên chạy AI nhẹ tách lại câu và đáp án.' };
+      return { recommended: true, reason: 'Có phương án dài bất thường, nên dùng AI tách lại câu hỏi và đáp án.' };
     }
     if (qs.length > 0 && diag?.short === qs.length && /[A-D][.)]\s+/i.test(rawText)) {
-      return { recommended: true, reason: 'Phát hiện ký hiệu A/B/C/D chưa tách chuẩn — nên chạy AI nhẹ quét cấu trúc.' };
+      return { recommended: true, reason: 'Phát hiện ký hiệu A/B/C/D chưa tách đúng định dạng, nên quét lại cấu trúc bằng AI.' };
     }
     return { recommended: false, reason: '' };
   }
 
   const hasMarkdownStruct = /^#{2,3}\s+|^\s*[-*+]\s+|^\s*\d+\.\s+/m.test(rawText);
   if (len > 500 && !hasMarkdownStruct) {
-    return { recommended: true, reason: 'Văn bản thô chưa chia đề mục — có thể chạy AI nhẹ đánh dấu cấu trúc.' };
+    return { recommended: true, reason: 'Văn bản chưa phân chia đề mục, có thể dùng AI đánh dấu cấu trúc.' };
   }
   return { recommended: false, reason: '' };
 }

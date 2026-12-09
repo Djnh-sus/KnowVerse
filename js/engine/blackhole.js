@@ -183,31 +183,37 @@ function createBlackHole(container, graph, options = {}) {
     regions = structuredClone(next.regions || {});
     const regionEntries = Object.entries(regions);
     const total = regionEntries.length;
-    orbitExtentScale = total <= 6 ? 1 : 1 + (total - 6) * 0.115;
 
-    // Quỹ đạo elip tham số chuẩn: x(θ) = a·cos(θ), y(θ) = b·sin(θ) (khớp tỉ lệ cân đối Ảnh 1, luôn nằm gọn trong màn hình ở mọi góc quay)
+    // Quỹ đạo elip tham số chuẩn: x(θ) = a·cos(θ), y(θ) = b·sin(θ)
+    // Hỗ trợ nhiều vòng elip đồng tâm xen kẽ góc (mỗi môn mang `r.orbitScale` từ StudyData.buildGraphFromSubjects)
     const ELLIPSE_A = 1.24;
     const ELLIPSE_B = 0.86;
-    const orbitA = ELLIPSE_A * orbitExtentScale;
-    const orbitB = ELLIPSE_B * orbitExtentScale;
+    const fallbackExtentScale = total <= 5 ? 1 : 1 + (total - 5) * 0.12;
     const startAngle = total === 5 ? (54 * Math.PI) / 180 : -Math.PI / 2;
+    let maxRingScale = 1;
 
     regionEntries.forEach(([, r], idx) => {
       const baseAngle = Number.isFinite(r.orbitAngle)
         ? r.orbitAngle
         : startAngle + (idx / Math.max(1, total)) * Math.PI * 2;
+      const ringScale = Number.isFinite(r.orbitScale) && r.orbitScale > 0 ? r.orbitScale : fallbackExtentScale;
+      if (ringScale > maxRingScale) maxRingScale = ringScale;
+      const rOrbitA = ELLIPSE_A * ringScale;
+      const rOrbitB = ELLIPSE_B * ringScale;
       r.orbitAngle = baseAngle;
-      r.orbitA = orbitA;
-      r.orbitB = orbitB;
+      r.orbitScale = ringScale;
+      r.orbitA = rOrbitA;
+      r.orbitB = rOrbitB;
       r.orbitZ = Array.isArray(r.center) ? (r.center[2] || 0) : 0;
       r.center = [
-        orbitA * Math.cos(baseAngle),
-        orbitB * Math.sin(baseAngle),
+        rOrbitA * Math.cos(baseAngle),
+        rOrbitB * Math.sin(baseAngle),
         r.orbitZ,
       ];
       r.spread = (r.spread || [0.18, 0.18, 0.16]).map(v => v * 0.76);
       r.extent = 0.36;
     });
+    orbitExtentScale = maxRingScale;
 
     clusters = regionEntries.map(([name, r], index) => ({
       name,

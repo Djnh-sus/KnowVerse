@@ -191,7 +191,7 @@
       toast(`Đã chọn Khối ${g}`);
     },
     onLockedGrade(item) {
-      toast(`${item.label} sắp mở — hiện đang mở Khối ${state.grade}`);
+      toast(`${item.label} sắp ra mắt. Hiện tại hệ thống đang mở Khối ${state.grade}.`);
     },
   });
 
@@ -246,6 +246,7 @@
       if (state.subject && changeDetail.name === state.subject) {
         subjectSystem?.refreshCurrentTheme?.();
         panelsController?.refreshTheme?.(state.subject);
+        panelsController?.refreshCounts?.(state.subject);
         detailModal.refreshTheme?.(state.subject);
         if (changeDetail.contentChanged && detailModal.isOpen) {
           detailModal.refreshContent?.();
@@ -280,6 +281,9 @@
   }
   onSubjectsChange(syncSubjects);
   window.addEventListener('kv:data', () => {
+    if (state.subject) {
+      panelsController?.refreshCounts?.(state.subject);
+    }
     if (detailModal.isOpen) {
       detailModal.refreshContent?.();
     }
@@ -465,7 +469,7 @@
         subjectSystem.updateFrame(frame);
         subjectFinder?.updateFrame(frame);
       },
-      label: 'Bản đồ vũ trụ các môn học. Kéo để di chuyển, cuộn hoặc chụm 2 ngón để thu phóng, bấm tên môn để vào học.',
+      label: 'Không gian môn học 3D. Kéo để di chuyển, cuộn hoặc chụm 2 ngón để thu phóng, chọn môn để vào học.',
     });
 
     window.addEventListener('pointermove', (e) => {

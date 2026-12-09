@@ -17,6 +17,7 @@ export function updateNotifBadge(count) {
     badge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
     badge.hidden = unreadCount === 0;
   }
+  window.KV_SHELL?.setNotifBadge?.(unreadCount);
 }
 
 function readShownNotifIds(uid) {
@@ -55,12 +56,12 @@ function announceReviewToasts(uid, rows) {
     const postTitle = String(approvedList[0].body || '').trim();
     showToast(
       postTitle
-        ? `Bài "${postTitle}" của bạn đã được duyệt! Xem trong Cá nhân → Thông báo.`
-        : 'Bài của bạn đã được duyệt! Xem trong Cá nhân → Thông báo.',
+        ? `Bài "${postTitle}" đã được duyệt. Xem chi tiết tại mục Thông báo.`
+        : 'Bài viết đã được duyệt. Xem chi tiết tại mục Thông báo.',
       5200
     );
   } else if (approvedList.length > 1) {
-    showToast(`Bạn có ${approvedList.length} bài đã được duyệt! Mở Cá nhân → Thông báo để xem.`, 5200);
+    showToast(`Bạn có ${approvedList.length} bài viết đã được duyệt. Xem tại mục Thông báo.`, 5200);
   } else {
     const latest = freshReviews[0];
     showToast(

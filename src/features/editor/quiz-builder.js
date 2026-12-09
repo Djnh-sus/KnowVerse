@@ -224,7 +224,7 @@ export function mountQuizBuilder(hostEl, { initialQuestions = [], onChange = nul
         value: q.qtype,
         searchable: false,
         ariaLabel: `Loại câu hỏi ${idx + 1}`,
-        style: { width: 'auto', minWidth: '175px', minHeight: '36px' },
+        style: { width: 'auto', minWidth: '175px', maxWidth: '100%', minHeight: '36px' },
         onChange: (nextType) => {
           const keptKey = q.question_key;
           const keptContent = q.content;

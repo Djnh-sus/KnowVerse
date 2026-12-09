@@ -380,6 +380,15 @@
 
       const allowRowAnim = animateRows && Boolean(global.gsap) && !global.UIMotion?.isReduced;
 
+      const STAR_SVG =
+        '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">' +
+        '<path d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z"/>' +
+        '</svg>';
+      const CHEV_SVG =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+        '<path d="M9 6l6 6-6 6"/>' +
+        '</svg>';
+
       filtered.forEach((item, n) => {
         const row = document.createElement('button');
         row.type = 'button';
@@ -390,36 +399,92 @@
 
         const idxBadge = document.createElement('span');
         idxBadge.className = 'detail-row-idx';
-        idxBadge.textContent = String(item.index);
+        idxBadge.setAttribute('aria-hidden', 'true');
+        const seed = item.iconSeed ?? item.ref?.contributionId ?? item.ref?.postId ?? item.index ?? n;
+        const iconSvg = global.StudyData?.getSubjectItemIconSvg?.(currentSubject, seed);
+        if (iconSvg) {
+          idxBadge.innerHTML = iconSvg;
+        } else {
+          idxBadge.textContent = String(item.index ?? n + 1);
+        }
 
         const textWrap = document.createElement('span');
         textWrap.className = 'detail-row-text';
 
+        const headLine = document.createElement('span');
+        headLine.className = 'detail-row-head';
+
         const titleEl = document.createElement('span');
         titleEl.className = 'detail-row-title';
         titleEl.textContent = item.title;
-
-        const metaEl = document.createElement('span');
-        metaEl.className = 'detail-row-meta';
-        metaEl.textContent = item.meta;
-
-        textWrap.append(titleEl, metaEl);
-        left.append(idxBadge, textWrap);
-
-        const right = document.createElement('span');
-        right.className = 'detail-row-right';
+        headLine.appendChild(titleEl);
 
         if (item.tag) {
           const tag = document.createElement('span');
           tag.className = 'detail-row-tag';
           tag.textContent = item.tag;
-          right.appendChild(tag);
+          headLine.appendChild(tag);
         }
 
-        const go = document.createElement('span');
-        go.className = 'detail-row-go';
-        go.textContent = item.action || 'Mở →';
-        right.appendChild(go);
+        if (item.visibilityTag) {
+          const vis = document.createElement('span');
+          vis.className = `detail-row-vis is-${item.visibility || 'unlisted'}`;
+          vis.textContent = item.visibilityTag;
+          headLine.appendChild(vis);
+        }
+
+        const metaEl = document.createElement('span');
+        metaEl.className = 'detail-row-meta';
+        metaEl.textContent = item.meta;
+
+        textWrap.append(headLine, metaEl);
+        left.append(idxBadge, textWrap);
+
+        const right = document.createElement('span');
+        right.className = 'detail-row-right';
+
+        const isClassPost = item.ref?.type === 'class_post';
+        if (!isClassPost) {
+          const rCount = Number(item.ratingCount || 0);
+          const hasRating = rCount > 0 && item.ratingAvg != null && Number.isFinite(Number(item.ratingAvg));
+          const ratingBox = document.createElement('span');
+          ratingBox.className = `detail-row-rating${hasRating ? ' has-rating' : ' is-empty'}`;
+          ratingBox.title = hasRating
+            ? `${Number(item.ratingAvg).toFixed(1)}/5 sao (${rCount} đánh giá)`
+            : 'Chưa có đánh giá';
+
+          const starIcon = document.createElement('span');
+          starIcon.className = 'detail-row-star';
+          starIcon.innerHTML = STAR_SVG;
+          ratingBox.appendChild(starIcon);
+
+          if (hasRating) {
+            const valEl = document.createElement('span');
+            valEl.className = 'detail-row-rating-val';
+            valEl.textContent = Number(item.ratingAvg).toFixed(1);
+            const cntEl = document.createElement('span');
+            cntEl.className = 'detail-row-rating-cnt';
+            cntEl.textContent = `(${rCount})`;
+            ratingBox.append(valEl, cntEl);
+          } else {
+            const emptyEl = document.createElement('span');
+            emptyEl.className = 'detail-row-rating-empty';
+            emptyEl.textContent = 'Chưa có';
+            ratingBox.appendChild(emptyEl);
+          }
+
+          right.appendChild(ratingBox);
+
+          const go = document.createElement('span');
+          go.className = 'detail-row-go is-chev';
+          go.innerHTML = CHEV_SVG;
+          right.appendChild(go);
+        } else {
+          const go = document.createElement('span');
+          go.className = 'detail-row-go';
+          go.textContent = item.action || 'Mở xem →';
+          right.appendChild(go);
+        }
 
         row.append(left, right);
 
@@ -534,7 +599,7 @@
 
       const subPill = document.createElement('span');
       subPill.className = 'detail-subject-pill';
-      subPill.textContent = subjectName;
+      subPill.textContent = info.fullName || subjectName;
 
       const countPill = document.createElement('span');
       countPill.className = 'detail-count-pill';

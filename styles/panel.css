@@ -1,66 +1,119 @@
 /* styles/panel.css
- * 3 Bảng rút gọn neo cạnh 3 Icon Hành tinh: chỉ hiện Tiêu đề + Mô tả.
- * Khi di chuột vào bảng HOẶC vào hành tinh liên kết (.is-linked-hover), cả hai cùng phóng to mượt.
+ * 3 Bảng rút gọn neo cạnh 3 Icon Hành tinh (chế độ 3D): chỉ hiện Tiêu đề + Mô tả.
+ * Đồng bộ 1:1 nền kính tối, viền 1.5px pha màu môn và dải sáng đỉnh với bảng phóng to (.detail-panel)
+ * trong styles/detail-modal.css để hoạt ảnh morph 3D liền mạch không chớp màu; cô lập hoàn toàn khỏi Giao diện Nhẹ (2D).
  */
+
+/* Hình học đặt ở .sec-card (0,1,0) để styles/responsive.css ghi đè sạch ở <= 720px / <= 540px */
 .sec-card {
   --card-w: calc(222px * var(--ui));
-  position: absolute; left: 0; top: 0;
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
   width: var(--card-w);
   max-width: min(256px, calc(100vw - 24px));
   padding: calc(13px * var(--ui)) calc(16px * var(--ui));
   border-radius: calc(16px * var(--ui));
-  background: linear-gradient(165deg, rgba(20, 26, 42, .82), rgba(9, 12, 22, .86));
-  border: 1px solid color-mix(in srgb, var(--accent, #7dd3fc) 34%, rgba(255, 255, 255, .15));
-  box-shadow: 0 16px 38px rgba(0, 0, 0, .55), 0 1px 0 rgba(255, 255, 255, .14) inset;
-  backdrop-filter: var(--blur-heavy); -webkit-backdrop-filter: var(--blur-heavy);
-  color: var(--text);
+  color: var(--text, #f5f5f7);
   text-align: left;
   pointer-events: auto;
-  cursor: pointer;
+  overflow: visible;
   will-change: transform, opacity;
   transform-origin: var(--origin-x, 50%) var(--origin-y, 50%);
-  transition: border-color .24s ease, box-shadow .28s ease;
 }
 
-.sec-card::before {
-  content: ''; position: absolute; left: 16%; right: 16%; top: -1px; height: 1px;
-  background: linear-gradient(90deg, transparent, var(--accent, #7dd3fc), transparent);
-  opacity: .85; pointer-events: none;
+/* Bề mặt kính tối 3D đặt ở .kv-sec-card.sec-card (0,2,0) để thắng .kv-sec-card từ section-card.css */
+.kv-sec-card.sec-card {
+  background: linear-gradient(165deg, rgba(20, 26, 42, .90), rgba(9, 12, 22, .94));
+  border: 1.5px solid color-mix(
+    in srgb,
+    var(--accent, #7dd3fc) 28%,
+    color-mix(in srgb, var(--accent-dark, var(--accent, #7dd3fc)) 20%, rgba(255, 255, 255, .18))
+  );
+  backdrop-filter: blur(26px) saturate(140%);
+  -webkit-backdrop-filter: blur(26px) saturate(140%);
+  box-shadow:
+    0 16px 38px rgba(0, 0, 0, .58),
+    0 0 22px color-mix(in srgb, var(--accent, #7dd3fc) 16%, transparent),
+    0 0 12px color-mix(in srgb, var(--accent-dark, var(--accent, #7dd3fc)) 12%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, .10);
+  transition: border-color 0.22s ease, box-shadow 0.26s ease;
 }
 
-.sec-card:hover,
-.sec-card:focus-visible,
-.sec-card.is-linked-hover {
-  border-color: color-mix(in srgb, var(--accent, #7dd3fc) 88%, #fff);
-  box-shadow: 0 24px 52px rgba(0, 0, 0, .70), 0 0 34px var(--glow, rgba(125, 211, 252, .32)), 0 1px 0 rgba(255, 255, 255, .24) inset;
+.kv-sec-card.sec-card::before {
+  content: '';
+  position: absolute;
+  left: 16%;
+  right: 16%;
+  top: -1px;
+  height: 1.5px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--accent-dark, var(--accent, #7dd3fc)) 24%,
+    var(--accent, #7dd3fc) 50%,
+    var(--accent-dark, var(--accent, #7dd3fc)) 76%,
+    transparent
+  );
+  opacity: .88;
+  pointer-events: none;
+}
+
+.kv-sec-card.sec-card:hover,
+.kv-sec-card.sec-card:focus-visible,
+.kv-sec-card.sec-card.is-linked-hover {
+  background: linear-gradient(165deg, rgba(20, 26, 42, .90), rgba(9, 12, 22, .94));
+  border-color: color-mix(in srgb, var(--accent, #7dd3fc) 78%, #fff);
+  box-shadow:
+    0 24px 52px rgba(0, 0, 0, .70),
+    0 0 32px color-mix(in srgb, var(--accent, #7dd3fc) 28%, transparent),
+    0 0 16px color-mix(in srgb, var(--accent-dark, var(--accent, #7dd3fc)) 18%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, .16);
   z-index: 25;
 }
 
-/* Mũi tên (beak) trên viền bảng chỉa thẳng vào icon hành tinh */
+/* Mũi tên (beak) 12px trên viền bảng chỉa thẳng vào icon hành tinh */
 .card-beak {
   position: absolute;
   left: 0;
   top: 0;
   width: calc(12px * var(--ui));
   height: calc(12px * var(--ui));
-  min-width: 9px; min-height: 9px;
+  min-width: 9px;
+  min-height: 9px;
   background: rgba(15, 20, 34, .94);
-  border-left: 1px solid color-mix(in srgb, var(--accent, #7dd3fc) 55%, rgba(255, 255, 255, .25));
-  border-top: 1px solid color-mix(in srgb, var(--accent, #7dd3fc) 55%, rgba(255, 255, 255, .25));
+  border-left: 1.5px solid color-mix(
+    in srgb,
+    var(--accent, #7dd3fc) 34%,
+    color-mix(in srgb, var(--accent-dark, var(--accent, #7dd3fc)) 22%, rgba(255, 255, 255, .20))
+  );
+  border-top: 1.5px solid color-mix(
+    in srgb,
+    var(--accent, #7dd3fc) 34%,
+    color-mix(in srgb, var(--accent-dark, var(--accent, #7dd3fc)) 22%, rgba(255, 255, 255, .20))
+  );
+  border-top-left-radius: 2px;
   pointer-events: none;
-  transition: border-color .24s ease;
+  z-index: -1;
+  transition: border-color 0.22s ease;
 }
-.sec-card.is-linked-hover .card-beak {
-  border-color: color-mix(in srgb, var(--accent, #7dd3fc) 90%, #fff);
+
+.kv-sec-card.sec-card:hover .card-beak,
+.kv-sec-card.sec-card:focus-visible .card-beak,
+.kv-sec-card.sec-card.is-linked-hover .card-beak {
+  background: rgba(15, 20, 34, .94);
+  border-left-color: color-mix(in srgb, var(--accent, #7dd3fc) 82%, #fff);
+  border-top-color: color-mix(in srgb, var(--accent, #7dd3fc) 82%, #fff);
 }
 
 .sec-card-title {
   margin: 0 0 calc(5px * var(--ui));
   font-size: max(13.5px, calc(16.5px * var(--ui)));
   font-weight: 700;
-  letter-spacing: -.018em;
+  letter-spacing: -0.018em;
   line-height: 1.2;
-  color: #fff;
+  color: #ffffff;
 }
 
 .sec-card-desc {
@@ -72,6 +125,10 @@
 
 /* SVG lớp vẽ tia nối từ ngôi sao -> icon hành tinh -> mũi bảng */
 .sys-svg {
-  position: absolute; inset: 0; width: 100%; height: 100%;
-  pointer-events: none; overflow: visible;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
 }

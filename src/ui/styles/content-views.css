@@ -219,6 +219,18 @@
   transition: transform 0.1s ease, color 0.15s ease, background 0.15s ease;
 }
 
+.kv-star-pick-btn:hover:not(:disabled),
+.kv-star-pick-btn:focus-visible {
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(251, 191, 36, 0.14);
+  transform: translateY(-1px);
+}
+
+.kv-star-pick-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
 .kv-star-pick-btn.is-active,
 .kv-star-pick-btn.is-lit {
   color: #fbbf24;
@@ -312,12 +324,18 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: 10px 16px;
   flex-wrap: wrap;
 }
 
 .kv-q-head > :first-child {
+  flex: 1 1 0;
   min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.kv-q-head > :last-child:not(:first-child) {
+  flex-shrink: 0;
 }
 
 .kv-q-head.is-align-top {
@@ -331,6 +349,7 @@
 .kv-q-head.is-single-action > :first-child {
   flex: 1 1 0;
   min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .kv-q-head.is-single-action > :last-child:not(:first-child) {
@@ -344,6 +363,7 @@
 .kv-q-head.is-multi-action > :first-child {
   flex: 1 1 0;
   min-width: 0;
+  overflow-wrap: break-word;
 }
 
 @media (max-width: 900px) {
@@ -581,10 +601,12 @@
 .kv-quiz-seg-wrap {
   flex: 0 0 auto;
   width: 216px;
+  max-width: 100%;
 }
 
 .kv-quiz-seg-wrap.is-wide {
   width: 240px;
+  max-width: 100%;
 }
 
 .kv-quiz-count-inline {

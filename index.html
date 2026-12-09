@@ -13,12 +13,31 @@
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <script>
     if (location.protocol !== 'file:') {
-      if (/^\/(bai|de)\/[^/]+/.test(location.pathname)) {
-        window.__kvInitialRoute = location.pathname + location.search;
-        try {
+      try {
+        var sp = new URLSearchParams(location.search);
+        var rawCode = (sp.get('code') || '').trim();
+        var rawContrib = (sp.get('contribution') || '').trim();
+        var isShareCode = /^[A-Za-z0-9]{6,12}$/.test(rawCode);
+        var initialDeep = null;
+        if (/^\/(bai|de)\/[^/]+/.test(location.pathname)) {
+          initialDeep = location.pathname + location.search;
           history.replaceState(null, '', '/');
-        } catch (e) {}
-      }
+        } else if (isShareCode) {
+          initialDeep = '/?code=' + encodeURIComponent(rawCode.toUpperCase());
+          sp.delete('code');
+          var nextSearch = sp.toString();
+          history.replaceState(null, '', location.pathname + (nextSearch ? '?' + nextSearch : '') + location.hash);
+        } else if (rawContrib) {
+          initialDeep = '/?contribution=' + encodeURIComponent(rawContrib);
+          sp.delete('contribution');
+          var nextSearch2 = sp.toString();
+          history.replaceState(null, '', location.pathname + (nextSearch2 ? '?' + nextSearch2 : '') + location.hash);
+        }
+        if (initialDeep) {
+          window.__kvInitialRoute = initialDeep;
+          sessionStorage.setItem('kv_pending_deep_route_v1', JSON.stringify({ route: initialDeep, savedAt: Date.now() }));
+        }
+      } catch (e) {}
       window.addEventListener('beforeinstallprompt', function (e) {
         e.preventDefault();
         window.__kvInstallPrompt = e;
@@ -102,19 +121,30 @@
         }
         var assets = {
           lite: {
-            style: ['styles/scope-finder.css', 'styles/lite.css', 'styles/lite-themes.css', 'styles/lite-motion.css'],
-            script: ['js/lite/lite-icons.js', 'js/lite/lite-theme.js', 'js/ui/scope-finder.js', 'js/lite/lite-app.js']
+            style: [
+              'styles/scope-finder.css', 'styles/section-card.css', 'styles/lite-base.css',
+              'styles/lite-bg.css', 'styles/lite-header.css', 'styles/lite-home.css',
+              'styles/lite-subject.css', 'styles/lite-detail.css', 'styles/lite-motion.css'
+            ],
+            script: [
+              'js/lite/lite-icons.js', 'js/lite/lite-theme.js', 'js/lite/lite-state.js',
+              'js/lite/lite-motion.js', 'js/lite/lite-morph-stage.js', 'js/lite/lite-morph-detail.js',
+              'js/ui/scope-finder.js', 'js/ui/section-card.js',
+              'js/lite/lite-header.js', 'js/lite/lite-home.js', 'js/lite/lite-subject.js',
+              'js/lite/lite-detail.js', 'js/lite/lite-app.js'
+            ]
           },
           '3d': {
             style: [
               'styles/blackhole.css', 'styles/hubs.css', 'styles/grade-core.css', 'styles/scope-finder.css',
-              'styles/subject-finder.css', 'styles/subject-system.css', 'styles/panel.css', 'styles/detail-modal.css',
-              'styles/responsive.css'
+              'styles/subject-finder.css', 'styles/subject-system.css', 'styles/section-card.css',
+              'styles/panel.css', 'styles/detail-modal.css', 'styles/responsive.css'
             ],
             script: [
               'js/engine/sky.js', 'js/engine/accretion.js', 'js/engine/lens.js', 'js/engine/blackhole.js',
               'js/ui/motion.js', 'js/ui/hubs.js', 'js/ui/grade-core.js', 'js/ui/scope-finder.js',
-              'js/ui/subject-finder.js', 'js/ui/panel.js', 'js/ui/detail-modal.js', 'js/ui/subject-system.js', 'js/app.js'
+              'js/ui/subject-finder.js', 'js/ui/section-card.js', 'js/ui/panel.js',
+              'js/ui/detail-modal.js', 'js/ui/subject-system.js', 'js/app.js'
             ]
           }
         };
@@ -241,37 +271,14 @@
   <header id="top">
     <div id="me" hidden>
       <button id="avatar" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Tài khoản"><span id="avatarLetter">B</span></button>
-      <div id="menu" hidden>
-        <div class="kv-menu-head">
-          <div id="who"></div>
+      <div id="menu" class="kv-avatar-popover" hidden>
+        <div class="kv-avatar-pop-head">
+          <div id="who" class="kv-avatar-pop-name"></div>
+          <div id="whoMeta" class="kv-avatar-pop-sub" hidden></div>
+          <span id="whoProvider" class="kv-avatar-pop-provider" hidden></span>
         </div>
         <div class="kv-menu-divider" aria-hidden="true"></div>
         <div class="kv-menu-list" role="menu">
-          <button id="openAccount" class="kv-menu-item" type="button" role="menuitem">
-            <span class="kv-menu-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="8" r="4"/>
-                <path d="M5 20c0-3.5 3.1-6 7-6s7 2.5 7 6"/>
-              </svg>
-            </span>
-            <span class="kv-menu-text">
-              <span class="kv-menu-title">Thông tin tài khoản</span>
-              <span class="kv-menu-sub">Hồ sơ &amp; bài đăng</span>
-            </span>
-          </button>
-
-          <button id="openSettings" class="kv-menu-item" type="button" role="menuitem">
-            <span class="kv-menu-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="3"/>
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.72 0-1.25.4-1.51 1z"/>
-              </svg>
-            </span>
-            <span class="kv-menu-text">
-              <span class="kv-menu-title">Cài đặt</span>
-              <span class="kv-menu-sub">Giao diện &amp; hiệu ứng</span>
-            </span>
-          </button>
 
           <button id="installApp" class="kv-menu-item" type="button" role="menuitem" hidden>
             <span class="kv-menu-icon" aria-hidden="true">
@@ -309,7 +316,7 @@
     <span>Quay về</span>
   </button>
 
-  <p id="hint" hidden>Kéo để di chuyển · Lăn chuột / 2 ngón để thu phóng · Bấm số khối hoặc tên môn để vào học</p>
+  <p id="hint" hidden>Kéo để di chuyển · Cuộn hoặc chụm 2 ngón để thu phóng · Chọn khối hoặc môn để vào học</p>
 
   <!-- 4. Đăng nhập (Supabase qua Vite /src/main.js, tự dự phòng cục bộ khi mở qua file:///) -->
   <div id="login" role="dialog" aria-modal="true" aria-labelledby="lTitle">

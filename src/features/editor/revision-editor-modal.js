@@ -1,6 +1,7 @@
 // src/features/editor/revision-editor-modal.js — Trình soạn thảo nâng cao & sửa bản nháp bài đóng góp.
 import { probeSchema05b } from '../../app/capabilities.js';
 import { translateError } from '../../app/errors.js';
+import { buildShareUrl, copyTextToClipboard } from '../../app/content-router.js';
 import { triggerMailOutbox } from '../../app/mail-trigger.js';
 import { invalidateDataCache, loadForCurrentState } from '../../app/study-data-adapter.js';
 import { sanitizeDoc, renderArtifact } from './doc.js';
@@ -218,11 +219,12 @@ export function openRevisionEditor({
           type: 'button',
           className: 'kv-app-btn is-ghost is-sm',
           hidden: !activeContributionId,
-          onClick: () => {
+          onClick: async () => {
             const url = accessCode
-              ? `${window.location.origin}${window.location.pathname}?code=${accessCode}`
-              : `${window.location.origin}${window.location.pathname}?contribution=${activeContributionId}`;
-            navigator.clipboard?.writeText(url).then(() => showToast('Đã sao chép liên kết bài!'));
+              ? buildShareUrl(kind, activeContributionId, { accessCode })
+              : buildShareUrl(kind, activeContributionId);
+            const ok = await copyTextToClipboard(url);
+            showToast(ok ? 'Đã sao chép liên kết bài viết.' : 'Không sao chép được liên kết. Vui lòng thử lại.');
           },
         },
         'Sao chép liên kết'

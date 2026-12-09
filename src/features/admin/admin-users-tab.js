@@ -111,7 +111,7 @@ function buildSubjectManagerRoleCard({ sb, me, targetUser, sysSubjects, curSubMg
       h(
         'div',
         null,
-        h('h4', { className: 'kv-app-card-title', style: { marginBottom: '2px' } }, 'Quản lý môn (bên Chung)'),
+        h('h4', { className: 'kv-app-card-title', style: { marginBottom: '2px' } }, 'Quản lý môn (phạm vi Chung)'),
         h(
           'p',
           { className: 'kv-app-meta', style: { margin: 0 } },
@@ -269,7 +269,7 @@ export function openAdminUserRoleModal(sb, me, initialUser = null, onChanged = n
 
   openOverlay({
     title: 'Phân quyền quản lý (Admin)',
-    subtitle: 'Cấp quyền Quản lý môn (bên Chung) hoặc Quản lý trường linh hoạt, không phụ thuộc quyền Giáo viên.',
+    subtitle: 'Cấp quyền Quản lý môn (phạm vi Chung) hoặc Quản lý trường độc lập với vai trò Giáo viên.',
     size: 'wide',
     renderBody(body, modal) {
       const stage = h('div', { className: 'kv-manage-stage' });
@@ -322,7 +322,7 @@ export function openAdminUserRoleModal(sb, me, initialUser = null, onChanged = n
         const [sysSubRes, schoolsRes, userSubMgrRes, userSchoolMgrRes, badgeRes] = await Promise.all([
           sb
             .from('subjects')
-            .select('id, grade_id, name, slug, is_hidden, school_id, color_light, color_dark, icon_key')
+            .select('id, grade_id, name, full_name, slug, is_hidden, school_id, color_light, color_dark')
             .is('school_id', null)
             .order('sort')
             .order('grade_id'),

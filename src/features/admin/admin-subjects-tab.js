@@ -3,7 +3,14 @@ import { probeSchema05b, isMissingSchemaError } from '../../app/capabilities.js'
 import { translateError } from '../../app/errors.js';
 import { invalidateDataCache, loadForCurrentState } from '../../app/study-data-adapter.js';
 import { renderLessonsManager } from './lessons-manager.js';
-import { createSubjectStyleFields, renderSubjectHead } from './subject-style-picker.js';
+import {
+  createSubjectStyleFields,
+  generateSubjectVisuals,
+  getMaxSubjectsPerGrade,
+  getSubjectFullName,
+  renderSubjectHead,
+  suggestShortName,
+} from './subject-style-picker.js';
 import { renderSubjectDetailBadge } from './subject-ui-parts.js';
 import { createGradeCheckPills, createSlidingTabs, iconArrowLeft } from '../../ui/select.js';
 import { createUserPicker } from '../../ui/user-picker.js';
@@ -20,6 +27,7 @@ export function groupSubjectsBySlug(rows) {
       map.set(key, {
         slug: s.slug || slugifyVi(s.name),
         name: s.name,
+        fullName: getSubjectFullName(s),
         byGrade: new Map(),
         rows: [],
       });
@@ -31,21 +39,45 @@ export function groupSubjectsBySlug(rows) {
   return Array.from(map.values());
 }
 
-function buildCreateSystemSubjectDrawer(sb, onCreated) {
-  const nameInput = h('input', {
+function countByGrade(rows) {
+  const counts = { 10: 0, 11: 0, 12: 0 };
+  for (const r of rows || []) {
+    const gr = Number(r.grade_id);
+    if (gr in counts) counts[gr] += 1;
+  }
+  return counts;
+}
+
+function buildCreateSystemSubjectDrawer(sb, getCachedSubs, onCreated) {
+  const maxPerGrade = getMaxSubjectsPerGrade();
+  const fullNameInput = h('input', {
     type: 'text',
     className: 'kv-app-input',
-    placeholder: 'Tên môn mới (VD: Tiếng Anh)',
+    maxLength: 80,
+    placeholder: 'Tên đầy đủ (VD: Tiếng Anh, Ngữ văn)',
+  });
+  const shortNameInput = h('input', {
+    type: 'text',
+    className: 'kv-app-input',
+    maxLength: 16,
+    placeholder: 'Tên tắt 3D (VD: Anh, ≤ 6 ký tự)',
+    style: { maxWidth: '210px' },
   });
   const slugInput = h('input', {
     type: 'text',
     className: 'kv-app-input',
+    maxLength: 40,
     placeholder: 'Mã slug (tự sinh)',
-    style: { maxWidth: '180px' },
+    style: { maxWidth: '175px' },
   });
+  let shortTouched = false;
   let slugTouched = false;
-  nameInput.addEventListener('input', () => {
-    if (!slugTouched) slugInput.value = slugifyVi(nameInput.value);
+  fullNameInput.addEventListener('input', () => {
+    if (!shortTouched) shortNameInput.value = suggestShortName(fullNameInput.value);
+    if (!slugTouched) slugInput.value = slugifyVi(fullNameInput.value);
+  });
+  shortNameInput.addEventListener('input', () => {
+    shortTouched = Boolean(shortNameInput.value.trim());
   });
   slugInput.addEventListener('input', () => {
     slugTouched = Boolean(slugInput.value.trim());
@@ -53,6 +85,13 @@ function buildCreateSystemSubjectDrawer(sb, onCreated) {
 
   const gradePills = createGradeCheckPills({ grades: [10, 11, 12], initial: [10, 11, 12] });
   const styleFields = createSubjectStyleFields();
+  const capMeta = h('p', { className: 'kv-app-meta', style: { margin: 0 } }, '');
+
+  const syncCapacityHint = () => {
+    const c = countByGrade(getCachedSubs());
+    capMeta.textContent = `Số môn hiện có (tối đa ${maxPerGrade} môn/khối): Khối 10 (${c[10]}/${maxPerGrade}) · Khối 11 (${c[11]}/${maxPerGrade}) · Khối 12 (${c[12]}/${maxPerGrade})`;
+  };
+  syncCapacityHint();
 
   const createDrawer = h('div', { className: 'kv-drawer-card', hidden: true });
   const toggleAddBtn = h(
@@ -63,7 +102,10 @@ function buildCreateSystemSubjectDrawer(sb, onCreated) {
       onClick: () => {
         createDrawer.hidden = !createDrawer.hidden;
         toggleAddBtn.textContent = createDrawer.hidden ? '+ Thêm môn mới' : 'Đóng khung thêm';
-        if (!createDrawer.hidden) requestAnimationFrame(() => nameInput.focus());
+        if (!createDrawer.hidden) {
+          syncCapacityHint();
+          requestAnimationFrame(() => fullNameInput.focus());
+        }
       },
     },
     '+ Thêm môn mới'
@@ -75,36 +117,60 @@ function buildCreateSystemSubjectDrawer(sb, onCreated) {
       type: 'button',
       className: 'kv-app-btn is-primary is-sm',
       onClick: async () => {
-        const name = nameInput.value.trim();
-        const slug = (slugInput.value.trim() || slugifyVi(name)).toLowerCase();
+        const fullName = fullNameInput.value.trim();
+        const shortName = (shortNameInput.value.trim() || suggestShortName(fullName) || fullName).trim();
+        const slug = (slugInput.value.trim() || slugifyVi(fullName || shortName)).toLowerCase();
         const grades = gradePills.getSelected();
-        if (!name || !slug || !grades.length) {
-          showToast('Cần nhập tên môn, mã và chọn ít nhất 1 khối.');
+        if (!fullName || !shortName || !slug || !grades.length) {
+          showToast('Cần nhập tên đầy đủ, tên tắt 3D, mã slug và chọn ít nhất 1 khối.');
           return;
         }
-        const { colorLight, colorDark, iconKey } = styleFields.getValues();
+        const existing = getCachedSubs();
+        const counts = countByGrade(existing);
+        const fullGrades = grades.filter((gr) => (counts[gr] || 0) >= maxPerGrade);
+        if (fullGrades.length) {
+          showToast(`Khối ${fullGrades.join(', ')} đã đạt tối đa ${maxPerGrade} môn (4 vòng quỹ đạo 3D). Không thể thêm mới.`);
+          return;
+        }
+        const normShort = shortName.toLowerCase();
+        const normFull = fullName.toLowerCase();
+        const conflict = existing.find((s) => {
+          if (!grades.includes(Number(s.grade_id))) return false;
+          const sShort = String(s.name || '').trim().toLowerCase();
+          const sFull = getSubjectFullName(s).toLowerCase();
+          return sShort === normShort || sFull === normFull || sShort === normFull || sFull === normShort;
+        });
+        if (conflict) {
+          showToast(`Tên môn "${fullName}" hoặc tên tắt "${shortName}" đã tồn tại ở Khối ${conflict.grade_id}.`);
+          return;
+        }
+
+        const { colorLight, colorDark } = styleFields.getValues();
         createSubBtn.disabled = true;
+        createSubBtn.textContent = 'Đang chọn biểu tượng AI...';
         try {
-          let res = await sb.rpc('admin_create_subject', {
-            p_name: name,
+          const visuals = await generateSubjectVisuals(sb, { name: shortName, fullName });
+          createSubBtn.textContent = 'Đang tạo môn...';
+          const res = await sb.rpc('admin_create_subject', {
+            p_name: shortName,
             p_slug: slug,
             p_grades: grades,
             p_color_light: colorLight,
             p_color_dark: colorDark,
-            p_icon_key: iconKey,
+            p_full_name: fullName,
+            p_visuals: visuals,
           });
-          if (res.error && isMissingSchemaError(res.error)) {
-            res = await sb.rpc('admin_create_subject', { p_name: name, p_slug: slug, p_grades: grades });
-          }
           if (res.error) throw res.error;
-          nameInput.value = '';
+          fullNameInput.value = '';
+          shortNameInput.value = '';
           slugInput.value = '';
+          shortTouched = false;
           slugTouched = false;
           gradePills.reset();
           styleFields.reset();
           createDrawer.hidden = true;
           toggleAddBtn.textContent = '+ Thêm môn mới';
-          showToast(`Đã tạo môn ${name}.`);
+          showToast(`Đã tạo môn ${fullName} (${shortName}).`);
           invalidateDataCache();
           loadForCurrentState({ force: true });
           await onCreated();
@@ -112,6 +178,7 @@ function buildCreateSystemSubjectDrawer(sb, onCreated) {
           showToast(translateError(err));
         } finally {
           createSubBtn.disabled = false;
+          createSubBtn.textContent = 'Tạo môn';
         }
       },
     },
@@ -120,12 +187,19 @@ function buildCreateSystemSubjectDrawer(sb, onCreated) {
 
   createDrawer.append(
     h('span', { className: 'kv-app-card-title' }, 'Thêm môn học hệ thống'),
-    h('div', { className: 'kv-inline-form' }, nameInput, slugInput, createSubBtn),
+    h('div', { className: 'kv-inline-form' }, fullNameInput, shortNameInput, slugInput),
     h('div', { className: 'kv-inline-form', style: { justifyContent: 'space-between' } }, gradePills.element),
-    styleFields.element
+    capMeta,
+    styleFields.element,
+    h(
+      'p',
+      { className: 'kv-app-meta', style: { margin: 0 } },
+      'Hệ thống tự động gợi ý biểu tượng 2D và vệ tinh 3D theo tên môn học.'
+    ),
+    h('div', { className: 'kv-app-actions-end' }, createSubBtn)
   );
 
-  return { createDrawer, toggleAddBtn, destroy: () => styleFields.destroy() };
+  return { createDrawer, toggleAddBtn, syncCapacityHint, destroy: () => styleFields.destroy() };
 }
 
 function renderSystemSubjectAllGradesScope(subStage, {
@@ -137,10 +211,113 @@ function renderSystemSubjectAllGradesScope(subStage, {
   reloadAndRender,
 }) {
   const sample = group.rows[0];
+  const isCoreSubject = ['toan', 'ly', 'hoa', 'sinh', 'tin'].includes(group.slug);
+  const fullNameInp = h('input', {
+    type: 'text',
+    className: 'kv-app-input',
+    maxLength: 80,
+    placeholder: 'Tên đầy đủ (VD: Tin học)',
+    value: group.fullName,
+  });
+  const shortNameInp = h('input', {
+    type: 'text',
+    className: 'kv-app-input',
+    maxLength: 16,
+    placeholder: 'Tên tắt 3D (VD: Tin)',
+    value: group.name,
+    style: { maxWidth: '190px' },
+  });
+
+  const saveNamesBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-app-btn is-primary is-sm',
+      onClick: async () => {
+        const nextFull = fullNameInp.value.trim();
+        const nextShort = shortNameInp.value.trim();
+        if (!nextFull || !nextShort) {
+          showToast('Cần nhập đủ tên đầy đủ và tên tắt 3D.');
+          return;
+        }
+        saveNamesBtn.disabled = true;
+        try {
+          const resList = await Promise.all(
+            group.rows.map((r) =>
+              sb.rpc('update_subject_meta', {
+                p_subject: r.id,
+                p_name: nextShort,
+                p_full_name: nextFull,
+                p_visuals: null,
+                p_update_visuals: false,
+              })
+            )
+          );
+          const err = resList.find((x) => x.error)?.error;
+          if (err) throw err;
+          showToast(`Đã cập nhật tên môn: ${nextFull} (${nextShort}).`);
+          invalidateDataCache();
+          loadForCurrentState({ force: true });
+          await reloadAndRender(0);
+        } catch (err) {
+          showToast(translateError(err));
+        } finally {
+          saveNamesBtn.disabled = false;
+        }
+      },
+    },
+    'Lưu tên môn'
+  );
+
+  const regenVisualsBtn = !isCoreSubject
+    ? h(
+        'button',
+        {
+          type: 'button',
+          className: 'kv-app-btn is-ghost is-sm',
+          onClick: async () => {
+            const nextFull = fullNameInp.value.trim() || group.fullName;
+            const nextShort = shortNameInp.value.trim() || group.name;
+            regenVisualsBtn.disabled = true;
+            regenVisualsBtn.textContent = 'AI đang tạo...';
+            try {
+              const visuals = await generateSubjectVisuals(sb, { name: nextShort, fullName: nextFull });
+              if (!visuals) {
+                showToast('Chưa lấy được gợi ý từ AI, thử lại sau.');
+                return;
+              }
+              const resList = await Promise.all(
+                group.rows.map((r) =>
+                  sb.rpc('update_subject_meta', {
+                    p_subject: r.id,
+                    p_name: nextShort,
+                    p_full_name: nextFull,
+                    p_visuals: visuals,
+                    p_update_visuals: true,
+                  })
+                )
+              );
+              const err = resList.find((x) => x.error)?.error;
+              if (err) throw err;
+              showToast(`AI đã cập nhật biểu tượng 2D & vệ tinh 3D cho ${nextFull}.`);
+              invalidateDataCache();
+              loadForCurrentState({ force: true });
+              await reloadAndRender(0);
+            } catch (err) {
+              showToast(translateError(err));
+            } finally {
+              regenVisualsBtn.disabled = false;
+              regenVisualsBtn.textContent = 'Tạo lại biểu tượng AI';
+            }
+          },
+        },
+        'Tạo lại biểu tượng AI'
+      )
+    : null;
+
   const styleFields = createSubjectStyleFields({
     colorLight: sample.color_light || null,
     colorDark: sample.color_dark || null,
-    iconKey: sample.icon_key || null,
   });
   localCleanups.push(() => styleFields.destroy());
 
@@ -150,7 +327,7 @@ function renderSystemSubjectAllGradesScope(subStage, {
       type: 'button',
       className: 'kv-app-btn is-primary is-sm',
       onClick: async () => {
-        const { colorLight, colorDark, iconKey } = styleFields.getValues();
+        const { colorLight, colorDark } = styleFields.getValues();
         saveStyleAllBtn.disabled = true;
         try {
           const resList = await Promise.all(
@@ -159,13 +336,12 @@ function renderSystemSubjectAllGradesScope(subStage, {
                 p_subject: r.id,
                 p_color_light: colorLight,
                 p_color_dark: colorDark,
-                p_icon_key: iconKey,
               })
             )
           );
           const err = resList.find((x) => x.error)?.error;
           if (err) throw err;
-          showToast(`Đã lưu màu & biểu tượng cho toàn bộ các khối môn ${group.name}.`);
+          showToast(`Đã lưu màu cho toàn bộ các khối môn ${group.fullName}.`);
           invalidateDataCache();
           loadForCurrentState({ force: true });
           await reloadAndRender(0);
@@ -176,7 +352,7 @@ function renderSystemSubjectAllGradesScope(subStage, {
         }
       },
     },
-    'Lưu màu & biểu tượng'
+    'Lưu màu'
   );
 
   const mgrMap = new Map();
@@ -290,8 +466,24 @@ function renderSystemSubjectAllGradesScope(subStage, {
       { className: 'kv-app-card kv-app-stack' },
       h(
         'div',
+        { className: 'kv-q-head is-multi-action' },
+        h('h4', { className: 'kv-app-card-title', style: { margin: 0 } }, 'Tên hiển thị (cả 3 khối)'),
+        h('div', { className: 'kv-pill-row' }, regenVisualsBtn, saveNamesBtn)
+      ),
+      h('div', { className: 'kv-inline-form' }, fullNameInp, shortNameInp),
+      h(
+        'p',
+        { className: 'kv-app-meta', style: { margin: 0 } },
+        'Tên đầy đủ hiển thị trong danh sách và thẻ môn; tên tắt hiển thị trong không gian 3D.'
+      )
+    ),
+    h(
+      'div',
+      { className: 'kv-app-card kv-app-stack' },
+      h(
+        'div',
         { className: 'kv-q-head is-single-action' },
-        h('h4', { className: 'kv-app-card-title', style: { margin: 0 } }, 'Màu sắc & Biểu tượng chung (cả 3 khối)'),
+        h('h4', { className: 'kv-app-card-title', style: { margin: 0 } }, 'Màu sắc chung (cả 3 khối)'),
         saveStyleAllBtn
       ),
       styleFields.element
@@ -387,7 +579,8 @@ function renderSystemSubjectSingleGradeScope(subStage, {
               p_grades: [gradeNum],
               p_color_light: sample.color_light || null,
               p_color_dark: sample.color_dark || null,
-              p_icon_key: sample.icon_key || null,
+              p_full_name: group.fullName || null,
+              p_visuals: sample.visuals || null,
             });
             if (error) throw error;
             showToast(`Đã mở môn ${group.name} cho Khối ${gradeNum}.`);
@@ -592,7 +785,7 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
     if (has05b) {
       subRes = await sb
         .from('subjects')
-        .select('id, grade_id, name, slug, sort, is_hidden, school_id, color_light, color_dark, icon_key')
+        .select('id, grade_id, name, full_name, slug, sort, is_hidden, school_id, color_light, color_dark, visuals')
         .is('school_id', null)
         .order('sort')
         .order('grade_id');
@@ -626,7 +819,11 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
 
   function renderListView() {
     runDetailCleanup();
-    const { createDrawer, toggleAddBtn, destroy } = buildCreateSystemSubjectDrawer(sb, () => reloadAndRender(0));
+    const { createDrawer, toggleAddBtn, syncCapacityHint, destroy } = buildCreateSystemSubjectDrawer(
+      sb,
+      () => cachedSubs,
+      () => reloadAndRender(0)
+    );
     detailCleanup = destroy;
 
     const summaryMeta = h('span', { className: 'kv-app-meta', style: { margin: 0 } }, '');
@@ -634,11 +831,12 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
 
     function drawGroupedList() {
       clearEl(listWrap);
+      syncCapacityHint();
       const groups = groupSubjectsBySlug(cachedSubs);
-      summaryMeta.textContent = `${groups.length} môn hệ thống · Bấm vào môn để chỉnh khối, quản lý môn và bài học`;
+      summaryMeta.textContent = `${groups.length} môn hệ thống · Bấm vào môn để chỉnh tên, màu, khối, quản lý môn và bài học`;
 
       const q = subFilter.toLowerCase();
-      const filtered = q ? groups.filter((g) => `${g.name} ${g.slug}`.toLowerCase().includes(q)) : groups;
+      const filtered = q ? groups.filter((g) => `${g.fullName} ${g.name} ${g.slug}`.toLowerCase().includes(q)) : groups;
 
       if (!filtered.length) {
         listWrap.appendChild(
@@ -686,6 +884,7 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
             renderSubjectHead({
               subject: sample,
               name: g.name,
+              fullName: g.fullName,
               extraBadges: [
                 h('span', { className: 'kv-chip' }, `Khối ${activeGrades.join(' · ')}`),
                 hiddenCount === g.rows.length
@@ -753,7 +952,7 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
       'Quay lại'
     );
 
-    ws.setTopBar({ title: `Môn ${group.name}` });
+    ws.setTopBar({ title: `Môn ${group.fullName}` });
     clearEl(bodyHost);
 
     const subStage = h('div', { className: 'kv-app-stack' });
@@ -817,8 +1016,13 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
         backBtn,
         renderSubjectDetailBadge({
           subject: sample,
-          name: group.name,
-          badgeEl: h('span', { className: 'kv-chip' }, `Mã: ${group.slug}`),
+          name: group.fullName,
+          badgeEl: h(
+            'div',
+            { className: 'kv-pill-row' },
+            group.fullName !== group.name ? h('span', { className: 'kv-chip' }, `3D: ${group.name}`) : null,
+            h('span', { className: 'kv-chip' }, `Mã: ${group.slug}`)
+          ),
         })
       ),
       gradeTabs.element,

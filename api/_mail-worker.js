@@ -142,7 +142,7 @@ async function buildEmailMessage(admin, row, siteUrl) {
       `<p style="margin:0 0 10px;"><strong>${escapeHtml(authorName)}</strong> vừa gửi ${isEdit ? 'bản chỉnh sửa cho' : ''} một <strong>${escapeHtml(kindLabel)}</strong>:</p>`,
       `<p style="margin:0 0 12px;padding:12px 14px;background:#191f2c;border-radius:10px;color:#ffffff;font-weight:600;">${escapeHtml(title)}</p>`,
       hasErrors
-        ? '<p style="margin:0 0 10px;color:#fca5a5;">Lưu ý: bài này có cảnh báo lỗi từ bộ kiểm tra, bạn nhớ xem kỹ trước khi duyệt.</p>'
+        ? '<p style="margin:0 0 10px;color:#fca5a5;">Lưu ý: bài viết có cảnh báo từ bộ kiểm tra tự động, vui lòng rà soát kỹ trước khi duyệt.</p>'
         : '',
       '<p style="margin:0;">Bạn có thể bấm nút bên dưới để xem nội dung và duyệt hoặc từ chối trực tiếp.</p>',
     ].join('');
@@ -180,7 +180,7 @@ async function buildEmailMessage(admin, row, siteUrl) {
     `<p style="margin:0 0 12px;padding:12px 14px;background:#191f2c;border-radius:10px;color:#ffffff;font-weight:600;">${escapeHtml(title)}</p>`,
     approved
       ? '<p style="margin:0 0 10px;color:#86efac;">Trạng thái: <strong>Đã duyệt và hiển thị</strong>.</p>'
-      : '<p style="margin:0 0 10px;color:#fca5a5;">Trạng thái: <strong>Chưa được duyệt</strong>. Bạn có thể mở mục Bài của tôi để chỉnh sửa và gửi lại.</p>',
+      : '<p style="margin:0 0 10px;color:#fca5a5;">Trạng thái: <strong>Chưa được duyệt</strong>. Vui lòng mở mục Bài của tôi để chỉnh sửa và gửi lại.</p>',
     note
       ? `<p style="margin:0;padding:10px 12px;background:#171c27;border-left:3px solid #64748b;border-radius:6px;">Ghi chú người duyệt: ${escapeHtml(note)}</p>`
       : '',

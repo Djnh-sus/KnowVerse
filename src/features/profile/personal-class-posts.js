@@ -129,7 +129,7 @@ export async function renderClassPostsTab({ sb, host, ws, myClasses, setTabClean
         .from('subjects')
         .select('id, name')
         .eq('grade_id', selectedCls.grade_id)
-        .or(`school_id.is.null,school_id.eq.${selectedCls.school_id}`),
+        .eq('school_id', selectedCls.school_id),
       sb
         .from('class_posts')
         .select('id, class_id, subject_id, author_id, kind, section, title, body, due_at, contribution_id, state, created_at')

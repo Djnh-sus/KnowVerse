@@ -10,11 +10,34 @@
 
   function createHubsController(layerEl, options = {}) {
     const { subjects = global.StudyData.SUBJECTS, onSelectSubject } = options;
-    const { clamp, getUiScale } = global.UIMotion;
+    const { clamp, getUiScale, fitCircleLabel } = global.UIMotion;
     const svgNS = 'http://www.w3.org/2000/svg';
     const entries = [];
     const hubCoords = new Map();
     let lastTime = null;
+    let fittedUiKey = '';
+
+    function fitAllHubLabels() {
+      if (typeof fitCircleLabel !== 'function') return true;
+      let allMeasured = entries.length > 0;
+      for (const entry of entries) {
+        const ok = fitCircleLabel(entry.titleEl, entry.btn, {
+          singleWidthRatio: 0.84,
+          wrapWidthRatio: 0.76,
+          wrapHeightRatio: 0.68,
+          minPx: 6.5,
+          wrapThresholdPx: 9.5,
+        });
+        if (!ok) allMeasured = false;
+      }
+      return allMeasured;
+    }
+
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => {
+        fittedUiKey = '';
+      });
+    }
 
     function smoothStep(v, lo, hi) {
       const t = clamp((v - lo) / Math.max(0.0001, hi - lo), 0, 1);
@@ -31,6 +54,7 @@
       layerEl.replaceChildren();
       entries.length = 0;
       hubCoords.clear();
+      fittedUiKey = '';
 
       const names = Object.keys(subjects);
       names.forEach((name, idx) => {
@@ -79,10 +103,12 @@
           };
         });
 
+        const displayFull = info.fullName || name;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'hub';
-        btn.setAttribute('aria-label', `Môn ${name}`);
+        btn.setAttribute('aria-label', `Môn ${displayFull}`);
+        if (displayFull !== name) btn.title = displayFull;
 
         const titleEl = document.createElement('span');
         titleEl.className = 'hub-name';
@@ -100,6 +126,7 @@
           inner,
           corona,
           btn,
+          titleEl,
           satEls,
           hovered: false,
           hoverMix: 0,
@@ -149,6 +176,11 @@
       layerEl.inert = overviewProgress < 0.85;
       if (!visible) return;
       layerEl.style.opacity = '1';
+
+      const uiKey = uiScale.toFixed(3);
+      if (fittedUiKey !== uiKey && fitAllHubLabels()) {
+        fittedUiKey = uiKey;
+      }
 
       const activeFocusName = focus?.name || null;
 

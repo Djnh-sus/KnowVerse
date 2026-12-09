@@ -256,7 +256,7 @@
 
     const text = document.createElement('span');
     text.className = 'kv-finder-name';
-    text.textContent = name;
+    text.textContent = info?.fullName || name;
 
     left.append(dot, text);
 
@@ -519,7 +519,10 @@
       const q = normalizeSearchText(rawQuery);
 
       filteredNames = q
-        ? allNames.filter((name) => normalizeSearchText(name).includes(q))
+        ? allNames.filter((name) => {
+            const full = subjects[name]?.fullName || '';
+            return normalizeSearchText(name).includes(q) || (full && normalizeSearchText(full).includes(q));
+          })
         : allNames;
 
       listEl.replaceChildren();

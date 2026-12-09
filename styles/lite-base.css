@@ -1,0 +1,338 @@
+/* styles/lite-base.css
+ * Nền tảng Giao diện Nhẹ (2D) trên nền đen tuyền thuần #000000 (Apple / Vercel OLED):
+ * - 1 scroll root duy nhất (html/window), ẩn thanh cuộn (scrollbar-width: none) tránh dịch ngang 15px trên Windows.
+ * - Khung .lite-main (1320px), .lite-stage-area, .lite-toast dạng viên thuốc trên cùng và trạng thái rỗng không khung thừa.
+ */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body.lite {
+  --bg: #05070d;
+  --lite-bg: #05070d;
+  --text: #f5f5f7;
+  --muted: #8b95a8;
+  --soft: #a9b4c7;
+
+  --accent: #dfe5eb;
+  --accent-rgb: 223, 229, 235;
+  --accent-dark: #1d5be0;
+  --accent-dark-rgb: 29, 91, 224;
+  --glow: rgba(223, 229, 235, 0.28);
+  --glow-dark: rgba(29, 91, 224, 0.28);
+  --btn-grad: linear-gradient(135deg, #dfe5eb, #cbd5e1);
+  --on-accent: #060913;
+
+  --card-bg-1: #161b2b;
+  --card-bg-2: #0b0e18;
+  --card-bg-1-hover: #1e253a;
+  --card-bg-2-hover: #101524;
+  --card-bd-1: rgba(255, 255, 255, 0.26);
+  --card-bd-2: rgba(255, 255, 255, 0.12);
+  --card-bd-1-hover: rgba(255, 255, 255, 0.50);
+  --card-bd-2-hover: rgba(255, 255, 255, 0.24);
+  --card-rim-top: rgba(255, 255, 255, 0.18);
+  --card-border: rgba(255, 255, 255, 0.26);
+  --card-spot: rgba(255, 255, 255, 0.08);
+  --card-icon-bg: radial-gradient(circle at 38% 28%, rgba(255, 255, 255, 0.18) 0%, #0b0e18 100%);
+  --card-icon-border: rgba(255, 255, 255, 0.32);
+  --card-arrow-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.06) 100%);
+  --card-arrow-border: rgba(255, 255, 255, 0.28);
+  --card-btn-grad: linear-gradient(135deg, #dfe5eb, #cbd5e1);
+
+  --line: rgba(255, 255, 255, 0.14);
+  --line-strong: rgba(255, 255, 255, 0.28);
+
+  --safe-top: max(14px, env(safe-area-inset-top));
+  --safe-bottom: max(18px, env(safe-area-inset-bottom));
+  --safe-left: max(22px, env(safe-area-inset-left));
+  --safe-right: max(22px, env(safe-area-inset-right));
+
+  --font: system-ui, -apple-system, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+  height: auto;
+  min-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  background: #05070d;
+  color: var(--text);
+  font: 100%/1.5 var(--font);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overflow-x: clip;
+  overflow-y: visible;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+html.lite-root {
+  height: auto;
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+  background: #05070d;
+  color: #f5f5f7;
+  overflow-x: clip;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+html.lite-root::-webkit-scrollbar,
+body.lite::-webkit-scrollbar {
+  display: none;
+}
+
+body.lite[data-theme="home"] {
+  --bg: #05070d;
+  --lite-bg: #05070d;
+  --accent: #dfe5eb;
+  --accent-rgb: 223, 229, 235;
+  --accent-dark: #1d5be0;
+  --accent-dark-rgb: 29, 91, 224;
+  --soft: #a9b4c7;
+  --btn-grad: linear-gradient(135deg, #dfe5eb, #cbd5e1);
+  --on-accent: #060913;
+  --card-bg-1: #161b2b;
+  --card-bg-2: #0b0e18;
+  --card-bg-1-hover: #1e253a;
+  --card-bg-2-hover: #101524;
+  --card-bd-1: rgba(255, 255, 255, 0.26);
+  --card-bd-2: rgba(255, 255, 255, 0.12);
+  --card-bd-1-hover: rgba(255, 255, 255, 0.50);
+  --card-bd-2-hover: rgba(255, 255, 255, 0.24);
+  --card-rim-top: rgba(255, 255, 255, 0.18);
+  --card-border: rgba(255, 255, 255, 0.26);
+  --card-btn-grad: linear-gradient(135deg, #dfe5eb, #cbd5e1);
+}
+
+body.lite.is-locked .lite-main,
+body.lite.is-locked .lite-header,
+body.lite.is-locked .lite-header > * {
+  pointer-events: none;
+  opacity: 0;
+}
+
+body.lite.is-locked,
+body.lite.scroll-locked,
+html.lite-root:has(body.lite.scroll-locked) {
+  overflow: hidden;
+}
+
+body.lite.scroll-locked {
+  padding-right: var(--sbw, 0px);
+}
+
+body.lite.detail-open #top {
+  pointer-events: none;
+}
+
+#liteShell {
+  --radius-xl: 22px;
+  --radius-lg: 18px;
+  --radius-md: 14px;
+  --radius-sm: 10px;
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.72);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.58);
+  position: relative;
+  min-height: 100dvh;
+}
+
+#liteShell[hidden] {
+  display: none !important;
+}
+
+:where(#liteShell) button,
+:where(#liteShell) input {
+  font: inherit;
+  color: inherit;
+}
+
+:where(#liteShell) button {
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  background: none;
+  border: 0;
+}
+
+:where(#liteShell) :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+body.lite ::selection {
+  background: rgba(var(--accent-rgb), 0.28);
+  color: #ffffff;
+}
+
+body.lite input,
+body.lite textarea {
+  caret-color: var(--accent);
+}
+
+:where(#liteShell) svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Vòng chấm xoay chính tâm khi chuyển đổi Phạm vi / Khối (dùng lại đúng đồ họa .kv-boot-dots) */
+.lite-scope-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+
+.lite-scope-loader[hidden] {
+  display: none !important;
+}
+
+.lite-scope-loader .kv-boot-spinner {
+  opacity: 0;
+  transform: scale(0.68);
+  transition: opacity 0.18s ease, transform 0.26s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.lite-scope-loader.is-active {
+  opacity: 1;
+}
+
+.lite-scope-loader.is-active .kv-boot-spinner {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.lite-stage-area {
+  position: relative;
+  min-height: calc(100dvh - 84px);
+  transition: opacity 0.16s ease;
+}
+
+body.lite.is-scope-loading .lite-stage-area {
+  opacity: 0;
+  pointer-events: none;
+}
+
+html.lite-root[data-motion="fast"] .lite-scope-loader,
+html.lite-root[data-motion="fast"] .lite-scope-loader .kv-boot-spinner,
+html.lite-root[data-motion="fast"] .lite-stage-area {
+  transition: none !important;
+}
+
+/* Khung chính & vùng chuyển cảnh đúng chuẩn HEAD */
+.lite-main {
+  position: relative;
+  z-index: 5;
+  width: min(100%, 1320px);
+  margin: 0 auto;
+  padding: 0 var(--safe-right) max(14px, env(safe-area-inset-bottom)) var(--safe-left);
+}
+
+.lite-sentinel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  pointer-events: none;
+}
+
+.lite-stage-area.is-morphing {
+  pointer-events: none;
+}
+
+.lite-stage-outgoing {
+  position: absolute !important;
+  inset: 0 !important;
+  pointer-events: none !important;
+}
+
+/* Phân lớp rõ giữa màn Home và màn Môn học để thẻ đang biến hình (mở & đóng) không bao giờ bị thẻ khác đè */
+.lite-home-stage {
+  position: relative;
+  z-index: 1;
+}
+
+.lite-subject-stage-wrap {
+  position: relative;
+  z-index: 2;
+}
+
+.lite-stage-area.is-morphing .lite-home-stage {
+  z-index: 1 !important;
+}
+
+.lite-stage-area.is-morphing .lite-subject-stage-wrap {
+  z-index: 10 !important;
+}
+
+/* Toast thông báo dạng viên thuốc ở trên cùng (đồng bộ HEAD) */
+.lite-toast {
+  position: fixed;
+  z-index: 60;
+  left: 50%;
+  top: calc(var(--safe-top) + 58px);
+  transform: translateX(-50%);
+  max-width: calc(100vw - 32px);
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: #f5f5f7;
+  color: #06070a;
+  font-size: 0.84375rem;
+  font-weight: 680;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.62);
+  text-align: center;
+  pointer-events: none;
+}
+
+.lite-toast[hidden] {
+  display: none !important;
+}
+
+/* Trạng thái không có môn: chỉ chữ căn giữa sạch sẽ, tuyệt đối không vẽ khung viền thừa */
+.lite-subjects-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--soft);
+}
+
+.lite-subjects-empty:empty {
+  padding: 0;
+}
+
+.lite-subjects-empty strong {
+  font-size: 1rem;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.lite-subjects-empty span {
+  font-size: 0.875rem;
+  color: var(--muted);
+  max-width: 440px;
+  line-height: 1.5;
+}
+
+@media (max-height: 500px) {
+  .lite-main {
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+  }
+
+  .lite-stage-area {
+    min-height: 0;
+  }
+}

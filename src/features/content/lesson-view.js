@@ -264,6 +264,8 @@ export function openLessonContributionsModal(ref) {
                   mode: 'set',
                   contributionId: card.contribution_id,
                   revisionId: card.revision_id,
+                  myStars: Number(card.my_stars || 0),
+                  onRated: () => loadList(),
                 });
               } else {
                 openContributionReader(card, {
@@ -321,7 +323,7 @@ export function openLessonContributionsModal(ref) {
           await swapLoadingToContent(listHost, () => {
             if (!cards.length) {
               listHost.appendChild(
-                renderStateBox('empty', 'Chưa có bài nào ở phạm vi này. Hãy là người đầu tiên đăng!', {
+                renderStateBox('empty', 'Chưa có bài đóng góp nào trong phạm vi này.', {
                   label: '+ Đăng bài ngay',
                   onClick: () => createBtn.click(),
                 })
@@ -367,6 +369,7 @@ export function handleSectionItemSelect({ subject, section, source, item }) {
         mode: 'set',
         contributionId: ref.contributionId || ref.card.contribution_id,
         revisionId: ref.revisionId || ref.card.revision_id,
+        myStars: Number(ref.card.my_stars || item?.myStars || 0),
       });
       return;
     }

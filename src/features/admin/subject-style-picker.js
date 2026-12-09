@@ -1,50 +1,137 @@
-// src/features/admin/subject-style-picker.js — Chọn cặp màu & biểu tượng cho môn học (Custom Select kính tối + chấm màu trực quan).
+// src/features/admin/subject-style-picker.js — Chọn cặp màu môn học (14 preset + tùy chỉnh),
+// gợi ý tên tắt 3D và gọi Gemini 3.1 Flash-Lite (low) tự động sinh icon 2D + vệ tinh 3D cho môn mới.
 import { translateError } from '../../app/errors.js';
 import { createCustomSelect } from '../../ui/select.js';
 import { h } from '../../ui/dom.js';
 import { openOverlay } from '../../ui/modal.js';
 import { showToast } from '../../ui/toast.js';
 
+export const MAX_SUBJECTS_PER_GRADE = 23;
+
+export function getMaxSubjectsPerGrade() {
+  return Number(window.StudyData?.MAX_SUBJECTS_PER_GRADE) || MAX_SUBJECTS_PER_GRADE;
+}
+
 const FALLBACK_PALETTE = [
-  { key: 'cyan', label: 'Xanh bầu trời', light: '#7dd3fc', dark: '#0284c7' },
-  { key: 'purple', label: 'Tím điện', light: '#c084fc', dark: '#7c3aed' },
-  { key: 'amber', label: 'Vàng hổ phách', light: '#fbbf24', dark: '#f59e0b' },
-  { key: 'emerald', label: 'Xanh ngọc lục bảo', light: '#34d399', dark: '#10b981' },
-  { key: 'pink', label: 'Hồng neon', light: '#f472b6', dark: '#db2777' },
-  { key: 'rose', label: 'Đỏ san hô', light: '#fb7185', dark: '#e11d48' },
-  { key: 'indigo', label: 'Xanh chàm', light: '#818cf8', dark: '#4f46e5' },
-  { key: 'teal', label: 'Xanh mòng két', light: '#2dd4bf', dark: '#0d9488' },
-  { key: 'orange', label: 'Cam rực', light: '#fb923c', dark: '#ea580c' },
-  { key: 'lime', label: 'Xanh chanh', light: '#a3e635', dark: '#65a30d' },
-  { key: 'sky-violet', label: 'Cực quang Xanh-Tím', light: '#38bdf8', dark: '#7c3aed' },
-  { key: 'sunset', label: 'Hoàng hôn Vàng-Hồng', light: '#fbbf24', dark: '#db2777' },
-  { key: 'mint-ocean', label: 'Bạc hà-Đại dương', light: '#5eead4', dark: '#0284c7' },
-  { key: 'lavender-rose', label: 'Oải hương-Hồng đào', light: '#c4b5fd', dark: '#ec4899' },
+  { key: 'cyan', label: 'Xanh băng điện', light: '#22d3ee', dark: '#0284c7' },
+  { key: 'purple', label: 'Tím UV sâu', light: '#a855f7', dark: '#5b21b6' },
+  { key: 'amber', label: 'Vàng nắng', light: '#facc15', dark: '#b45309' },
+  { key: 'emerald', label: 'Xanh lục bảo', light: '#22c55e', dark: '#15803d' },
+  { key: 'pink', label: 'Hồng fuchsia', light: '#f472b6', dark: '#a21caf' },
+  { key: 'rose', label: 'Đỏ ruby', light: '#ff5c6c', dark: '#b91c1c' },
+  { key: 'indigo', label: 'Xanh hoàng gia', light: '#60a5fa', dark: '#1d4ed8' },
+  { key: 'teal', label: 'Xanh ngọc bích', light: '#2dd4bf', dark: '#0f766e' },
+  { key: 'orange', label: 'Cam lửa', light: '#fb923c', dark: '#c2410c' },
+  { key: 'lime', label: 'Xanh chanh neon', light: '#bef264', dark: '#4d7c0f' },
+  { key: 'sky-violet', label: 'Cực quang Lam-Tím', light: '#38bdf8', dark: '#7e22ce' },
+  { key: 'sunset', label: 'Hoàng hôn Đào-Đỏ', light: '#fdba74', dark: '#be123c' },
+  { key: 'mint-ocean', label: 'Bạc hà-Biển sâu', light: '#6ee7b7', dark: '#1e3a8a' },
+  { key: 'lavender-rose', label: 'Bạc tinh vân', light: '#cbd5e1', dark: '#475569' },
 ];
 
-export const ICON_OPTIONS = [
-  { key: '', label: 'Biểu tượng mặc định' },
-  { key: 'star', label: 'Ngôi sao' },
-  { key: 'planet', label: 'Hành tinh' },
-  { key: 'orbit', label: 'Quỹ đạo' },
-  { key: 'atom', label: 'Nguyên tử' },
-  { key: 'flask', label: 'Bình thí nghiệm' },
-  { key: 'benzene', label: 'Vòng hóa học' },
-  { key: 'dna', label: 'Chuỗi DNA' },
-  { key: 'leaf', label: 'Sinh học' },
-  { key: 'microscope', label: 'Kính hiển vi' },
-  { key: 'code', label: 'Lập trình' },
-  { key: 'chip', label: 'Vi mạch' },
-  { key: 'database', label: 'Cơ sở dữ liệu' },
-  { key: 'terminal', label: 'Dòng lệnh' },
-  { key: 'integral', label: 'Tích phân' },
-  { key: 'triangle', label: 'Hình học' },
-  { key: 'compass', label: 'Compa' },
-  { key: 'wave', label: 'Sóng cơ' },
-  { key: 'bolt', label: 'Điện năng' },
-  { key: 'magnet', label: 'Nam châm' },
-  { key: 'gear', label: 'Kỹ thuật' },
-];
+const SHORT_NAME_PRESETS = new Map([
+  ['toan hoc', 'Toán'],
+  ['vat ly', 'Lý'],
+  ['vat li', 'Lý'],
+  ['hoa hoc', 'Hóa'],
+  ['sinh hoc', 'Sinh'],
+  ['tin hoc', 'Tin'],
+  ['ngu van', 'Văn'],
+  ['van hoc', 'Văn'],
+  ['tieng anh', 'Anh'],
+  ['lich su', 'Sử'],
+  ['dia ly', 'Địa'],
+  ['dia li', 'Địa'],
+  ['giao duc cong dan', 'GDCD'],
+  ['giao duc kinh te va phap luat', 'KTPL'],
+  ['kinh te phap luat', 'KTPL'],
+  ['giao duc quoc phong', 'GDQP'],
+  ['giao duc the chat', 'Thể dục'],
+  ['cong nghe', 'CN'],
+  ['am nhac', 'Nhạc'],
+  ['my thuat', 'Mỹ thuật'],
+]);
+
+function normalizeKey(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/gi, 'd')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Gợi ý tên tắt gọn (hiển thị trên hình tròn hành tinh 3D 56px) từ tên đầy đủ.
+ */
+export function suggestShortName(fullName) {
+  const clean = String(fullName || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return '';
+  const norm = normalizeKey(clean);
+  if (SHORT_NAME_PRESETS.has(norm)) return SHORT_NAME_PRESETS.get(norm);
+
+  const words = clean.split(' ');
+  if (words.length === 1) return clean.slice(0, 10);
+  if (clean.length <= 6) return clean;
+
+  // "Tiếng Pháp" -> "Pháp", "Tiếng Nhật" -> "Nhật", "Chuyên đề STEM" -> "STEM"
+  const last = words[words.length - 1];
+  if (words.length === 2 && /^(tiếng|ngữ|môn|học|lịch|địa|vật|hóa|sinh|tin|toán)$/i.test(words[0])) {
+    return last.slice(0, 10);
+  }
+  if (/^[A-Z0-9]{2,6}$/.test(last)) return last;
+
+  // 3+ từ -> viết tắt chữ cái đầu (VD: "Giáo dục công dân" -> "GDCD")
+  if (words.length >= 3) {
+    const acronym = words
+      .filter((w) => !/^(và|của|cho|về|với)$/i.test(w))
+      .map((w) => w[0]?.toUpperCase() || '')
+      .join('')
+      .slice(0, 6);
+    if (acronym.length >= 2) return acronym;
+  }
+  return words[0].slice(0, 8);
+}
+
+/**
+ * Gọi /api/convert (mode='subject_visuals', Gemini 3.1 Flash-Lite low) để tự động chọn
+ * icon thẻ 2D, họa tiết nền 2D và 4 vệ tinh 3D phù hợp với tên môn học.
+ */
+export async function generateSubjectVisuals(sb, { name = '', fullName = '' } = {}) {
+  try {
+    const { data: sessData } = await sb.auth.getSession();
+    const token = sessData?.session?.access_token;
+    if (!token) return null;
+
+    const res = await fetch('/api/convert', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        mode: 'subject_visuals',
+        name: String(name || '').trim(),
+        fullName: String(fullName || '').trim(),
+      }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => null);
+    if (data?.ok && data.visuals && typeof data.visuals === 'object') {
+      return data.visuals;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function getSubjectFullName(subject) {
+  const f = String(subject?.full_name || subject?.fullName || '').trim();
+  return f || String(subject?.name || '').trim() || 'Môn học';
+}
 
 function getPaletteList() {
   const fromStudy = window.StudyData?.getColorPalette?.();
@@ -66,7 +153,7 @@ export function resolveSubjectSwatch(subject) {
   if (theme?.accent && theme?.accentDark) {
     return `linear-gradient(135deg, ${theme.accent}, ${theme.accentDark})`;
   }
-  return 'linear-gradient(135deg, #7dd3fc, #0284c7)';
+  return 'linear-gradient(135deg, #38bdf8, #1d4ed8)';
 }
 
 export function renderColorDot(colorLight, colorDark, fallbackName = '') {
@@ -86,7 +173,7 @@ export function renderColorDot(colorLight, colorDark, fallbackName = '') {
   });
 }
 
-export function createSubjectStyleFields({ colorLight = null, colorDark = null, iconKey = null } = {}) {
+export function createSubjectStyleFields({ colorLight = null, colorDark = null } = {}) {
   const palette = getPaletteList();
   const initL = normHex(colorLight);
   const initD = normHex(colorDark);
@@ -97,13 +184,13 @@ export function createSubjectStyleFields({ colorLight = null, colorDark = null, 
 
   const customLightInp = h('input', {
     type: 'color',
-    value: initL || '#7dd3fc',
+    value: initL || '#38bdf8',
     title: 'Màu sáng',
     style: { width: '40px', height: '34px', padding: '2px', borderRadius: '8px', cursor: 'pointer' },
   });
   const customDarkInp = h('input', {
     type: 'color',
-    value: initD || '#0284c7',
+    value: initD || '#1d4ed8',
     title: 'Màu đậm',
     style: { width: '40px', height: '34px', padding: '2px', borderRadius: '8px', cursor: 'pointer' },
   });
@@ -118,7 +205,7 @@ export function createSubjectStyleFields({ colorLight = null, colorDark = null, 
 
   const presetSelect = createCustomSelect({
     ariaLabel: 'Chọn cặp màu môn học',
-    style: { flex: '1 1 200px' },
+    style: { flex: '1 1 220px' },
     value: initPreset,
     searchable: false,
     options: [
@@ -131,14 +218,6 @@ export function createSubjectStyleFields({ colorLight = null, colorDark = null, 
       { value: 'custom', label: 'Tùy chọn mã màu...' },
     ],
     onChange: () => syncPreview(),
-  });
-
-  const iconSelect = createCustomSelect({
-    ariaLabel: 'Chọn biểu tượng môn học',
-    style: { flex: '1 1 180px' },
-    value: iconKey || '',
-    searchPlaceholder: 'Tìm biểu tượng...',
-    options: ICON_OPTIONS.map((opt) => ({ value: opt.key, label: opt.label })),
   });
 
   function readValues() {
@@ -155,8 +234,7 @@ export function createSubjectStyleFields({ colorLight = null, colorDark = null, 
         dark = found.dark;
       }
     }
-    const icon = iconSelect.value.trim() || null;
-    return { colorLight: light, colorDark: dark, iconKey: icon };
+    return { colorLight: light, colorDark: dark };
   }
 
   function syncPreview() {
@@ -170,7 +248,7 @@ export function createSubjectStyleFields({ colorLight = null, colorDark = null, 
   const row = h(
     'div',
     { className: 'kv-app-stack', style: { gap: '8px' } },
-    h('div', { className: 'kv-inline-form', style: { alignItems: 'center' } }, presetSelect.element, iconSelect.element),
+    h('div', { className: 'kv-inline-form', style: { alignItems: 'center' } }, presetSelect.element),
     customWrap
   );
 
@@ -179,12 +257,10 @@ export function createSubjectStyleFields({ colorLight = null, colorDark = null, 
     getValues: readValues,
     reset() {
       presetSelect.value = 'auto';
-      iconSelect.value = '';
       syncPreview();
     },
     destroy() {
       presetSelect.destroy();
-      iconSelect.destroy();
     },
   };
 }
@@ -194,17 +270,17 @@ export function openSubjectStyleModal({ subject, subjects = null, onSaved } = {}
   const targets = Array.isArray(subjects) && subjects.length ? subjects : subject ? [subject] : [];
   if (!sb || !targets.length) return;
   const primary = targets[0];
+  const displayName = getSubjectFullName(primary);
 
   openOverlay({
     id: 'kvSubjectStyleOverlay',
-    title: 'Màu sắc & Biểu tượng môn',
-    subtitle: targets.length > 1 ? `${primary.name} · Áp dụng cho cả ${targets.length} khối` : `Khối ${primary.grade_id} · ${primary.name}`,
+    title: 'Màu sắc môn học',
+    subtitle: targets.length > 1 ? `${displayName} · Áp dụng cho cả ${targets.length} khối` : `Khối ${primary.grade_id} · ${displayName}`,
     size: 'narrow',
     renderBody(body, modal) {
       const fields = createSubjectStyleFields({
         colorLight: primary.color_light || null,
         colorDark: primary.color_dark || null,
-        iconKey: primary.icon_key || null,
       });
       modal.onCleanup(() => fields.destroy());
 
@@ -214,7 +290,7 @@ export function openSubjectStyleModal({ subject, subjects = null, onSaved } = {}
           type: 'button',
           className: 'kv-app-btn is-primary',
           onClick: async () => {
-            const { colorLight, colorDark, iconKey } = fields.getValues();
+            const { colorLight, colorDark } = fields.getValues();
             saveBtn.disabled = true;
             try {
               const results = await Promise.all(
@@ -223,13 +299,12 @@ export function openSubjectStyleModal({ subject, subjects = null, onSaved } = {}
                     p_subject: t.id,
                     p_color_light: colorLight,
                     p_color_dark: colorDark,
-                    p_icon_key: iconKey,
                   })
                 )
               );
               const err = results.find((r) => r.error)?.error;
               if (err) throw err;
-              showToast(`Đã cập nhật màu và biểu tượng cho môn ${primary.name}.`);
+              showToast(`Đã cập nhật màu cho môn ${displayName}.`);
               onSaved?.();
               modal.close();
             } catch (err) {
@@ -256,13 +331,12 @@ export function openSubjectStyleModal({ subject, subjects = null, onSaved } = {}
                     p_subject: t.id,
                     p_color_light: null,
                     p_color_dark: null,
-                    p_icon_key: null,
                   })
                 )
               );
               const err = results.find((r) => r.error)?.error;
               if (err) throw err;
-              showToast('Đã đặt lại màu và biểu tượng về mặc định.');
+              showToast('Đã đặt lại màu về mặc định.');
               onSaved?.();
               modal.close();
             } catch (err) {
@@ -292,7 +366,12 @@ export function openSubjectStyleModal({ subject, subjects = null, onSaved } = {}
     },
   });
 }
-export function renderSubjectHead({ subject, name, isCustom = false, extraBadges = [], meta = '' }) {
+
+export function renderSubjectHead({ subject, name, fullName = '', isCustom = false, extraBadges = [], meta = '' }) {
+  const displayFull = String(fullName || subject?.full_name || name || '').trim();
+  const shortName = String(name || subject?.name || '').trim();
+  const showShortChip = Boolean(shortName && displayFull && shortName.toLowerCase() !== displayFull.toLowerCase());
+
   return h('div', { className: 'kv-subject-group-left' },
     h('span', {
       className: 'kv-subject-swatch-lg',
@@ -301,7 +380,8 @@ export function renderSubjectHead({ subject, name, isCustom = false, extraBadges
     }),
     h('div', { style: { minWidth: 0, flex: 1 } },
       h('div', { className: 'kv-pill-row', style: { gap: '8px', marginBottom: '3px' } },
-        h('strong', { style: { fontSize: '15.5px' } }, name),
+        h('strong', { style: { fontSize: '15.5px' } }, displayFull),
+        showShortChip ? h('span', { className: 'kv-chip', title: 'Tên hiển thị trên hành tinh 3D' }, shortName) : null,
         isCustom ? h('span', { className: 'kv-chip' }, 'Môn riêng') : null,
         ...extraBadges
       ),

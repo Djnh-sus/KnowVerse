@@ -1,10 +1,7 @@
-// src/features/profile/personal-hub.js — Điều phối hộp thoại "Cá nhân" (Yêu thích, Lịch sử, Thông báo, Bài của lớp).
+// src/features/profile/personal-hub.js — Điều phối các trang toàn màn Cá nhân, Thông báo và Bài tập lớp.
 import { getMe, onMeChange } from '../../app/session.js';
-import { createManageWorkspace } from '../../ui/manage-shell.js';
-import { h, svgEl } from '../../ui/dom.js';
-import { openOverlay } from '../../ui/modal.js';
-import { renderFavoritesTab } from './personal-favorites.js';
-import { renderHistoryTab } from './personal-history.js';
+import { h } from '../../ui/dom.js';
+import { openShellPage } from '../../ui/shell/full-page.js';
 import {
   getUnreadCount,
   updateNotifBadge,
@@ -14,154 +11,149 @@ import {
   renderNotificationsTab,
 } from './personal-notifications.js';
 import { dedupeMyStudentClasses, renderClassPostsTab } from './personal-class-posts.js';
+import {
+  renderProfilePage,
+  openFavoritesSubView,
+  openHistorySubView,
+  openMyPostsSubView,
+} from './profile-page.js';
 
-function iconBookmark() {
-  return svgEl('0 0 24 24', [
-    { d: 'M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z' },
-  ]);
-}
+/**
+ * Mở trang Cá nhân toàn màn hình (Hồ sơ, lối tắt Yêu thích/Lịch sử/Bài đăng và toàn bộ Cài đặt mở sẵn).
+ * @param {{ initialSubView?: 'favorites'|'history'|'my_posts'|null, focusContributionId?: string|null }} [opts]
+ */
+export async function openProfilePage({ initialSubView = null, focusContributionId = null } = {}) {
+  const me = getMe();
+  if (!me) return;
 
-function buildPersonalTabs(hasClasses) {
-  const unread = getUnreadCount();
-  const tabs = [
-    { key: 'favorites', label: 'Mục yêu thích' },
-    { key: 'history', label: 'Lịch sử' },
-    {
-      key: 'notifications',
-      label: 'Thông báo',
-      badge: unread > 0 ? (unread > 99 ? '99+' : String(unread)) : null,
+  let capturedCtx = null;
+  await openShellPage({
+    id: 'profile',
+    dockKey: 'profile',
+    title: 'Cá nhân',
+    loadLabel: 'Đang tải trang cá nhân...',
+    render(pageCtx) {
+      capturedCtx = pageCtx;
+      renderProfilePage(pageCtx);
     },
-  ];
-  if (hasClasses) {
-    tabs.push({ key: 'class_posts', label: 'Bài của lớp' });
+  });
+
+  if (!capturedCtx) return;
+  if (initialSubView === 'favorites') {
+    openFavoritesSubView(capturedCtx);
+  } else if (initialSubView === 'history') {
+    openHistorySubView(capturedCtx);
+  } else if (initialSubView === 'my_posts') {
+    openMyPostsSubView(capturedCtx, focusContributionId);
   }
-  return tabs;
 }
 
-export function openPersonalHub(initialTab = 'favorites') {
+/**
+ * Mở trang Thông báo toàn màn hình (giữ nguyên bố cục danh sách thông báo cũ bên trong thẻ kính mờ).
+ */
+export async function openNotificationsPage() {
+  const sb = window.KV_SB;
+  const me = getMe();
+  if (!me) return;
+
+  const hasClasses = dedupeMyStudentClasses(me).length > 0;
+
+  await openShellPage({
+    id: 'notifications',
+    dockKey: 'notifications',
+    title: 'Thông báo',
+    loadLabel: 'Đang tải thông báo...',
+    async render(pageCtx) {
+      const cardHost = h('div', { className: 'kv-shell-card kv-app-stack' });
+      pageCtx.host.append(cardHost);
+
+      let tabCleanup = null;
+      pageCtx.onCleanup(() => {
+        try {
+          tabCleanup?.();
+        } catch {
+          // Bỏ qua
+        }
+      });
+
+      await renderNotificationsTab({
+        sb,
+        me,
+        host: cardHost,
+        ws: pageCtx.ws,
+        modal: pageCtx.modal,
+        hasClasses,
+        syncTabs: () => updateNotifBadge(getUnreadCount()),
+        switchToClassPosts: () => openClassPostsPage(),
+        setTabCleanup: (fn) => {
+          tabCleanup = fn;
+        },
+      });
+    },
+  });
+}
+
+/**
+ * Mở trang Bài tập của tôi (bài của các lớp học sinh đang tham gia) ở chế độ toàn màn hình.
+ */
+export async function openClassPostsPage() {
   const sb = window.KV_SB;
   const me = getMe();
   if (!me) return;
 
   const myClasses = dedupeMyStudentClasses(me);
-  const hasClasses = myClasses.length > 0;
-  const validKeys = new Set(buildPersonalTabs(hasClasses).map((t) => t.key));
-  let activeTab = validKeys.has(initialTab) ? initialTab : 'favorites';
 
-  openOverlay({
-    id: 'kvPersonalHubOverlay',
-    title: 'Cá nhân',
-    subtitle: '',
-    size: 'detail',
-    renderBody(body, modal) {
-      modal.panel.classList.add('is-mws-mode');
+  await openShellPage({
+    id: 'classes',
+    dockKey: 'classes',
+    title: 'Bài tập của tôi',
+    loadLabel: 'Đang tải bài tập...',
+    async render(pageCtx) {
+      const cardHost = h('div', { className: 'kv-shell-card kv-app-stack' });
+      pageCtx.host.append(cardHost);
 
       let tabCleanup = null;
-      const runTabCleanup = () => {
-        if (!tabCleanup) return;
+      pageCtx.onCleanup(() => {
         try {
-          tabCleanup();
+          tabCleanup?.();
         } catch {
           // Bỏ qua
         }
-        tabCleanup = null;
-      };
-      const setTabCleanup = (fn) => {
-        tabCleanup = fn;
-      };
+      });
 
-      const ws = createManageWorkspace(body, {
-        title: 'Cá nhân',
-        tabs: buildPersonalTabs(hasClasses),
-        activeTab,
-        onClose: () => modal.close(),
-        onTabChange: (key) => {
-          activeTab = key;
-          renderCurrentTab();
+      await renderClassPostsTab({
+        sb,
+        me,
+        host: cardHost,
+        ws: pageCtx.ws,
+        modal: pageCtx.modal,
+        myClasses,
+        setTabCleanup: (fn) => {
+          tabCleanup = fn;
         },
       });
-      const host = ws.bodyHost;
-
-      modal.onCleanup(() => {
-        runTabCleanup();
-        ws.destroy();
-      });
-
-      const syncTabs = () => ws.setTabs(buildPersonalTabs(hasClasses), activeTab);
-      const switchToClassPosts = () => {
-        activeTab = 'class_posts';
-        ws.setActiveTab('class_posts');
-        renderCurrentTab();
-      };
-
-      function renderCurrentTab() {
-        runTabCleanup();
-        const shared = { sb, me, host, ws, modal, setTabCleanup };
-        if (activeTab === 'favorites') return renderFavoritesTab(shared);
-        if (activeTab === 'history') return renderHistoryTab(shared);
-        if (activeTab === 'notifications') {
-          return renderNotificationsTab({ ...shared, hasClasses, syncTabs, switchToClassPosts });
-        }
-        if (activeTab === 'class_posts') {
-          return renderClassPostsTab({ ...shared, myClasses });
-        }
-      }
-
-      renderCurrentTab();
     },
   });
 }
 
-function ensurePersonalMenuItem(me) {
-  const list = document.querySelector('#menu .kv-menu-list');
-  const openAccountBtn = document.querySelector('#openAccount');
-  if (!list || !openAccountBtn) return;
-
-  let btn = document.querySelector('#kvOpenPersonal');
-  if (!btn) {
-    const badge = h('span', {
-      id: 'kvMenuPersonalBadge',
-      className: 'kv-app-badge',
-      hidden: true,
-    });
-    btn = h(
-      'button',
-      {
-        id: 'kvOpenPersonal',
-        className: 'kv-menu-item',
-        type: 'button',
-        role: 'menuitem',
-        hidden: !me,
-        onClick: () => openPersonalHub('favorites'),
-      },
-      h('span', { className: 'kv-menu-icon', 'aria-hidden': 'true' }, iconBookmark()),
-      h(
-        'span',
-        { className: 'kv-menu-text' },
-        h('span', { className: 'kv-menu-title' }, 'Cá nhân'),
-        h('span', { className: 'kv-menu-sub', id: 'kvMenuPersonalSub' }, 'Yêu thích, lịch sử & thông báo')
-      ),
-      badge
-    );
-    openAccountBtn.after(btn);
-  }
-
-  btn.hidden = !me;
-  const subEl = document.querySelector('#kvMenuPersonalSub');
-  if (subEl && me) {
-    const hasStudentClass = dedupeMyStudentClasses(me).length > 0;
-    subEl.textContent = hasStudentClass
-      ? 'Yêu thích, lịch sử, thông báo & lớp'
-      : 'Yêu thích, lịch sử & thông báo';
-  }
-  updateNotifBadge(getUnreadCount());
+/**
+ * Hàm điều hướng tương thích ngược cho các điểm gọi cũ (KV_PERSONAL.openModal).
+ * @param {'profile'|'favorites'|'history'|'notifications'|'class_posts'|'my_posts'} [initialTab]
+ */
+export function openPersonalHub(initialTab = 'profile') {
+  if (initialTab === 'notifications') return openNotificationsPage();
+  if (initialTab === 'class_posts') return openClassPostsPage();
+  if (initialTab === 'favorites') return openProfilePage({ initialSubView: 'favorites' });
+  if (initialTab === 'history') return openProfilePage({ initialSubView: 'history' });
+  if (initialTab === 'my_posts') return openProfilePage({ initialSubView: 'my_posts' });
+  return openProfilePage();
 }
 
+/**
+ * Khởi tạo tính năng Cá nhân, Thông báo realtime và đăng ký API toàn cục window.KV_PERSONAL.
+ */
 export function initPersonalHubFeature() {
-  ensurePersonalMenuItem(getMe());
-
   onMeChange((me) => {
-    ensurePersonalMenuItem(me);
     if (me?.id) {
       refreshUnreadNotifications(me, { announceReview: true });
       setupRealtimeNotifications(me);
@@ -173,6 +165,9 @@ export function initPersonalHubFeature() {
 
   window.KV_PERSONAL = {
     openModal: openPersonalHub,
+    openProfile: openProfilePage,
+    openNotifications: openNotificationsPage,
+    openClasses: openClassPostsPage,
     refreshUnread: () => refreshUnreadNotifications(getMe()),
   };
 }

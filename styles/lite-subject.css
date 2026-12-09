@@ -1,0 +1,401 @@
+/* styles/lite-subject.css
+ * Trang Môn học đã mở (#liteSubjectStage) đúng 100% bố cục & kích thước HEAD:
+ * - Cột trái (.lite-hero-slot > .lite-subject-hero): biểu trưng 7.75rem (core tròn 92px viền 1.5px + 2 vòng mảnh)
+ *   + tiêu đề lớn, không bóng neon mờ, không watermark.
+ * - Cột phải (.lite-sections-stack): 3 thẻ Phân hệ lớn (min-height 138px, vòng icon 58px viền 1.5px,
+ *   badge đếm mục ẩn <= 900px, vòng mũi tên 42px viền 1.5px).
+ * - Quan trọng: .lite-subject-hero.is-morphing KHÔNG ghi đè padding: 0 để chống giật vị trí khi morph <= 900px.
+ */
+
+.lite-subject-stage-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(100dvh - 84px);
+  padding: 4px 0 14px;
+  transition: opacity 0.24s ease;
+}
+
+.lite-subject-stage-wrap[hidden] {
+  display: none !important;
+}
+
+body.lite.detail-open .lite-subject-stage-wrap {
+  opacity: 0.26;
+  pointer-events: none;
+}
+
+.lite-subject-stage {
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) 1fr;
+  gap: clamp(18px, 2.2vw, 26px);
+  align-items: stretch;
+  width: min(100%, 1220px);
+  min-height: clamp(380px, 68dvh, 620px);
+}
+
+.lite-hero-slot {
+  position: relative;
+  z-index: 6;
+  display: flex;
+  min-height: 100%;
+}
+
+.lite-subject-hero {
+  position: relative;
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 24px;
+  width: 100%;
+  height: 100%;
+  padding: 36px 26px;
+  border-radius: var(--radius-xl);
+  border: 1.5px solid transparent;
+  background:
+    linear-gradient(155deg, var(--card-bg-1) 0%, var(--card-bg-2) 100%) padding-box,
+    linear-gradient(135deg, var(--card-bd-1) 0%, var(--card-bd-2) 100%) border-box;
+  box-shadow:
+    inset 0 1px 0 var(--card-rim-top, rgba(255, 255, 255, 0.20)),
+    0 18px 40px -10px rgba(0, 0, 0, 0.66);
+  overflow: hidden;
+  opacity: 1;
+}
+
+/* Giữ nguyên padding khi morph (KHÔNG đặt padding: 0 !important) để tâm emblem & tiêu đề khớp 0.00px */
+.lite-subject-hero.is-morphing {
+  position: fixed !important;
+  left: 0 !important;
+  top: 0 !important;
+  z-index: 35 !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  margin: 0 !important;
+  transform-origin: 0 0 !important;
+  pointer-events: none !important;
+  opacity: 1 !important;
+  will-change: transform;
+}
+
+.lite-subject-hero.is-morphing .lite-hero-emblem,
+.lite-subject-hero.is-morphing .lite-hero-title {
+  flex-shrink: 0;
+}
+
+.lite-hero-arrow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  margin: 0 !important;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.lite-hero-emblem,
+.lite-hero-title {
+  position: relative;
+  z-index: 2;
+}
+
+.lite-hero-emblem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 7.75rem;
+  height: 7.75rem;
+}
+
+.lite-hero-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px dashed rgba(var(--accent-rgb), 0.36);
+  pointer-events: none;
+}
+
+.lite-hero-ring--outer {
+  inset: -0.875rem;
+  border-style: solid;
+  border-color: rgba(var(--accent-dark-rgb, var(--accent-rgb)), 0.26);
+}
+
+.lite-hero-core {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 5.75rem;
+  height: 5.75rem;
+  padding: 1.25rem;
+  border-radius: 50%;
+  background: var(--card-icon-bg);
+  border: 1.5px solid var(--card-icon-border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 8px 20px -4px rgba(0, 0, 0, 0.52);
+  color: var(--accent);
+}
+
+.lite-hero-title {
+  margin: 0;
+  font-size: clamp(1.875rem, 3.6vw, 2.5rem);
+  font-weight: 800;
+  letter-spacing: -0.024em;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.42);
+  line-height: 1.15;
+  word-break: break-word;
+}
+
+/* Cột phải: 3 Thẻ Phân hệ lớn (kế thừa bề mặt & viền 1.5px 2 màu từ .kv-sec-card) */
+.lite-sections-stack {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: clamp(14px, 1.8vh, 20px);
+}
+
+.lite-section-card {
+  position: relative;
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  width: 100%;
+  min-height: 8.625rem;
+  padding: clamp(22px, 2.5vw, 28px) clamp(24px, 2.8vw, 32px);
+  border-radius: var(--radius-xl);
+  text-align: left;
+  overflow: hidden;
+}
+
+.lite-section-card:hover,
+.lite-section-card:focus-visible {
+  z-index: 4;
+}
+
+.lite-section-main,
+.lite-section-side {
+  position: relative;
+  z-index: 2;
+}
+
+.lite-section-main {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+}
+
+/* Vòng tròn icon phân hệ 58px nền cầu 2 tông & viền 1.5px sắc nét */
+.lite-section-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 3.625rem;
+  height: 3.625rem;
+  padding: 0.875rem;
+  border-radius: 50%;
+  background: var(--card-icon-bg);
+  border: 1.5px solid var(--card-icon-border);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 6px 16px rgba(0, 0, 0, 0.34);
+  color: var(--accent);
+}
+
+.lite-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.lite-section-title {
+  margin: 0;
+  font-size: clamp(1.1875rem, 2.1vw, 1.4375rem);
+  font-weight: 780;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.38);
+  line-height: 1.2;
+}
+
+.lite-section-desc {
+  margin: 0;
+  color: var(--soft);
+  font-size: clamp(0.84375rem, 1.25vw, 0.9375rem);
+  line-height: 1.48;
+}
+
+.lite-section-side {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.lite-section-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(var(--accent-rgb), 0.18);
+  border: 1px solid rgba(var(--accent-rgb), 0.50);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  color: var(--accent);
+  font-size: 0.78125rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Vòng tròn mũi tên phân hệ 42px viền 1.5px sắc nét */
+.lite-section-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.625rem;
+  height: 2.625rem;
+  padding: 0.6875rem;
+  border-radius: 50%;
+  background: var(--card-arrow-bg);
+  border: 1.5px solid var(--card-arrow-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  color: var(--accent);
+}
+
+/* Mobile dọc (<= 900px, chiều cao > 500px): giữ Hero dọc căn giữa chuẩn HEAD */
+@media (max-width: 900px) and (min-height: 501px) {
+  .lite-subject-stage-wrap {
+    min-height: auto;
+    padding-top: 6px;
+  }
+
+  .lite-subject-stage {
+    grid-template-columns: 1fr;
+    min-height: auto;
+    gap: 16px;
+  }
+
+  .lite-subject-hero {
+    min-height: 13.125rem;
+    padding: 26px 20px;
+  }
+
+  .lite-hero-emblem {
+    width: 6.375rem;
+    height: 6.375rem;
+  }
+
+  .lite-hero-core {
+    width: 4.625rem;
+    height: 4.625rem;
+    padding: 1rem;
+  }
+
+  .lite-section-card {
+    min-height: 6.75rem;
+    padding: 18px;
+    gap: 12px;
+  }
+}
+
+@media (max-width: 900px) {
+  .lite-section-count {
+    display: none;
+  }
+}
+
+/* Màn hình xoay ngang (<= 500px chiều cao): đúng chuẩn HEAD */
+@media (max-height: 500px) {
+  .lite-subject-stage-wrap {
+    min-height: 0;
+    padding: 2px 0 4px;
+  }
+
+  .lite-subject-stage {
+    grid-template-columns: minmax(11rem, 15rem) 1fr;
+    min-height: 0;
+    gap: 0.625rem;
+  }
+
+  .lite-subject-hero {
+    min-height: 0;
+    padding: 0.75rem 0.875rem;
+    gap: 0.5rem;
+  }
+
+  .lite-hero-emblem {
+    width: 4.25rem;
+    height: 4.25rem;
+  }
+
+  .lite-hero-ring--outer {
+    inset: -0.5rem;
+  }
+
+  .lite-hero-core {
+    width: 3.25rem;
+    height: 3.25rem;
+    padding: 0.6875rem;
+  }
+
+  .lite-hero-title {
+    font-size: clamp(1.25rem, 2.6vw, 1.625rem);
+  }
+
+  .lite-sections-stack {
+    gap: 0.4375rem;
+  }
+
+  .lite-section-card {
+    min-height: 0;
+    padding: 0.4375rem 0.875rem;
+    gap: 0.625rem;
+  }
+
+  .lite-section-main {
+    gap: 0.625rem;
+  }
+
+  .lite-section-icon {
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0.5rem;
+  }
+
+  .lite-section-body {
+    gap: 2px;
+  }
+
+  .lite-section-title {
+    font-size: 0.9375rem;
+  }
+
+  .lite-section-desc {
+    font-size: 0.75rem;
+    line-height: 1.28;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .lite-section-count {
+    padding: 3px 8px;
+    font-size: 0.6875rem;
+  }
+
+  .lite-section-arrow {
+    width: 2rem;
+    height: 2rem;
+    padding: 0.5rem;
+  }
+}

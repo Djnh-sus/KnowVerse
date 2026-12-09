@@ -169,20 +169,20 @@ function renderClassesPanel(container, { me, goBack }) {
   async function fetchClassSubjects(cls) {
     let res = await sb
       .from('subjects')
-      .select('id, name, slug, grade_id, school_id, is_hidden, color_light, color_dark, icon_key')
+      .select('id, name, full_name, slug, grade_id, school_id, is_hidden, color_light, color_dark')
       .eq('grade_id', cls.grade_id)
-      .or(`school_id.is.null,school_id.eq.${cls.school_id}`)
+      .eq('school_id', cls.school_id)
       .order('sort');
     if (res.error && isMissingSchemaError(res.error)) {
       res = await sb
         .from('subjects')
         .select('id, name, slug, grade_id, school_id, is_hidden')
         .eq('grade_id', cls.grade_id)
-        .or(`school_id.is.null,school_id.eq.${cls.school_id}`)
+        .eq('school_id', cls.school_id)
         .order('sort');
     }
     const rows = (res.data || []).filter((s) => !s.is_hidden);
-    rows.forEach((s) => subjectNameCache.set(s.id, s.name));
+    rows.forEach((s) => subjectNameCache.set(s.id, s.full_name || s.name));
     renderClassMetaChips(metaLine, activeClass, subjectNameCache);
     return rows;
   }

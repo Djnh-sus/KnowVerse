@@ -36,13 +36,15 @@ if (form) {
   const sb = createClient(url, key, { auth: { flowType: 'pkce' } });
   window.KV_SB = sb;
 
-  // Tham số trên URL lúc nạp trang: liên kết trong email (token_hash), Google OAuth quay về (code) hoặc báo lỗi.
+  // Tham số trên URL lúc nạp trang: liên kết trong email (token_hash), Google OAuth quay về (code PKCE) hoặc báo lỗi.
   const urlParams = new URLSearchParams(window.location.search);
   const linkTokenHash = urlParams.get('token_hash');
   const linkType = urlParams.get('type');
   const linkErrorCode = urlParams.get('error_code');
   const linkHasError = Boolean(linkErrorCode || urlParams.get('error_description') || urlParams.get('error'));
-  const hasOAuthCode = urlParams.has('code');
+  const rawUrlCode = (urlParams.get('code') || '').trim();
+  const isShareUrlCode = /^[A-Za-z0-9]{6,12}$/.test(rawUrlCode);
+  const hasOAuthCode = Boolean(rawUrlCode && !isShareUrlCode);
   const cameFromLink = Boolean(linkTokenHash || hasOAuthCode);
   const OTP_TYPES = ['signup', 'email', 'recovery'];
 
@@ -262,11 +264,11 @@ if (form) {
       return 'Liên kết đã hết hạn hoặc đã được dùng rồi.';
     }
     if (code === 'over_email_send_rate_limit' || wait) {
-      return wait ? `Vừa gửi thư xong, đợi ${wait[1]} giây rồi thử lại.` : 'Gửi thư quá nhiều, đợi một lát rồi thử lại.';
+      return wait ? `Vừa gửi thư xong, vui lòng đợi ${wait[1]} giây rồi thử lại.` : 'Gửi email quá nhiều lần, vui lòng đợi ít phút rồi thử lại.';
     }
     if (code === 'email_address_not_authorized') return 'Máy chủ chưa được phép gửi thư tới email này.';
     if (code === 'weak_password' || /at least|weak/i.test(msg)) return 'Mật khẩu quá ngắn hoặc quá yếu.';
-    if (/rate limit|too many/i.test(msg)) return 'Thử quá nhiều lần, đợi một lát rồi thử lại.';
+    if (/rate limit|too many/i.test(msg)) return 'Thao tác quá nhiều lần. Vui lòng đợi ít phút rồi thử lại.';
     if (/fetch|network/i.test(msg)) return 'Không kết nối được máy chủ Supabase.';
     return `Có lỗi: ${msg}`;
   };
@@ -484,7 +486,7 @@ if (form) {
       if (mode === 'forgot') {
         const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: window.location.origin });
         if (error) throw error;
-        popup('Nếu email có tài khoản, đã gửi liên kết đặt lại mật khẩu (kiểm tra cả mục Spam).', 4000);
+        popup('Nếu email tồn tại trên hệ thống, liên kết đặt lại mật khẩu đã được gửi (kiểm tra cả hộp thư rác).', 4000);
         return startCooldown(60);
       }
       if (mode === 'verify') {
@@ -496,7 +498,7 @@ if (form) {
         if (error) throw error;
         verifyJustSent = true;
         syncVerifySubtitle();
-        popup('Đã gửi lại thư xác nhận. Kiểm tra cả mục Spam.', 3400);
+        popup('Đã gửi lại email xác nhận. Vui lòng kiểm tra hộp thư đến hoặc thư rác.', 3400);
         return startCooldown(60);
       }
       if (mode === 'reset') {
@@ -549,7 +551,7 @@ if (form) {
         pass2El.value = '';
         setMode('verify', { animate: true });
         startCooldown(60);
-        return popup('Đã gửi thư xác nhận. Kiểm tra cả mục Spam.', 3400);
+        return popup('Đã gửi email xác nhận. Vui lòng kiểm tra hộp thư đến hoặc thư rác.', 3400);
       }
       portal?.clearModeChosen?.();
       await createProfile(data.user, nm);
@@ -597,6 +599,16 @@ if (form) {
   });
 
   googleBtn?.addEventListener('click', async () => {
+    if (window.__kvInitialRoute) {
+      try {
+        sessionStorage.setItem(
+          'kv_pending_deep_route_v1',
+          JSON.stringify({ route: window.__kvInitialRoute, savedAt: Date.now() })
+        );
+      } catch {
+        // Bỏ qua nếu sessionStorage bị chặn
+      }
+    }
     const { error } = await sb.auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo: window.location.origin },
@@ -694,7 +706,7 @@ if (form) {
 
     const startupError = linkHasError
       ? linkErrorCode === 'otp_expired'
-        ? 'Liên kết đã hết hạn hoặc đã được dùng rồi. Hãy gửi yêu cầu mới.'
+        ? 'Liên kết đã hết hạn hoặc đã được sử dụng. Vui lòng gửi yêu cầu mới.'
         : 'Đăng nhập không thành công, hãy thử lại.'
       : '';
     if (linkHasError) cleanUrl();
@@ -716,7 +728,7 @@ if (form) {
         if (startupError) {
           popup(startupError, 4000);
         } else if (hasOAuthCode) {
-          popup('Không hoàn tất được đăng nhập. Hãy mở liên kết trên cùng trình duyệt lúc bấm yêu cầu.', 4200);
+          popup('Không thể hoàn tất đăng nhập. Vui lòng mở liên kết trên cùng trình duyệt đã gửi yêu cầu.', 4200);
         }
       }
     } catch (err) {

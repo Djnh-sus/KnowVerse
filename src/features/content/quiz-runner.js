@@ -1,10 +1,16 @@
 // src/features/content/quiz-runner.js — Bộ chạy Quiz 3 dạng (mcq / tf / short), chọn & đếm ngược thời gian, chấm điểm & lưu save_attempt.
+import { getMe } from '../../app/session.js';
 import { translateError } from '../../app/errors.js';
 import { isMissingSchemaError } from '../../app/capabilities.js';
 import { buildContentRoutePath } from '../../app/content-router.js';
 import { renderDoc, renderOptionContent } from '../editor/doc.js';
 import { buildSegmentedControl } from '../editor/editor-helpers.js';
-import { buildSubjectAccentVars, openReportContributionDialog } from './reader-view.js';
+import {
+  buildSubjectAccentVars,
+  createContributionRatingWidget,
+  createShareActionButton,
+  openReportContributionDialog,
+} from './reader-view.js';
 import { h, clearEl, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
 import { openOverlay, attachScopedLenis } from '../../ui/modal.js';
 import { showToast } from '../../ui/toast.js';
@@ -171,6 +177,8 @@ export function openQuizRunner(options = {}) {
     mode = 'set', // 'set' | 'pool' | 'wrong'
     contributionId = null,
     revisionId = null,
+    myStars = 0,
+    onRated = null,
   } = options;
 
   const sb = window.KV_SB;
@@ -178,6 +186,8 @@ export function openQuizRunner(options = {}) {
 
   let timerId = 0;
   let lenisCtrl = null;
+  let latestContribMeta = null;
+  let latestMyStars = Number(myStars) || 0;
 
   const stopTimer = () => {
     if (timerId) {
@@ -228,30 +238,55 @@ export function openQuizRunner(options = {}) {
           let resolvedSubjectId = subjectId || null;
 
           let resolvedRevisionId = revisionId;
-          if (mode === 'set' && contributionId && (!resolvedRevisionId || (!resolvedLessonId && !resolvedSubjectId))) {
+          let contribMeta = null;
+          const fetchQuizContribMeta = async () => {
+            if (mode !== 'set' || !contributionId) return null;
             let cRes = await sb
               .from('contributions')
-              .select('published_revision_id, lesson_id, subject_id')
+              .select('id, published_revision_id, lesson_id, subject_id, author_id, visibility, scope, state, access_code')
               .eq('id', contributionId)
               .maybeSingle();
             if (cRes.error && isMissingSchemaError(cRes.error)) {
               cRes = await sb
                 .from('contributions')
-                .select('published_revision_id, lesson_id')
+                .select('id, published_revision_id, lesson_id')
                 .eq('id', contributionId)
                 .maybeSingle();
             }
-            if (cRes.data) {
-              if (!resolvedRevisionId && cRes.data.published_revision_id) {
-                resolvedRevisionId = cRes.data.published_revision_id;
+            return cRes.data || null;
+          };
+
+          const mountQuizShareBtn = (meta) => {
+            if (mode !== 'set' || !contributionId || !meta) return;
+            latestContribMeta = meta;
+            const shareBtn = createShareActionButton({
+              contributionId,
+              kind: 'quiz',
+              visibility: meta.visibility || 'scope',
+              scope: meta.scope || 'public',
+              state: meta.state || 'active',
+              hasPublished: Boolean(meta.published_revision_id),
+              accessCode: meta.access_code || null,
+              authorId: meta.author_id || null,
+              me: getMe(),
+            });
+            if (shareBtn) modal.setHeaderExtra(shareBtn);
+          };
+
+          if (mode === 'set' && contributionId && !resolvedRevisionId) {
+            contribMeta = await fetchQuizContribMeta();
+            if (contribMeta) {
+              if (!resolvedRevisionId && contribMeta.published_revision_id) {
+                resolvedRevisionId = contribMeta.published_revision_id;
               }
-              if (!resolvedLessonId && cRes.data.lesson_id) resolvedLessonId = cRes.data.lesson_id;
-              if (!resolvedSubjectId && cRes.data.subject_id) resolvedSubjectId = cRes.data.subject_id;
+              if (!resolvedLessonId && contribMeta.lesson_id) resolvedLessonId = contribMeta.lesson_id;
+              if (!resolvedSubjectId && contribMeta.subject_id) resolvedSubjectId = contribMeta.subject_id;
+              mountQuizShareBtn(contribMeta);
             }
           }
 
           if (mode === 'set' && resolvedRevisionId) {
-            const [revRes, qRes] = await Promise.all([
+            const [revRes, qRes, lazyMeta] = await Promise.all([
               sb.from('revisions').select('id, title, body').eq('id', resolvedRevisionId).maybeSingle(),
               sb
                 .from('questions')
@@ -260,7 +295,14 @@ export function openQuizRunner(options = {}) {
                 .eq('valid', true)
                 .eq('hidden', false)
                 .order('position', { ascending: true }),
+              !contribMeta && contributionId ? fetchQuizContribMeta() : Promise.resolve(contribMeta),
             ]);
+            if (lazyMeta && !contribMeta) {
+              contribMeta = lazyMeta;
+              if (!resolvedLessonId && contribMeta.lesson_id) resolvedLessonId = contribMeta.lesson_id;
+              if (!resolvedSubjectId && contribMeta.subject_id) resolvedSubjectId = contribMeta.subject_id;
+              mountQuizShareBtn(contribMeta);
+            }
             if (qRes.error) throw qRes.error;
             rawQuestions = Array.isArray(qRes.data) ? qRes.data : [];
             const rawLim = Number(revRes.data?.body?.time_limit_sec);
@@ -300,7 +342,7 @@ export function openQuizRunner(options = {}) {
                 renderStateBox(
                   'empty',
                   mode === 'wrong'
-                    ? 'Tuyệt vời! Hiện bạn không có câu hỏi nào đang làm sai ở mục này.'
+                    ? 'Hiện không có câu hỏi làm sai nào ở mục này.'
                     : 'Chưa có câu hỏi hợp lệ nào trong mục này.'
                 )
               );
@@ -802,6 +844,24 @@ export function openQuizRunner(options = {}) {
         topStrip.hidden = true;
         clearEl(host);
 
+        const ratingBar =
+          mode === 'set' &&
+          contributionId &&
+          (!latestContribMeta || (latestContribMeta.state !== 'hidden' && latestContribMeta.visibility !== 'private'))
+            ? createContributionRatingWidget({
+                contributionId,
+                authorId: latestContribMeta?.author_id || null,
+                initialMyStars: latestMyStars,
+                compact: false,
+                promptText: 'Chấm sao đánh giá bộ đề này:',
+                ownText: 'Đây là bộ đề đóng góp của bạn.',
+                onRated: (starVal) => {
+                  latestMyStars = starVal;
+                  onRated?.(starVal);
+                },
+              })
+            : null;
+
         const summaryCard = h(
           'div',
           { className: 'kv-app-card kv-quiz-summary' },
@@ -827,6 +887,7 @@ export function openQuizRunner(options = {}) {
               h('span', { className: 'kv-stat-lbl' }, autoSubmitted ? 'Hết giờ' : 'Thời gian làm')
             )
           ),
+          ratingBar,
           h(
             'div',
             { className: 'kv-app-actions-end', style: { marginTop: '14px' } },

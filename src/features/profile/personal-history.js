@@ -113,7 +113,7 @@ function renderHistoryList(listHost, { mode, query, viewsList, attemptsList, mod
       listHost.appendChild(
         renderStateBox(
           'empty',
-          q ? 'Không tìm thấy bài đã xem phù hợp.' : 'Các bài học bạn mở xem gần đây sẽ hiện tại đây.'
+          q ? 'Không tìm thấy bài đã xem phù hợp.' : 'Chưa có bài học nào được xem gần đây.'
         )
       );
       return;
@@ -136,7 +136,7 @@ function renderHistoryList(listHost, { mode, query, viewsList, attemptsList, mod
         'empty',
         q
           ? 'Không tìm thấy lượt tự luyện phù hợp.'
-          : 'Hoàn thành một bộ đề tự luyện để lưu lại lịch sử của riêng bạn tại đây.'
+          : 'Chưa có lịch sử làm bài tự luyện.'
       )
     );
     return;

@@ -25,7 +25,14 @@ export function h(tag, attrs = null, ...children) {
       if (key === 'className' || key === 'class') {
         el.className = String(val);
       } else if (key === 'style' && typeof val === 'object') {
-        Object.assign(el.style, val);
+        for (const [sk, sv] of Object.entries(val)) {
+          if (sv == null) continue;
+          if (sk.startsWith('--')) {
+            el.style.setProperty(sk, String(sv));
+          } else {
+            el.style[sk] = sv;
+          }
+        }
       } else if (key === 'dataset' && typeof val === 'object') {
         for (const [dk, dv] of Object.entries(val)) {
           if (dv != null) el.dataset[dk] = String(dv);
@@ -277,13 +284,13 @@ export function revealChildrenCascade(container, { targets: customTargets = null
 
   window.gsap.fromTo(
     targets,
-    { autoAlpha: 0, y: 10 },
+    { autoAlpha: 0, y: -10 },
     {
       autoAlpha: 1,
       y: 0,
-      duration: 0.24,
+      duration: 0.26,
       ease: 'power3.out',
-      stagger: (idx) => Math.min(idx, 9) * 0.032,
+      stagger: (idx) => Math.min(idx, 10) * 0.036,
       overwrite: 'auto',
       clearProps: 'transform,opacity,visibility',
     }

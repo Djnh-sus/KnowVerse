@@ -1,0 +1,159 @@
+/* styles/lite-bg.css
+ * Nền Giao diện Nhẹ (2D), chia 2 phần riêng biệt:
+ * 1) .lite-bg (cố định toàn màn hình): nền xanh-đen sâu cùng họ bảng Cài đặt nhưng tối hơn.
+ *    Khi mở 1 môn: hiện lớp ánh sắc rất trầm của môn ở giữa + bầu trời sao mờ phía sau.
+ * 2) .lite-home-stage::before / ::after (cuộn theo trang): họa tiết trắng lấy cụm KnowVerse làm tâm.
+ *    - ::before: lưới chấm trắng mịn quanh KnowVerse, mờ tan dần ra ngoài.
+ *    - ::after : sao trắng tự nhiên chỉ ở vùng ngoài (mặt nạ đục rỗng vùng tâm), không đè lên lưới chấm.
+ *    Vì nằm trong #liteHomeStage nên khi danh sách môn dài và kéo xuống, chấm + sao cuộn theo KnowVerse.
+ * Tất cả là CSS/SVG tĩnh: 0 vòng lặp JS, 0 blur, chỉ animate opacity.
+ */
+
+.lite-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 88% 64% at 50% 0%, #0b1020 0%, #060912 52%, #04060c 100%);
+}
+
+/* Bầu trời sao mờ phía sau khi đang mở môn (Trang chủ đã có lớp sao riêng cuộn theo KnowVerse) */
+.lite-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: var(--lite-star-field);
+  background-size: 760px 580px;
+  background-position: 50% 0;
+  opacity: 0;
+  transition: opacity 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body.lite.in-subject .lite-bg::after {
+  opacity: 0.34;
+}
+
+body.lite.is-scope-loading .lite-bg::after {
+  opacity: 0.45;
+}
+
+body.lite.detail-open .lite-bg::after {
+  opacity: 0.2;
+}
+
+/* Ánh sắc rất trầm của môn đang mở (dùng thẻ .lite-bg-layer có sẵn trong index.html) */
+.lite-bg-layer {
+  display: none;
+}
+
+.lite-bg-layer:first-child {
+  display: block;
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background:
+    radial-gradient(72% 58% at 50% 44%, var(--lite-wash-a, rgba(125, 211, 252, 0.10)) 0%, var(--lite-wash-b, rgba(2, 132, 199, 0.07)) 46%, transparent 82%);
+  transition: opacity 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body.lite.in-subject .lite-bg-layer:first-child {
+  opacity: 1;
+}
+
+/* ---------- Họa tiết Trang chủ: lấy KnowVerse làm tâm, cuộn theo danh sách môn ---------- */
+body.lite {
+  /* Sao trắng tự nhiên: hạt 0.6–1.4px nhiều độ sáng + vài sao 4 cánh mảnh, bố cục bất đối xứng, ô lặp lớn */
+  --lite-star-field: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='760' height='580' viewBox='0 0 760 580'%3E%3Cg fill='%23ffffff'%3E%3Ccircle cx='38' cy='52' r='1.1' opacity='.55'/%3E%3Ccircle cx='121' cy='18' r='.6' opacity='.35'/%3E%3Ccircle cx='187' cy='96' r='.8' opacity='.42'/%3E%3Ccircle cx='263' cy='41' r='1.3' opacity='.62'/%3E%3Ccircle cx='331' cy='137' r='.6' opacity='.3'/%3E%3Ccircle cx='412' cy='23' r='.9' opacity='.46'/%3E%3Ccircle cx='498' cy='88' r='.65' opacity='.34'/%3E%3Ccircle cx='571' cy='31' r='1.2' opacity='.58'/%3E%3Ccircle cx='648' cy='119' r='.75' opacity='.38'/%3E%3Ccircle cx='731' cy='64' r='1' opacity='.5'/%3E%3Ccircle cx='72' cy='171' r='.7' opacity='.36'/%3E%3Ccircle cx='15' cy='262' r='1.25' opacity='.56'/%3E%3Ccircle cx='109' cy='318' r='.6' opacity='.3'/%3E%3Ccircle cx='54' cy='409' r='.9' opacity='.44'/%3E%3Ccircle cx='146' cy='487' r='1.15' opacity='.54'/%3E%3Ccircle cx='23' cy='552' r='.65' opacity='.32'/%3E%3Ccircle cx='238' cy='544' r='.8' opacity='.4'/%3E%3Ccircle cx='317' cy='468' r='.6' opacity='.3'/%3E%3Ccircle cx='392' cy='561' r='1.05' opacity='.5'/%3E%3Ccircle cx='471' cy='497' r='.7' opacity='.36'/%3E%3Ccircle cx='556' cy='571' r='.9' opacity='.44'/%3E%3Ccircle cx='627' cy='479' r='1.3' opacity='.6'/%3E%3Ccircle cx='702' cy='532' r='.6' opacity='.32'/%3E%3Ccircle cx='744' cy='421' r='.85' opacity='.42'/%3E%3Ccircle cx='689' cy='338' r='1.1' opacity='.52'/%3E%3Ccircle cx='748' cy='247' r='.6' opacity='.3'/%3E%3Ccircle cx='683' cy='196' r='.8' opacity='.4'/%3E%3Ccircle cx='211' cy='224' r='.6' opacity='.28'/%3E%3Ccircle cx='553' cy='252' r='.65' opacity='.3'/%3E%3Ccircle cx='284' cy='379' r='.7' opacity='.32'/%3E%3Ccircle cx='508' cy='398' r='.6' opacity='.28'/%3E%3Cpath d='M162 401l.9 3.3 3.3.9-3.3.9-.9 3.3-.9-3.3-3.3-.9 3.3-.9z' opacity='.55'/%3E%3Cpath d='M603 158l1.1 3.9 3.9 1.1-3.9 1.1-1.1 3.9-1.1-3.9-3.9-1.1 3.9-1.1z' opacity='.6'/%3E%3Cpath d='M353 74l.8 2.8 2.8.8-2.8.8-.8 2.8-.8-2.8-2.8-.8 2.8-.8z' opacity='.45'/%3E%3C/g%3E%3C/svg%3E");
+  /* Tâm họa tiết = cụm KnowVerse (tính từ mép trên khung họa tiết, khung này bắt đầu từ đỉnh màn hình) */
+  --lite-motif-cy: 200px;
+}
+
+.lite-home-stage {
+  position: relative;
+}
+
+.lite-home-stage > * {
+  position: relative;
+  z-index: 2;
+}
+
+.lite-home-stage::before,
+.lite-home-stage::after {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  left: 50%;
+  top: calc(-1 * (var(--safe-top, 14px) + 52px));
+  width: 100vw;
+  height: max(calc(100% + var(--safe-top, 14px) + 92px), 100dvh);
+  transform: translateX(-50%);
+  pointer-events: none;
+  transition: opacity 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body.lite.in-subject .lite-home-stage::before,
+body.lite.in-subject .lite-home-stage::after,
+.lite-home-stage.lite-stage-outgoing::before,
+.lite-home-stage.lite-stage-outgoing::after {
+  opacity: 0;
+}
+
+/* Lớp 1: Lưới chấm trắng mịn quanh KnowVerse, tan dần ra ngoài */
+.lite-home-stage::before {
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.30) 1.05px, transparent 1.4px);
+  background-size: 28px 28px;
+  background-position: 50% var(--lite-motif-cy);
+  -webkit-mask-image: radial-gradient(ellipse 640px 430px at 50% var(--lite-motif-cy), #000 0%, rgba(0, 0, 0, 0.55) 48%, transparent 100%);
+  mask-image: radial-gradient(ellipse 640px 430px at 50% var(--lite-motif-cy), #000 0%, rgba(0, 0, 0, 0.55) 48%, transparent 100%);
+}
+
+/* Lớp 2: Sao trắng tự nhiên chỉ ở vùng ngoài lưới chấm (đục rỗng vùng tâm, không đè chồng) */
+.lite-home-stage::after {
+  background-image: var(--lite-star-field);
+  background-size: 760px 580px;
+  background-position: 50% 0;
+  -webkit-mask-image: radial-gradient(ellipse 620px 420px at 50% var(--lite-motif-cy), transparent 0%, transparent 62%, rgba(0, 0, 0, 0.6) 82%, #000 100%);
+  mask-image: radial-gradient(ellipse 620px 420px at 50% var(--lite-motif-cy), transparent 0%, transparent 62%, rgba(0, 0, 0, 0.6) 82%, #000 100%);
+}
+
+/* Mobile dọc: KnowVerse nằm cao hơn và hẹp hơn -> thu vùng tâm cho cân */
+@media (max-width: 900px) and (min-height: 501px) {
+  body.lite {
+    --lite-motif-cy: 150px;
+  }
+
+  .lite-home-stage::before {
+    -webkit-mask-image: radial-gradient(ellipse 340px 300px at 50% var(--lite-motif-cy), #000 0%, rgba(0, 0, 0, 0.5) 50%, transparent 100%);
+    mask-image: radial-gradient(ellipse 340px 300px at 50% var(--lite-motif-cy), #000 0%, rgba(0, 0, 0, 0.5) 50%, transparent 100%);
+  }
+
+  .lite-home-stage::after {
+    -webkit-mask-image: radial-gradient(ellipse 320px 290px at 50% var(--lite-motif-cy), transparent 0%, transparent 60%, rgba(0, 0, 0, 0.6) 82%, #000 100%);
+    mask-image: radial-gradient(ellipse 320px 290px at 50% var(--lite-motif-cy), transparent 0%, transparent 60%, rgba(0, 0, 0, 0.6) 82%, #000 100%);
+  }
+}
+
+/* Màn hình xoay ngang thấp: KnowVerse thu nhỏ sát trên */
+@media (max-height: 500px) {
+  body.lite {
+    --lite-motif-cy: 70px;
+  }
+}
+
+html.lite-root[data-motion="fast"] .lite-bg::after,
+html.lite-root[data-motion="fast"] .lite-bg-layer:first-child,
+html.lite-root[data-motion="fast"] .lite-home-stage::before,
+html.lite-root[data-motion="fast"] .lite-home-stage::after {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-motion="full"]) .lite-bg::after,
+  html:not([data-motion="full"]) .lite-bg-layer:first-child,
+  html:not([data-motion="full"]) .lite-home-stage::before,
+  html:not([data-motion="full"]) .lite-home-stage::after {
+    transition: none !important;
+  }
+}

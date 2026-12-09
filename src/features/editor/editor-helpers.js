@@ -76,7 +76,7 @@ export async function fetchLessonChoices(sb, preSubjectId, preGradeId) {
   if (has05b) {
     subRes = await sb
       .from('subjects')
-      .select('id, grade_id, name, slug, sort, is_hidden, school_id, color_light, color_dark, icon_key')
+      .select('id, grade_id, name, full_name, slug, sort, is_hidden, school_id, color_light, color_dark')
       .order('grade_id')
       .order('sort');
     if (subRes.error && isMissingSchemaError(subRes.error)) {
@@ -96,9 +96,22 @@ export async function fetchLessonChoices(sb, preSubjectId, preGradeId) {
       : null;
 
   const subjects = subRes.data || [];
-  const visibleSubs = subjects.filter(
+  const curScope = getScope();
+  const scopeSchoolId =
+    curScope?.type === 'school'
+      ? curScope.id
+      : curScope?.type === 'class'
+        ? curScope.schoolId
+        : null;
+  const baseVisible = subjects.filter(
     (s) => !s.is_hidden && (!openGrades || openGrades.has(Number(s.grade_id)))
   );
+  const preSubRow = preSubjectId ? baseVisible.find((s) => s.id === preSubjectId) : null;
+  const effectiveSchoolId = preSubRow ? (preSubRow.school_id || null) : scopeSchoolId;
+  const scopedSubs = baseVisible.filter((s) =>
+    effectiveSchoolId ? s.school_id === effectiveSchoolId : !s.school_id
+  );
+  const visibleSubs = scopedSubs.length ? scopedSubs : baseVisible;
   if (!visibleSubs.length) return { subjects: [], lessonsBySubject: new Map(), defaultSub: null };
 
   const subIds = visibleSubs.map((s) => s.id);
@@ -215,6 +228,7 @@ export function buildSegmentedControl({
   fullWidth = false,
   ariaLabel = '',
   onChange = null,
+  onReselect = null,
 }) {
   let curItems = items;
   let curValue = value;
@@ -271,7 +285,11 @@ export function buildSegmentedControl({
           title: it.title || it.label,
           onClick: () => {
             const curIt = curItems[i];
-            if (!curIt || curIt.disabled || curValue === curIt.value) return;
+            if (!curIt || curIt.disabled) return;
+            if (curValue === curIt.value) {
+              onReselect?.(curValue, curIt);
+              return;
+            }
             curValue = curIt.value;
             sync();
             onChange?.(curValue, curIt);
@@ -361,7 +379,7 @@ export function mountQuizAuthorSettings(
     value: String(curTimeLimitSec),
     searchable: false,
     ariaLabel: 'Thời gian làm bài',
-    style: { minWidth: '205px' },
+    style: { minWidth: '0', width: '100%' },
     onChange: (val) => {
       curTimeLimitSec = Number(val) || 0;
       emit();
@@ -505,7 +523,7 @@ export function mountQuizAuthorSettings(
       'div',
       { className: 'kv-up-setting-row' },
       h('span', { className: 'kv-up-setting-label' }, 'Xáo trộn câu hỏi'),
-      h('div', { className: 'kv-up-setting-ctrl', style: { minWidth: '170px', flex: '0 1 200px' } }, shuffleSeg.element)
+      h('div', { className: 'kv-up-setting-ctrl is-w-sm' }, shuffleSeg.element)
     )
   );
 

@@ -98,12 +98,23 @@
   transition-duration: .1s;
 }
 .hub-name {
+  display: inline-block;
   font-size: max(12.5px, calc(15px * var(--ui)));
   font-weight: 700;
   letter-spacing: -.015em;
-  line-height: 1;
+  line-height: 1.05;
+  padding: 0;
+  text-align: center;
+  white-space: nowrap;
+  transform-origin: center;
   color: #fff;
   text-shadow: 0 0 10px rgba(0, 0, 0, .95), 0 0 12px var(--glow);
+}
+.hub-name.is-wrapped {
+  white-space: normal;
+  text-wrap: balance;
+  word-break: break-word;
+  line-height: 1.08;
 }
 
 /* vệ tinh: công thức / hành tinh nhỏ tỏa ra quanh môn */

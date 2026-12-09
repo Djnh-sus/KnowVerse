@@ -1,6 +1,7 @@
 // src/features/editor/my-posts.js — Màn "Bài của tôi" (theo dõi trạng thái, sửa, rút lại, sửa bài đã duyệt, xóa).
 import { getMe } from '../../app/session.js';
 import { translateError } from '../../app/errors.js';
+import { buildShareUrl, copyTextToClipboard } from '../../app/content-router.js';
 import { openCreateContributionModal, openRevisionEditor, renderQuotaStrip } from './editor-modal.js';
 import { callWithPasswordConfirm } from './confirm-action.js';
 import { createUserPicker } from '../../ui/user-picker.js';
@@ -162,11 +163,24 @@ function openVisibilityModal(item, onUpdated) {
                     curCode = nextCode || null;
                     item.visibility = curVis;
                     item.access_code = curCode;
+                    if (wasPrivate && curVis !== 'private') {
+                      const { data: freshRow } = await sb
+                        .from('contributions')
+                        .select('published_revision_id, state')
+                        .eq('id', item.id)
+                        .maybeSingle();
+                      if (freshRow) {
+                        item.published_revision_id = freshRow.published_revision_id;
+                        item.state = freshRow.state || item.state;
+                      }
+                    }
                     showToast(
                       wasPrivate && curVis !== 'private'
                         ? `Đã chuyển sang "${VIS_LABELS[curVis]}". Nếu bài chuyển về bản nháp, hãy gửi duyệt để công bố.`
                         : `Đã chuyển sang chế độ: ${VIS_LABELS[curVis]}.`
                     );
+                    window.KV_ADAPTER?.invalidateDataCache?.();
+                    window.KV_ADAPTER?.reload?.();
                     onUpdated?.();
                     draw();
                   } catch (err) {
@@ -184,8 +198,68 @@ function openVisibilityModal(item, onUpdated) {
           h('div', { className: 'kv-app-card kv-app-stack' }, h('h3', { className: 'kv-app-card-title' }, 'Chế độ hiển thị'), grid)
         );
 
+        if (curVis === 'scope') {
+          const isPublished = Boolean(item.published_revision_id) && item.state === 'active';
+          const scopeHint =
+            item.scope === 'class'
+              ? 'Chỉ thành viên thuộc lớp này mới mở được liên kết.'
+              : item.scope === 'school'
+                ? 'Chỉ thành viên thuộc trường này mới mở được liên kết.'
+                : 'Mọi tài khoản trên KnowVerse đều mở được liên kết này sau khi đăng nhập.';
+
+          if (isPublished) {
+            const publicUrl = buildShareUrl(item.kind, item.id);
+            const urlInput = h('input', {
+              type: 'text',
+              className: 'kv-app-input',
+              readOnly: true,
+              value: publicUrl,
+              'aria-label': 'Đường dẫn chia sẻ bài viết',
+              onClick: () => urlInput.select(),
+            });
+            host.appendChild(
+              h(
+                'div',
+                { className: 'kv-app-card kv-app-stack' },
+                h('h3', { className: 'kv-app-card-title' }, 'Đường dẫn chia sẻ'),
+                h(
+                  'div',
+                  { className: 'kv-inline-form' },
+                  urlInput,
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      className: 'kv-app-btn is-primary is-sm',
+                      onClick: async () => {
+                        const ok = await copyTextToClipboard(publicUrl);
+                        showToast(ok ? 'Đã sao chép đường dẫn chia sẻ.' : 'Không sao chép được liên kết. Vui lòng thử lại.');
+                      },
+                    },
+                    'Sao chép link'
+                  )
+                ),
+                h('p', { className: 'kv-app-meta', style: { margin: 0 } }, scopeHint)
+              )
+            );
+          } else {
+            host.appendChild(
+              h(
+                'div',
+                { className: 'kv-app-card kv-app-stack' },
+                h('h3', { className: 'kv-app-card-title' }, 'Đường dẫn chia sẻ'),
+                h(
+                  'p',
+                  { className: 'kv-app-meta', style: { margin: 0 } },
+                  'Bài cần được duyệt công bố trước khi người khác mở được liên kết.'
+                )
+              )
+            );
+          }
+        }
+
         if (curVis === 'unlisted') {
-          const shareUrl = curCode ? `${window.location.origin}${window.location.pathname}?code=${curCode}` : '';
+          const shareUrl = curCode ? buildShareUrl(item.kind, item.id, { accessCode: curCode }) : '';
           host.appendChild(
             h(
               'div',
@@ -204,7 +278,10 @@ function openVisibilityModal(item, onUpdated) {
                         {
                           type: 'button',
                           className: 'kv-app-btn is-ghost is-sm',
-                          onClick: () => navigator.clipboard?.writeText(curCode).then(() => showToast('Đã sao chép mã bài.')),
+                          onClick: async () => {
+                            const ok = await copyTextToClipboard(curCode);
+                            showToast(ok ? 'Đã sao chép mã bài.' : 'Không sao chép được mã bài.');
+                          },
                         },
                         'Sao chép mã'
                       )
@@ -215,7 +292,10 @@ function openVisibilityModal(item, onUpdated) {
                         {
                           type: 'button',
                           className: 'kv-app-btn is-primary is-sm',
-                          onClick: () => navigator.clipboard?.writeText(shareUrl).then(() => showToast('Đã sao chép đường dẫn chia sẻ.')),
+                          onClick: async () => {
+                            const ok = await copyTextToClipboard(shareUrl);
+                            showToast(ok ? 'Đã sao chép đường dẫn chia sẻ.' : 'Không sao chép được liên kết. Vui lòng thử lại.');
+                          },
                         },
                         'Sao chép link'
                       )
@@ -371,67 +451,72 @@ export async function fetchBriefList() {
   }
 }
 
-export function openMyPostsModal(focusContributionId = null) {
+/**
+ * Dựng toàn bộ giao diện quản lý Bài đăng của bản thân vào một khung đích (giữ nguyên bố cục thẻ & bộ lọc cũ).
+ * @param {HTMLElement} body
+ * @param {object} modal
+ * @param {string|null} [focusContributionId]
+ * @param {{ embedded?: boolean }} [opts]
+ */
+export function renderMyPostsIntoHost(body, modal, focusContributionId = null, { embedded = false } = {}) {
   const sb = window.KV_SB;
   const me = getMe();
-  if (!sb || !me) return;
+  if (!sb || !me || !body) return;
 
   let activeFilter = 'all';
+  clearEl(body);
+  const quotaBar = h('div', { className: 'kv-quota-bar', hidden: true });
 
-  openOverlay({
-    id: 'kvMyPostsOverlay',
-    title: 'Bài của tôi',
-    subtitle: 'Quản lý bản nháp, theo dõi trạng thái duyệt và sửa bài đã đăng',
-    size: 'detail',
-    renderBody(body, modal) {
-      const quotaBar = h('div', { className: 'kv-quota-bar', hidden: true });
+  const filterTabs = [
+    { key: 'all', label: 'Tất cả' },
+    { key: 'draft', label: 'Nháp' },
+    { key: 'pending', label: 'Chờ duyệt' },
+    { key: 'approved', label: 'Đã duyệt' },
+    { key: 'rejected', label: 'Bị từ chối' },
+  ];
+  const subtabs = h('div', { className: 'kv-subtabs' });
+  const openByCodeBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-app-btn is-ghost is-sm',
+      onClick: () => window.KV_CONTENT?.openByCodeDialog?.(),
+    },
+    'Mở bằng mã'
+  );
+  const createBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-app-btn is-primary is-sm',
+      onClick: () => openCreateContributionModal({ onSubmitted: () => loadList() }),
+    },
+    '+ Tạo bài mới'
+  );
 
-      const filterTabs = [
-        { key: 'all', label: 'Tất cả' },
-        { key: 'draft', label: 'Nháp' },
-        { key: 'pending', label: 'Chờ duyệt' },
-        { key: 'approved', label: 'Đã duyệt' },
-        { key: 'rejected', label: 'Bị từ chối' },
-      ];
-      const subtabs = h('div', { className: 'kv-subtabs' });
-      const openByCodeBtn = h(
-        'button',
-        {
-          type: 'button',
-          className: 'kv-app-btn is-ghost is-sm',
-          onClick: () => window.KV_CONTENT?.openByCodeDialog?.(),
-        },
-        'Mở bằng mã'
-      );
-      const createBtn = h(
-        'button',
-        {
-          type: 'button',
-          className: 'kv-app-btn is-primary is-sm',
-          onClick: () => openCreateContributionModal({ onSubmitted: () => loadList() }),
-        },
-        '+ Tạo bài mới'
-      );
+  const toolbar = h(
+    'div',
+    { className: 'kv-lesson-toolbar' },
+    subtabs,
+    h('div', { className: 'kv-pill-row' }, openByCodeBtn, createBtn)
+  );
+  const stage = h('div', { className: embedded ? 'kv-app-stack' : 'kv-manage-stage' });
+  const scrollWrap = embedded ? null : h('div', { className: 'kv-manage-scroll', 'data-lenis-prevent': '' });
+  const listHost = h('div', { className: embedded ? 'kv-app-stack' : 'kv-manage-detail-host' });
 
-      const toolbar = h(
-        'div',
-        { className: 'kv-lesson-toolbar' },
-        subtabs,
-        h('div', { className: 'kv-pill-row' }, openByCodeBtn, createBtn)
-      );
-      const stage = h('div', { className: 'kv-manage-stage' });
-      const scrollWrap = h('div', { className: 'kv-manage-scroll', 'data-lenis-prevent': '' });
-      const listHost = h('div', { className: 'kv-manage-detail-host' });
+  if (embedded) {
+    stage.appendChild(listHost);
+  } else {
+    scrollWrap.appendChild(listHost);
+    stage.appendChild(scrollWrap);
+  }
+  body.append(quotaBar, toolbar, stage);
 
-      scrollWrap.appendChild(listHost);
-      stage.appendChild(scrollWrap);
-      body.append(quotaBar, toolbar, stage);
+  let allItems = [];
+  let lenisCtrl = null;
+  modal?.onCleanup?.(() => lenisCtrl?.destroy?.());
 
-      let allItems = [];
-      let lenisCtrl = null;
-      modal.onCleanup(() => lenisCtrl?.destroy?.());
-
-      function renderFilterButtons() {
+  function renderFilterButtons() {
         clearEl(subtabs);
         filterTabs.forEach((t) => {
           subtabs.appendChild(
@@ -583,7 +668,7 @@ export function openMyPostsModal(focusContributionId = null) {
                   className: 'kv-app-btn is-ghost is-sm',
                   onClick: () => openVisibilityModal(item, () => loadList()),
                 },
-                item.visibility === 'unlisted' ? 'Chia sẻ (có mã)' : item.visibility === 'private' ? 'Riêng tư' : 'Quyền xem'
+                item.visibility === 'unlisted' ? 'Chia sẻ (có mã)' : item.visibility === 'private' ? 'Riêng tư' : 'Chia sẻ'
               )
             );
           }
@@ -659,7 +744,9 @@ export function openMyPostsModal(focusContributionId = null) {
           listHost.appendChild(card);
         });
 
-        lenisCtrl = attachScopedLenis(scrollWrap, listHost);
+        if (!embedded && scrollWrap) {
+          lenisCtrl = attachScopedLenis(scrollWrap, listHost);
+        }
       }
 
       async function loadList() {
@@ -678,7 +765,21 @@ export function openMyPostsModal(focusContributionId = null) {
       }
 
       renderFilterButtons();
-      loadList();
+      return loadList();
+}
+
+export function openMyPostsModal(focusContributionId = null) {
+  const sb = window.KV_SB;
+  const me = getMe();
+  if (!sb || !me) return;
+
+  openOverlay({
+    id: 'kvMyPostsOverlay',
+    title: 'Bài của tôi',
+    subtitle: 'Quản lý bản nháp, theo dõi trạng thái duyệt và sửa bài đã đăng',
+    size: 'detail',
+    renderBody(body, modal) {
+      renderMyPostsIntoHost(body, modal, focusContributionId, { embedded: false });
     },
   });
 }

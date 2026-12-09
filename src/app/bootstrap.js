@@ -19,6 +19,7 @@ import { initUploadFeature } from '../features/upload/upload-modal.js';
 import { initProfileFeature } from '../features/profile/profile-edit.js';
 import { initPersonalHubFeature } from '../features/profile/personal-hub.js';
 import { initSettingsFeature } from '../features/settings/settings-panels.js';
+import { initShellCoordinator } from '../ui/shell/shell-coordinator.js';
 
 // P0 & P1: Phiên, Phạm vi, Adapter dữ liệu & Khung Quản lý
 initSession();
@@ -43,6 +44,7 @@ initUploadFeature();
 initProfileFeature();
 initPersonalHubFeature();
 initSettingsFeature();
+initShellCoordinator();
 
 // Mở bài duyệt nhanh từ link email (?review_token=...) ngay cả trước khi đăng nhập
 try {
@@ -84,49 +86,64 @@ async function resolveSubjectBySlug(slug) {
   return null;
 }
 
-// Tự mở bài chia sẻ bằng mã (?code=...) hoặc đường dẫn trực tiếp (/bai/<id>, /de/<id>) sau khi đăng nhập xong
-let handledUrlCode = null;
+// Tự mở bài chia sẻ bằng mã (?code=...) hoặc đường dẫn trực tiếp (/bai/<id>, /de/<id>) sau khi đăng nhập & giao diện sẵn sàng
+let latestMe = null;
 let handledInitialRoute = false;
-onMeChange((me) => {
-  if (!me?.id) return;
-  try {
-    const url = new URL(window.location.href);
-    const code = (url.searchParams.get('code') || '').trim();
-    if (code && handledUrlCode !== code) {
-      handledUrlCode = code;
-      url.searchParams.delete('code');
-      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
-      setTimeout(() => {
-        window.KV_CONTENT?.openByCode?.(code);
-      }, 350);
-      return;
-    }
 
-    if (!handledInitialRoute) {
-      const route = consumeInitialContentRoute();
-      if (route) {
-        handledInitialRoute = true;
-        setTimeout(() => {
-          if (route.type === 'class_post' && route.id) {
-            window.KV_CONTENT?.openClassPostById?.(route.id);
-          } else if (route.type === 'quiz_pool' || route.type === 'quiz_wrong') {
-            resolveSubjectBySlug(route.slug).then((subObj) => {
-              const mode = route.type === 'quiz_wrong' ? 'wrong' : 'pool';
-              window.KV_CONTENT?.openQuiz?.({
-                mode,
-                source: mode,
-                title: mode === 'wrong' ? 'Ôn câu làm sai' : 'Trộn đề ngân hàng câu hỏi',
-                subjectName: subObj?.name || '',
-                subjectId: subObj?.id || null,
-              });
-            });
-          } else if (route.id) {
-            window.KV_CONTENT?.openById?.(route.id, { preferQuiz: route.preferQuiz });
-          }
-        }, 420);
-      }
-    }
+function openResolvedInitialRoute(route) {
+  if (!route) return;
+  if (route.type === 'code' && route.code) {
+    window.KV_CONTENT?.openByCode?.(route.code);
+    return;
+  }
+  if (route.type === 'class_post' && route.id) {
+    window.KV_CONTENT?.openClassPostById?.(route.id);
+    return;
+  }
+  if (route.type === 'quiz_pool' || route.type === 'quiz_wrong') {
+    resolveSubjectBySlug(route.slug).then((subObj) => {
+      const mode = route.type === 'quiz_wrong' ? 'wrong' : 'pool';
+      window.KV_CONTENT?.openQuiz?.({
+        mode,
+        source: mode,
+        title: mode === 'wrong' ? 'Ôn câu làm sai' : 'Trộn đề ngân hàng câu hỏi',
+        subjectName: subObj?.name || '',
+        subjectId: subObj?.id || null,
+      });
+    });
+    return;
+  }
+  if (route.id) {
+    window.KV_CONTENT?.openById?.(route.id, { preferQuiz: route.preferQuiz });
+  }
+}
+
+function tryConsumeInitialDeepRoute() {
+  if (handledInitialRoute) return;
+  if (!latestMe?.id) return;
+  if (!window.KnowVersePortal?.state?.bootReady) return;
+
+  try {
+    const route = consumeInitialContentRoute();
+    if (!route) return;
+    handledInitialRoute = true;
+    requestAnimationFrame(() => {
+      openResolvedInitialRoute(route);
+    });
   } catch {
     // Bỏ qua nếu không đọc được URL
   }
+}
+
+onMeChange((me) => {
+  latestMe = me || null;
+  if (!me?.id) {
+    handledInitialRoute = false;
+    return;
+  }
+  tryConsumeInitialDeepRoute();
+});
+
+window.addEventListener('kv:portal-ready', () => {
+  tryConsumeInitialDeepRoute();
 });

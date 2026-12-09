@@ -56,7 +56,7 @@ export async function checkHasPassword(sb = window.KV_SB) {
  * Khi autoConfirmAfterSet = true, tự gọi confirm-action ngay sau khi updateUser thành công để người dùng không phải nhập lại 2 lần.
  */
 export function promptSetPasswordDialog({
-  subtitle = 'Tài khoản đăng nhập bằng Google của bạn chưa có mật khẩu. Hãy đặt mật khẩu mới để xác nhận các thao tác bảo mật.',
+  subtitle = 'Tài khoản Google của bạn chưa có mật khẩu. Đặt mật khẩu mới để xác thực các thao tác bảo mật.',
   autoConfirmAfterSet = true,
   onCloseAfter = null,
 } = {}) {
@@ -203,7 +203,7 @@ function openPasswordVerifyOverlay(sb) {
     openOverlay({
       id: 'kvConfirmPasswordOverlay',
       title: 'Xác nhận mật khẩu',
-      subtitle: 'Thao tác này yêu cầu xác nhận mật khẩu của bạn (hiệu lực 5 phút).',
+      subtitle: 'Nhập mật khẩu để tiếp tục (phiên xác thực có hiệu lực 5 phút).',
       size: 'narrow',
       isDialog: true,
       onClose: () => {
@@ -221,7 +221,7 @@ function openPasswordVerifyOverlay(sb) {
         const noteEl = h(
           'p',
           { className: 'kv-app-meta' },
-          'Mật khẩu chỉ gửi một lần để xác thực với máy chủ và không bao giờ được lưu lại.'
+          'Mật khẩu chỉ dùng để xác thực một lần và không được lưu lại.'
         );
 
         const cancelBtn = h(
