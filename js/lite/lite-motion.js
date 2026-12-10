@@ -103,10 +103,13 @@
 
   function scrollPageInstant(topY) {
     const y = Math.max(0, Number(topY) || 0);
+    if (pageLenis && typeof pageLenis.resize === 'function') {
+      pageLenis.resize();
+    }
+    global.scrollTo({ top: y, left: 0, behavior: 'instant' });
     if (pageLenis && typeof pageLenis.scrollTo === 'function') {
       pageLenis.scrollTo(y, { immediate: true, force: true });
     }
-    global.scrollTo({ top: y, left: 0, behavior: 'instant' });
   }
 
   function destroyDetailLenis() {

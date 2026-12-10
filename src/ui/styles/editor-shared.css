@@ -134,8 +134,29 @@
 .kv-table-wrap {
   width: 100%;
   overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
   border-radius: 12px;
   border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+}
+
+.kv-table-wrap::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.kv-table-wrap::-webkit-scrollbar-track,
+.kv-table-wrap::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.kv-table-wrap::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.kv-table-wrap::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.36);
 }
 
 .kv-table {
@@ -213,11 +234,21 @@
 
 .kv-quiz-builder-scroll::-webkit-scrollbar {
   width: 6px;
+  height: 6px;
+}
+
+.kv-quiz-builder-scroll::-webkit-scrollbar-track,
+.kv-quiz-builder-scroll::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 .kv-quiz-builder-scroll::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.24);
   border-radius: 999px;
+}
+
+.kv-quiz-builder-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.38);
 }
 
 .kv-quiz-builder-list {

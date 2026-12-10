@@ -234,6 +234,12 @@ body.lite {
   -webkit-backdrop-filter: blur(8px);
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.kv-portal-overlay::-webkit-scrollbar {
+  display: none;
 }
 
 .kv-portal-overlay[hidden] {
@@ -265,6 +271,8 @@ body.choosing-mode .kv-portal-overlay {
   width: min(760px, 100%);
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
   padding: 28px 26px 24px;
   border-radius: var(--radius-lg, 22px);
   background: var(--glass-heavy, rgba(15, 15, 17, 0.86));
@@ -273,6 +281,25 @@ body.choosing-mode .kv-portal-overlay {
   -webkit-backdrop-filter: var(--blur-heavy, blur(22px) saturate(160%));
   box-shadow: var(--shadow-lg, 0 24px 60px rgba(0, 0, 0, 0.55), 0 2px 0 rgba(255, 255, 255, 0.04) inset);
   color: var(--text, #eef1f6);
+}
+
+.kv-modal-panel::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.kv-modal-panel::-webkit-scrollbar-track,
+.kv-modal-panel::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.kv-modal-panel::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.kv-modal-panel::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.36);
 }
 
 .kv-modal-panel.kv-mode-panel {
@@ -1468,6 +1495,25 @@ html.lite-root[data-motion="fast"] .kv-switch-knob {
   scrollbar-width: thin;
   scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
   padding: 4px 6px 6px 4px;
+}
+
+.kv-account-tab-body::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.kv-account-tab-body::-webkit-scrollbar-track,
+.kv-account-tab-body::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.kv-account-tab-body::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.kv-account-tab-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.36);
 }
 
 #accountOverlay .kv-empty-stage {

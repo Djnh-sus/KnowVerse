@@ -1,17 +1,17 @@
 // src/features/profile/profile-page.js — Trang Cá nhân toàn màn (Header Avatar lớn + nút cây bút + Đăng xuất, lối tắt Yêu thích/Lịch sử/Bài đăng lên đầu và toàn bộ Cài đặt mở sẵn dạng thẻ kính mờ).
 import { getMe, onMeChange } from '../../app/session.js';
 import { translateError } from '../../app/errors.js';
-import { h, clearEl, svgEl } from '../../ui/dom.js';
+import { h, clearEl, svgEl, iconSchool } from '../../ui/dom.js';
 import { showToast } from '../../ui/toast.js';
 import {
   getCachedAvatarUrlSync,
   resolveAvatarUrl,
   uploadProfileAvatarFile,
-  openEditProfileDialog,
 } from './profile-edit.js';
 import { renderFavoritesTab } from './personal-favorites.js';
 import { renderHistoryTab } from './personal-history.js';
 import { renderMyPostsIntoHost } from '../editor/my-posts.js';
+import { formatSchoolClassSummary, renderSchoolClassManager } from '../school/school-class-sections.js';
 
 const MOTION_CHOICES = [
   { key: 'full', label: 'Đầy đủ' },
@@ -304,31 +304,6 @@ export function buildProfileHeaderCard(me) {
         )
       : null;
 
-  const actionsWrap = h(
-    'div',
-    { className: 'kv-profile-hero-actions' },
-    h(
-      'button',
-      {
-        type: 'button',
-        className: 'kv-app-btn is-ghost is-sm',
-        onClick: () => openEditProfileDialog({ returnToSettings: false }),
-      },
-      'Chỉnh sửa hồ sơ'
-    ),
-    !me?.schoolId && window.KV_ONBOARDING?.openJoinDialog
-      ? h(
-          'button',
-          {
-            type: 'button',
-            className: 'kv-app-btn is-primary is-sm',
-            onClick: () => window.KV_ONBOARDING.openJoinDialog('school'),
-          },
-          'Tham gia trường'
-        )
-      : null
-  );
-
   return h(
     'section',
     { className: 'kv-shell-card kv-profile-hero-card' },
@@ -342,8 +317,7 @@ export function buildProfileHeaderCard(me) {
       h('span', { className: 'kv-profile-provider-pill' }, isGoogle ? 'Google' : 'Email')
     ),
     me?.bio ? h('p', { className: 'kv-profile-bio' }, me.bio) : null,
-    chipsWrap,
-    actionsWrap
+    chipsWrap
   );
 }
 
@@ -419,12 +393,41 @@ export function openMyPostsSubView(pageCtx, focusContributionId = null) {
 }
 
 /**
- * Tạo thẻ lối tắt Hoạt động học tập đặt lên đầu (Yêu thích, Lịch sử, Bài đăng của bản thân).
+ * Mở trang con Trường & Lớp học (tham gia, tìm lớp theo khối, hủy yêu cầu và thoát trường/lớp).
  * @param {object} pageCtx
- * @returns {HTMLElement}
  */
-function buildActivityEntryCard(pageCtx) {
-  return h(
+export function openSchoolClassSubView(pageCtx) {
+  pageCtx.pushSubView({
+    title: 'Trường & Lớp học',
+    backLabel: 'Quay về',
+    loadLabel: 'Đang tải thông tin trường và lớp...',
+    async render(subCtx) {
+      const stackHost = h('div', { className: 'kv-app-stack' });
+      subCtx.host.append(stackHost);
+      await renderSchoolClassManager(stackHost, {
+        framed: true,
+        registerCleanup: subCtx.onCleanup,
+      });
+    },
+  });
+}
+
+/**
+ * Tạo thẻ lối tắt Hoạt động học tập đặt lên đầu (Yêu thích, Lịch sử, Bài đăng, Trường & Lớp học).
+ * @param {object} pageCtx
+ * @param {object} me
+ * @returns {{ card: HTMLElement, updateSchoolSummary: (nextMe: object) => void }}
+ */
+function buildActivityEntryCard(pageCtx, me) {
+  const schoolRow = buildNavEntryRow({
+    icon: iconSchool,
+    title: 'Trường & Lớp học',
+    desc: formatSchoolClassSummary(me),
+    onClick: () => openSchoolClassSubView(pageCtx),
+  });
+  const schoolDescEl = schoolRow.querySelector('.kv-setting-desc');
+
+  const card = h(
     'section',
     { className: 'kv-shell-card' },
     h(
@@ -453,9 +456,17 @@ function buildActivityEntryCard(pageCtx) {
         title: 'Bài đăng của bản thân',
         desc: 'Bản nháp, trạng thái duyệt và bài đã đăng',
         onClick: () => openMyPostsSubView(pageCtx),
-      })
+      }),
+      schoolRow
     )
   );
+
+  return {
+    card,
+    updateSchoolSummary(nextMe) {
+      if (schoolDescEl) schoolDescEl.textContent = formatSchoolClassSummary(nextMe);
+    },
+  };
 }
 
 /**
@@ -702,19 +713,20 @@ export function renderProfilePage(pageCtx) {
   if (!me || !pageCtx?.host) return;
 
   const headerSlot = h('div', null, buildProfileHeaderCard(me));
-  const activityCard = buildActivityEntryCard(pageCtx);
+  const activity = buildActivityEntryCard(pageCtx, me);
   const securityCard = buildSecuritySettingsCard();
   const displayCard = buildDisplaySettingsCard();
   const notifCard = buildNotificationSettingsCard();
   const feedbackCard = buildFeedbackSettingsCard();
 
   clearEl(pageCtx.host);
-  pageCtx.host.append(headerSlot, activityCard, securityCard, displayCard, notifCard, feedbackCard);
+  pageCtx.host.append(headerSlot, activity.card, securityCard, displayCard, notifCard, feedbackCard);
 
   const offMe = onMeChange((nextMe) => {
     if (!nextMe || !headerSlot.isConnected) return;
     clearEl(headerSlot);
     headerSlot.appendChild(buildProfileHeaderCard(nextMe));
+    activity.updateSchoolSummary(nextMe);
   });
   pageCtx.onCleanup(offMe);
 }

@@ -42,6 +42,8 @@ export const ERROR_MESSAGES = Object.freeze({
   user_not_found: 'Không có tài khoản với email này.',
   user_banned: 'Tài khoản này đang bị khóa.',
   user_has_roles: 'Người này còn giữ vai trò trong trường. Hãy gỡ vai trò trước.',
+  self_has_school_roles: 'Bạn đang giữ vai trò quản lý hoặc giáo viên trong trường. Vui lòng nhờ quản lý trường hoặc quản trị viên gỡ quyền trước khi rời trường.',
+  no_pending_request: 'Không còn yêu cầu nào đang chờ duyệt.',
   class_archived: 'Lớp này đã lưu trữ.',
   class_name_taken: 'Tên hoặc mã này đã được dùng.',
   school_slug_taken: 'Tên hoặc mã này đã được dùng.',

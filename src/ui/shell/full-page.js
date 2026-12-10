@@ -148,18 +148,37 @@ function emitDepthChange() {
 }
 
 /**
- * Khôi phục vị trí cuộn của một tầng view sau khi quay lại.
+ * Gán đồng bộ vị trí cuộn cho cả DOM gốc lẫn Lenis cục bộ để tránh nháy ở đầu trang.
  * @param {object} entry
+ * @param {number} targetTop
+ */
+function applyEntryScrollSync(entry, targetTop) {
+  if (!entry?.scrollEl) return;
+  entry.scrollEl.scrollTop = targetTop;
+  const lenis = entry.lenisCtrl?.instance;
+  if (lenis) {
+    lenis.resize?.();
+    lenis.scrollTo?.(targetTop, { immediate: true, force: true });
+  }
+}
+
+/**
+ * Khôi phục vị trí cuộn của một tầng view đồng bộ ngay khi quay lại.
+ * @param {object} entry
+ * @returns {number}
  */
 function restoreEntryScroll(entry) {
-  if (!entry?.scrollEl) return;
-  const targetTop = Number(entry.savedScrollTop) || 0;
+  if (!entry?.scrollEl) return 0;
+  const targetTop = Math.max(0, Number(entry.savedScrollTop) || 0);
+  applyEntryScrollSync(entry, targetTop);
+  entry.lenisCtrl?.instance?.start?.();
   requestAnimationFrame(() => {
-    entry.scrollEl.scrollTop = targetTop;
-    if (entry.lenisCtrl?.instance) {
-      entry.lenisCtrl.instance.scrollTo(targetTop, { immediate: true });
+    if (!entry.scrollEl?.isConnected || entry.layerEl?.hidden) return;
+    if (Math.abs(entry.scrollEl.scrollTop - targetTop) > 1) {
+      applyEntryScrollSync(entry, targetTop);
     }
   });
+  return targetTop;
 }
 
 /**
@@ -503,6 +522,8 @@ export async function pushShellSubView({
   if (parentEntry) {
     if (!reduced) await blurDimOutLayer(parentEntry.layerEl);
     if (mySeq !== pageSessionSeq) return;
+    parentEntry.savedScrollTop = parentEntry.scrollEl.scrollTop;
+    parentEntry.lenisCtrl?.instance?.stop?.();
     parentEntry.layerEl.hidden = true;
     parentEntry.layerEl.style.opacity = '';
   }
@@ -535,8 +556,22 @@ export async function popShellSubView() {
   parentEntry.layerEl.hidden = false;
   parentEntry.layerEl.style.opacity = '';
   parentEntry.layerEl.style.transform = '';
-  restoreEntryScroll(parentEntry);
-  revealTopToBottom(parentEntry.containerEl, { targets: collectRevealBlocks(parentEntry) });
+  const restoredTop = restoreEntryScroll(parentEntry);
+  if (restoredTop > 0 && window.gsap) {
+    window.gsap.killTweensOf(parentEntry.layerEl);
+    window.gsap.fromTo(
+      parentEntry.layerEl,
+      { opacity: 0 },
+      {
+        opacity: 1,
+        duration: reduced ? 0.11 : 0.2,
+        ease: 'power2.out',
+        clearProps: 'opacity',
+      }
+    );
+  } else {
+    revealTopToBottom(parentEntry.containerEl, { targets: collectRevealBlocks(parentEntry) });
+  }
 }
 
 /**

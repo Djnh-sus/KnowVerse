@@ -135,6 +135,13 @@ function iconBackArrow() {
   return svg;
 }
 
+function resolveBackdropScrollEl(prevOverlayHandle) {
+  if (prevOverlayHandle?.body) {
+    return prevOverlayHandle.body.querySelector?.('.kv-manage-scroll, .kv-app-body') || prevOverlayHandle.body;
+  }
+  return document.querySelector('#kvShellPage:not([hidden]) .kv-shell-layer:not([hidden]) > .kv-shell-scroll');
+}
+
 export function openOverlay(options = {}) {
   ensureEscListener();
   closeAccountDropdown();
@@ -239,10 +246,9 @@ export function openOverlay(options = {}) {
   const releaseRoute = routePath ? pushContentRoute(routePath, () => handle.close()) : null;
   if (releaseRoute) cleanups.push(releaseRoute);
 
-  // Ghi nhận vị trí cuộn của overlay bên dưới để khôi phục nguyên vẹn khi thoát chế độ đọc/làm bài
+  // Ghi nhận vị trí cuộn của overlay hoặc trang toàn màn bên dưới để khôi phục đồng bộ khi đóng
   const prevOverlayHandle = openStack.length > 0 ? openStack[openStack.length - 1] : null;
-  const prevScrollEl =
-    prevOverlayHandle?.body?.querySelector?.('.kv-manage-scroll, .kv-app-body') || prevOverlayHandle?.body || null;
+  const prevScrollEl = resolveBackdropScrollEl(prevOverlayHandle);
   const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
 
   const handle = {
@@ -332,10 +338,8 @@ export function openOverlay(options = {}) {
         if (prevFocus && prevFocus.isConnected && openStack.length === 0) {
           prevFocus.focus({ preventScroll: true });
         }
-        if (prevScrollEl && prevScrollEl.isConnected) {
-          requestAnimationFrame(() => {
-            prevScrollEl.scrollTop = prevScrollTop;
-          });
+        if (prevScrollEl && prevScrollEl.isConnected && Math.abs(prevScrollEl.scrollTop - prevScrollTop) > 1) {
+          prevScrollEl.scrollTop = prevScrollTop;
         }
         try {
           onClose?.();

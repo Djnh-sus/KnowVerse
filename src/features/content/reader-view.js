@@ -6,7 +6,7 @@ import { buildSubjectPageVars } from '../../app/subject-backdrop.js';
 import { buildContentRoutePath, buildShareUrl, copyTextToClipboard } from '../../app/content-router.js';
 import { renderDoc, renderArtifact, resolveStorageSignedUrl } from '../editor/doc.js';
 import { recordLocalView, isLocalFavorite, checkFavoriteStatus, toggleFavoriteContribution } from './history-store.js';
-import { h, clearEl, formatDate, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
+import { h, clearEl, svgEl, formatDate, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
 import { openOverlay, openConfirmDialog, attachScopedLenis } from '../../ui/modal.js';
 import { showToast } from '../../ui/toast.js';
 
@@ -229,6 +229,13 @@ export function createContributionRatingWidget({
   return bar;
 }
 
+function iconShareLink() {
+  return svgEl('0 0 24 24', [
+    { d: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71' },
+    { d: 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71' },
+  ], { strokeWidth: 2 });
+}
+
 export function createShareActionButton({
   contributionId = null,
   classPostId = null,
@@ -264,7 +271,9 @@ export function createShareActionButton({
     'button',
     {
       type: 'button',
-      className: 'kv-app-btn is-ghost is-sm',
+      className: 'kv-page-share-btn',
+      title: 'Chia sẻ liên kết',
+      'aria-label': 'Chia sẻ liên kết',
       onClick: async () => {
         const ok = await copyTextToClipboard(shareUrl);
         if (!ok) {
@@ -282,7 +291,8 @@ export function createShareActionButton({
         }
       },
     },
-    'Chia sẻ'
+    iconShareLink(),
+    h('span', { className: 'kv-page-share-label' }, 'Chia sẻ')
   );
 }
 

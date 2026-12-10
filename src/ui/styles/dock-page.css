@@ -587,11 +587,21 @@ body:has(#kvShellPage:not([hidden]) .kv-shell-layer.is-subview) #top {
     inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-.kv-shell-manage-wrap .kv-mws-icon-btn:hover,
-.kv-shell-manage-wrap .kv-mws-icon-btn:focus-visible,
-.kv-shell-manage-wrap .kv-mws-icon-btn.is-active {
+.kv-shell-manage-wrap .kv-mws-icon-btn:hover:not(.is-active),
+.kv-shell-manage-wrap .kv-mws-icon-btn:focus-visible:not(.is-active) {
   background: var(--kv-glass-surface-hover);
   border-color: rgba(255, 255, 255, 0.34);
+}
+
+.kv-shell-manage-wrap .kv-mws-icon-btn.is-active {
+  background: #eef1f6;
+  border-color: #eef1f6;
+  color: #0a0d14;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34);
+}
+
+.kv-shell-manage-wrap .kv-mws-icon-btn.is-active:focus-visible {
+  outline: none;
 }
 
 .kv-shell-manage-wrap .kv-mws-sidebar {

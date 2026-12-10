@@ -2,6 +2,7 @@
  * Token thiết kế, reset, tiêu đề giữa phía trên, nút Quay về giữa phía dưới, đăng nhập, toast, hint, fallback.
  */
 :root {
+  color-scheme: dark;
   --bg: #000000;
   --text: #f4f4f5;
   --muted: #a1a1aa;

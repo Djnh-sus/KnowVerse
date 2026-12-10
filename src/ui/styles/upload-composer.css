@@ -79,6 +79,27 @@
   line-height: 1.58;
   resize: vertical;
   outline: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.kv-up-raw-textarea::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.kv-up-raw-textarea::-webkit-scrollbar-track,
+.kv-up-raw-textarea::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.kv-up-raw-textarea::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.kv-up-raw-textarea::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.36);
 }
 
 .kv-up-tools-box {

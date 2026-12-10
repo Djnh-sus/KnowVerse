@@ -90,12 +90,25 @@
 .kv-mws-nav-box::-webkit-scrollbar,
 .kv-mws-popover::-webkit-scrollbar {
   width: 5px;
+  height: 5px;
+}
+
+.kv-mws-nav-box::-webkit-scrollbar-track,
+.kv-mws-popover::-webkit-scrollbar-track,
+.kv-mws-nav-box::-webkit-scrollbar-corner,
+.kv-mws-popover::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 .kv-mws-nav-box::-webkit-scrollbar-thumb,
 .kv-mws-popover::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.24);
   border-radius: 999px;
+}
+
+.kv-mws-nav-box::-webkit-scrollbar-thumb:hover,
+.kv-mws-popover::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.38);
 }
 
 .kv-mws-nav-list,
@@ -703,11 +716,21 @@
 
 .kv-cselect-list::-webkit-scrollbar {
   width: 5px;
+  height: 5px;
+}
+
+.kv-cselect-list::-webkit-scrollbar-track,
+.kv-cselect-list::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 .kv-cselect-list::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.24);
   border-radius: 999px;
+}
+
+.kv-cselect-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.38);
 }
 
 .kv-cselect-opt {

@@ -269,11 +269,13 @@
       if (homeStage) homeStage.hidden = true;
       if (subjectWrap) subjectWrap.hidden = false;
       const targetScroll = ctx && typeof ctx.subjectScrollY === 'number' ? ctx.subjectScrollY : 0;
-      if (global.scrollY !== targetScroll) fx()?.scrollPageInstant?.(targetScroll);
+      void subjectWrap?.offsetHeight;
+      fx()?.scrollPageInstant?.(targetScroll);
     } else {
       if (subjectWrap) subjectWrap.hidden = true;
       if (homeStage) homeStage.hidden = false;
-      if (global.scrollY !== homeScrollY) fx()?.scrollPageInstant?.(homeScrollY);
+      void homeStage?.offsetHeight;
+      fx()?.scrollPageInstant?.(homeScrollY);
     }
 
     stageMorphTl = null;
@@ -488,10 +490,11 @@
       subjectWrap.classList.remove('lite-stage-outgoing');
       homeStage.hidden = false;
       homeStage.classList.remove('lite-stage-outgoing');
-      fx()?.scrollPageInstant?.(homeScrollY);
       clearAllHomeVisibility(true);
       const allHomeEls = [qs('.lite-home-banner', homeStage), ...qsa('.lite-subject-card', homeStage)].filter(Boolean);
       if (gsap && allHomeEls.length) gsap.set(allHomeEls, { clearProps: 'transform,opacity,visibility' });
+      void homeStage.offsetHeight;
+      fx()?.scrollPageInstant?.(homeScrollY);
       stageDir = null;
       stageSubject = null;
       fx()?.startPageLenis?.();
@@ -504,11 +507,12 @@
     homeStage.classList.remove('lite-stage-outgoing');
     homeStage.hidden = false;
 
-    fx()?.scrollPageInstant?.(homeScrollY);
-
     const allHomeEls = [qs('.lite-home-banner', homeStage), ...qsa('.lite-subject-card', homeStage)].filter(Boolean);
     if (allHomeEls.length) gsap.set(allHomeEls, { clearProps: 'transform,opacity,visibility' });
     clearAllHomeVisibility(true);
+
+    void homeStage.offsetHeight;
+    fx()?.scrollPageInstant?.(homeScrollY);
 
     const targetCard = global.LiteHome?.getHomeCard?.(prevSubject) || null;
     if (!targetCard) {

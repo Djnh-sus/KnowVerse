@@ -1,8 +1,9 @@
 /* ---------- Thanh tab con ngang trong các phân khu ---------- */
 .kv-subtabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  overflow-x: auto;
+  overflow: visible;
   padding: 4px 4px 10px;
   border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.14));
   flex-shrink: 0;
@@ -179,6 +180,27 @@
 .kv-app-textarea {
   min-height: 88px;
   resize: vertical;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.kv-app-textarea::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.kv-app-textarea::-webkit-scrollbar-track,
+.kv-app-textarea::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.kv-app-textarea::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.kv-app-textarea::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.36);
 }
 
 .kv-app-err {
@@ -377,6 +399,26 @@ h4 + .kv-app-state.is-empty {
   max-height: 220px;
   overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.kv-compact-list::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.kv-compact-list::-webkit-scrollbar-track,
+.kv-compact-list::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.kv-compact-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.kv-compact-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.36);
 }
 
 .kv-compact-row {
@@ -550,6 +592,27 @@ h4 + .kv-app-state.is-empty {
   padding: 4px 6px 6px;
   max-height: 150px;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+.kv-scope-sublist::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.kv-scope-sublist::-webkit-scrollbar-track,
+.kv-scope-sublist::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.kv-scope-sublist::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.kv-scope-sublist::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.36);
 }
 
 .kv-scope-subopt {

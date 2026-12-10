@@ -120,9 +120,30 @@
   background: rgba(0, 0, 0, 0.48);
   border: 1px solid rgba(255, 255, 255, 0.12);
   overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 13px;
   line-height: 1.55;
+}
+
+.kv-doc-view pre::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.kv-doc-view pre::-webkit-scrollbar-track,
+.kv-doc-view pre::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.kv-doc-view pre::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.kv-doc-view pre::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.36);
 }
 
 .kv-doc-view code {
@@ -154,9 +175,30 @@
   margin: 14px 0;
   padding: 10px 12px;
   overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
   text-align: center;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.03);
+}
+
+.kv-doc-math-block::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.kv-doc-math-block::-webkit-scrollbar-track,
+.kv-doc-math-block::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.kv-doc-math-block::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+}
+
+.kv-doc-math-block::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.34);
 }
 
 .kv-doc-figure {
