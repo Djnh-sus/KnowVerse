@@ -197,7 +197,7 @@ function buildCreateCustomSubjectDrawer({
         const selectedRows = gradeRowControllers.filter((r) => r.pill.checked);
         const grades = selectedRows.map((r) => r.grade);
         if (!fullName || !shortName || !slug || !grades.length) {
-          showToast('Cần nhập tên đầy đủ, tên tắt 3D, mã slug và chọn ít nhất 1 khối.');
+          showToast('Cần nhập tên môn, tên viết tắt, đường dẫn và chọn ít nhất 1 khối.');
           return;
         }
         const existing = getCachedSubs();

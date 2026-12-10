@@ -133,14 +133,21 @@ export async function fetchLessonChoices(sb, preSubjectId, preGradeId, { classId
   const baseVisible = subjects.filter(
     (s) => !s.is_hidden && (!openGrades || openGrades.has(Number(s.grade_id)))
   );
+  const targetClassObj = targetClassId
+    ? [...(me?.classes || []), ...(me?.managedClasses || [])].find((c) => c?.class_id === targetClassId)
+    : null;
+  const targetClassSchoolId = targetClassObj?.school_id || null;
   const preSubRow = preSubjectId ? baseVisible.find((s) => s.id === preSubjectId) : null;
-  const effectiveSchoolId = preSubRow ? (preSubRow.school_id || null) : scopeSchoolId;
-  let scopedSubs = baseVisible.filter((s) =>
-    effectiveSchoolId ? s.school_id === effectiveSchoolId : !s.school_id
-  );
+  const effectiveSchoolId = preSubRow
+    ? (preSubRow.school_id || null)
+    : (targetClassSchoolId || scopeSchoolId);
+  let scopedSubs;
   if (targetClassId && classSubjectMap && !preSubjectId) {
-    const classFiltered = scopedSubs.filter((s) => classSubjectMap.get(s.id)?.has(targetClassId));
-    scopedSubs = classFiltered;
+    scopedSubs = baseVisible.filter((s) => classSubjectMap.get(s.id)?.has(targetClassId));
+  } else {
+    scopedSubs = baseVisible.filter((s) =>
+      effectiveSchoolId ? s.school_id === effectiveSchoolId : !s.school_id
+    );
   }
   const visibleSubs =
     targetClassId && classSubjectMap && !preSubjectId

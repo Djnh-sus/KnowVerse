@@ -829,6 +829,7 @@ export function createMultiSelectDropdown({
     window.removeEventListener('scroll', onViewportChange, true);
 
     if (immediate || !window.gsap || prefersReducedMotion()) {
+      if (window.gsap) window.gsap.killTweensOf(menu);
       menu.hidden = true;
       menu.remove();
       return;
