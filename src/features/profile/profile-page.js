@@ -357,8 +357,10 @@ export function openFavoritesSubView(pageCtx) {
     backLabel: 'Quay về',
     loadLabel: 'Đang tải danh sách yêu thích...',
     async render(subCtx) {
+      const cardHost = h('div', { className: 'kv-shell-card kv-app-stack' });
+      subCtx.host.append(cardHost);
       await renderFavoritesTab({
-        host: subCtx.host,
+        host: cardHost,
         ws: subCtx.ws,
         modal: subCtx.modal,
       });
@@ -376,6 +378,8 @@ export function openHistorySubView(pageCtx) {
     backLabel: 'Quay về',
     loadLabel: 'Đang tải lịch sử học tập...',
     async render(subCtx) {
+      const cardHost = h('div', { className: 'kv-shell-card kv-app-stack' });
+      subCtx.host.append(cardHost);
       let tabCleanup = null;
       subCtx.onCleanup(() => {
         try {
@@ -385,7 +389,7 @@ export function openHistorySubView(pageCtx) {
         }
       });
       await renderHistoryTab({
-        host: subCtx.host,
+        host: cardHost,
         ws: subCtx.ws,
         modal: subCtx.modal,
         setTabCleanup: (fn) => {
@@ -407,7 +411,9 @@ export function openMyPostsSubView(pageCtx, focusContributionId = null) {
     backLabel: 'Quay về',
     loadLabel: 'Đang tải...',
     render(subCtx) {
-      return renderMyPostsIntoHost(subCtx.host, subCtx.modal, focusContributionId, { embedded: true });
+      const cardHost = h('div', { className: 'kv-shell-card kv-app-stack' });
+      subCtx.host.append(cardHost);
+      return renderMyPostsIntoHost(cardHost, subCtx.modal, focusContributionId, { embedded: true });
     },
   });
 }
@@ -625,27 +631,27 @@ function buildNotificationSettingsCard() {
   cardEl = buildSettingsGroupCard({
     icon: iconBell,
     title: 'Thông báo học tập',
-    subtitle: 'Đang đồng bộ trạng thái thông báo',
+    subtitle: 'Tùy chỉnh thông báo trên web và qua email',
     summaryId: 'kvNotifGroupSummary',
     rows: [
       buildSettingSubRow({
         title: 'Kết quả duyệt bài',
-        desc: 'Thông báo khi bài đóng góp có kết quả duyệt',
+        desc: 'Khi bài đóng góp có kết quả duyệt',
         control: buildNotifSwitch('web', 'review_result', 'Bật thông báo kết quả duyệt bài', getCard),
       }),
       buildSettingSubRow({
         title: 'Bài tập và thông báo lớp',
-        desc: 'Thông báo bài tập và tin mới từ lớp học',
+        desc: 'Bài tập và tin mới từ lớp học',
         control: buildNotifSwitch('web', 'class_posts', 'Bật thông báo bài tập lớp', getCard),
       }),
       buildSettingSubRow({
         title: 'Yêu cầu vào trường, lớp',
-        desc: 'Thông báo yêu cầu tham gia trường và lớp',
+        desc: 'Yêu cầu tham gia trường và lớp',
         control: buildNotifSwitch('web', 'join_requests', 'Bật thông báo yêu cầu trường và lớp', getCard),
       }),
       buildSettingSubRow({
         title: 'Thông báo qua email',
-        desc: 'Gửi email khi có bài cần duyệt hoặc kết quả duyệt',
+        desc: 'Nhận email khi có bài cần duyệt hoặc kết quả duyệt',
         control: buildNotifSwitch('email', 'review_result', 'Bật thông báo qua email', getCard),
       }),
     ],

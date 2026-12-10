@@ -41,13 +41,15 @@ export function createContributionRatingWidget({
     role: 'radiogroup',
     'aria-label': 'Chấm sao đánh giá',
   });
-  const starLabel = compact
-    ? null
-    : h(
-        'span',
-        { className: 'kv-app-meta' },
-        currentMyStars > 0 ? `Bạn đã chấm ${currentMyStars}/5 sao` : promptText
-      );
+  const starLabel = h(
+    'span',
+    { className: 'kv-app-meta' },
+    currentMyStars > 0 ? `Bạn đã chấm ${currentMyStars}/5 sao` : promptText
+  );
+
+  let compactTriggerBtn = null;
+  let compactLabelSpan = null;
+  let closeCompactPopover = null;
 
   const syncStarsUI = () => {
     starBtns.forEach((b, idx) => {
@@ -55,8 +57,14 @@ export function createContributionRatingWidget({
       b.classList.toggle('is-lit', lit);
       b.setAttribute('aria-checked', String(idx + 1 === currentMyStars));
     });
-    if (starLabel) {
-      starLabel.textContent = currentMyStars > 0 ? `Bạn đã chấm ${currentMyStars}/5 sao` : promptText;
+    starLabel.textContent = currentMyStars > 0 ? `Bạn đã chấm ${currentMyStars}/5 sao` : promptText;
+    if (compactTriggerBtn && compactLabelSpan) {
+      compactLabelSpan.textContent = currentMyStars > 0 ? `★ ${currentMyStars}/5` : '★ Đánh giá';
+      compactTriggerBtn.classList.toggle('is-rated', currentMyStars > 0);
+      compactTriggerBtn.setAttribute(
+        'aria-label',
+        currentMyStars > 0 ? `Đã chấm ${currentMyStars}/5 sao, bấm để đổi` : 'Chấm sao đánh giá'
+      );
     }
   };
 
@@ -79,6 +87,7 @@ export function createContributionRatingWidget({
             if (rateErr) throw rateErr;
             currentMyStars = starVal;
             syncStarsUI();
+            closeCompactPopover?.();
             showToast(`Đã chấm ${starVal} sao!`);
             window.KV_ADAPTER?.invalidateDataCache?.();
             window.KV_ADAPTER?.reload?.();
@@ -96,7 +105,8 @@ export function createContributionRatingWidget({
 
   starWrap.append(...starBtns);
 
-  if (me?.id && !currentMyStars) {
+  const loadExistingRating = (hostCheckEl) => {
+    if (!me?.id || currentMyStars) return;
     Promise.resolve(
       sb
         .from('contribution_ratings')
@@ -107,15 +117,113 @@ export function createContributionRatingWidget({
     )
       .then((res) => {
         const s = Number(res?.data?.stars || 0);
-        if (s > 0 && starWrap.isConnected && !currentMyStars) {
+        if (s > 0 && hostCheckEl.isConnected && !currentMyStars) {
           currentMyStars = s;
           syncStarsUI();
         }
       })
       .catch(() => {});
+  };
+
+  if (compact) {
+    let popOpen = false;
+    compactLabelSpan = h('span', null, currentMyStars > 0 ? `★ ${currentMyStars}/5` : '★ Đánh giá');
+    const chevSpan = h('span', { className: 'kv-star-dd-chev', 'aria-hidden': 'true' }, '▾');
+    compactTriggerBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: `kv-app-btn is-ghost is-sm kv-star-dd-btn${currentMyStars > 0 ? ' is-rated' : ''}`,
+        'aria-haspopup': 'true',
+        'aria-expanded': 'false',
+        'aria-label': currentMyStars > 0 ? `Đã chấm ${currentMyStars}/5 sao, bấm để đổi` : 'Chấm sao đánh giá',
+      },
+      compactLabelSpan,
+      chevSpan
+    );
+
+    const popover = h(
+      'div',
+      { className: 'kv-star-dd-popover', role: 'dialog', 'aria-label': 'Chấm sao đánh giá', hidden: true },
+      starLabel,
+      starWrap
+    );
+
+    const positionPopover = () => {
+      if (!popOpen) return;
+      if (!compactTriggerBtn.isConnected) {
+        closePop();
+        return;
+      }
+      const rect = compactTriggerBtn.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const popW = Math.min(236, vw - 16);
+      let left = rect.left;
+      if (left + popW > vw - 8) left = Math.max(8, vw - popW - 8);
+      const top = Math.min(rect.bottom + 6, Math.max(8, vh - 110));
+      popover.style.width = `${Math.round(popW)}px`;
+      popover.style.left = `${Math.round(left)}px`;
+      popover.style.top = `${Math.round(top)}px`;
+    };
+
+    const onDocDown = (e) => {
+      if (!popOpen) return;
+      if (compactTriggerBtn.contains(e.target) || popover.contains(e.target)) return;
+      closePop();
+    };
+    const onDocKey = (e) => {
+      if (!popOpen) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closePop();
+        compactTriggerBtn.focus({ preventScroll: true });
+      }
+    };
+    const onViewport = () => positionPopover();
+
+    const closePop = () => {
+      if (!popOpen) return;
+      popOpen = false;
+      popover.hidden = true;
+      popover.remove();
+      compactTriggerBtn.classList.remove('is-open');
+      compactTriggerBtn.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('pointerdown', onDocDown, true);
+      document.removeEventListener('keydown', onDocKey, true);
+      window.removeEventListener('resize', onViewport);
+      window.removeEventListener('scroll', onViewport, true);
+    };
+    closeCompactPopover = closePop;
+
+    const openPop = () => {
+      if (popOpen) return;
+      popOpen = true;
+      if (!popover.isConnected) document.body.appendChild(popover);
+      popover.hidden = false;
+      compactTriggerBtn.classList.add('is-open');
+      compactTriggerBtn.setAttribute('aria-expanded', 'true');
+      positionPopover();
+      document.addEventListener('pointerdown', onDocDown, true);
+      document.addEventListener('keydown', onDocKey, true);
+      window.addEventListener('resize', onViewport, { passive: true });
+      window.addEventListener('scroll', onViewport, true);
+    };
+
+    compactTriggerBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (popOpen) closePop();
+      else openPop();
+    });
+
+    const wrap = h('div', { className: 'kv-star-dd' }, compactTriggerBtn);
+    wrap.kvClosePopover = closePop;
+    loadExistingRating(wrap);
+    return wrap;
   }
 
-  if (compact) return starWrap;
+  loadExistingRating(starWrap);
   const bar = h('div', { className: 'kv-reader-rating-bar' });
   bar.append(starLabel, starWrap);
   return bar;
@@ -780,12 +888,16 @@ export function openContributionReader(cardInfo, context = {}) {
               compact: true,
               onRated,
             });
+            if (compactStars?.kvClosePopover) {
+              modal.onCleanup(() => compactStars.kvClosePopover());
+            }
             const hideBarBtn = h(
               'button',
               {
                 type: 'button',
                 className: 'kv-app-btn is-ghost is-sm',
                 onClick: () => {
+                  compactStars?.kvClosePopover?.();
                   modal.panel.classList.add('is-bar-hidden');
                   if (floatBarEl) floatBarEl.hidden = false;
                 },

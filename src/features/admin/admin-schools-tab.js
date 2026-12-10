@@ -381,6 +381,21 @@ async function renderSchoolDetailClasses(detailStage, { sb, school, innerCleanup
   const subs = (subRes.data || []).filter((s) => !s.is_hidden);
   const cstList = cstRes.data || [];
 
+  let enabledByClass = null;
+  if (classes.length > 0) {
+    const csRes = await sb
+      .from('class_subjects')
+      .select('class_id, subject_id')
+      .in('class_id', classes.map((c) => c.id));
+    if (!csRes.error && Array.isArray(csRes.data)) {
+      enabledByClass = new Map();
+      for (const r of csRes.data) {
+        if (!enabledByClass.has(r.class_id)) enabledByClass.set(r.class_id, new Set());
+        enabledByClass.get(r.class_id).add(r.subject_id);
+      }
+    }
+  }
+
   await swapLoadingToContent(detailStage, () => {
     if (!classes.length) {
       detailStage.appendChild(renderStateBox('empty', 'Trường này hiện chưa có lớp học nào.'));
@@ -413,7 +428,13 @@ async function renderSchoolDetailClasses(detailStage, { sb, school, innerCleanup
         className: 'kv-app-stack',
         style: { marginTop: '10px', paddingTop: '10px', borderTop: '1px solid var(--line)' },
       });
-      const clsSubs = subs.filter((s) => Number(s.grade_id) === Number(cls.grade_id));
+      const enabledSet = enabledByClass ? enabledByClass.get(cls.id) || new Set() : null;
+      const clsSubs = subs.filter(
+        (s) => Number(s.grade_id) === Number(cls.grade_id) && (!enabledSet || enabledSet.has(s.id))
+      );
+      if (!clsSubs.length) {
+        subBox.appendChild(h('p', { className: 'kv-app-meta', style: { margin: 0 } }, 'Lớp này hiện chưa bật môn học nào.'));
+      }
       clsSubs.forEach((sub) => {
         const found = cstList.find((r) => r.class_id === cls.id && r.subject_id === sub.id);
         let curT = found?.teacher_id || '';

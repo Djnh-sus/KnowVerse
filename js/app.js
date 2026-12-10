@@ -291,20 +291,17 @@
 
   function onSubjectChanged(name) {
     state.subject = name || null;
-    const hint = $('#hint');
 
     if (!name) {
       detailModal.close(true);
       document.body.classList.remove('in-subject');
       showBackButton(false);
-      if (state.user && hint) hint.hidden = false;
       if (!bh) subjectSystem.hide();
       return;
     }
 
     subjectFinder?.close(true);
     document.body.classList.add('in-subject');
-    if (hint) hint.hidden = true;
     showBackButton(!detailModal.isOpen);
   }
 
@@ -341,7 +338,6 @@
     }
 
     $('#me').hidden = false;
-    $('#hint').hidden = !!state.subject;
     $('#avatarLetter').textContent = cleanName[0].toUpperCase();
     $('#who').textContent = cleanName;
     subjectFinder?.setVisible(true);
@@ -356,7 +352,6 @@
     backToAll();
     $('#menu').hidden = true;
     $('#me').hidden = true;
-    $('#hint').hidden = true;
     document.body.classList.add('locked');
 
     const loginEl = $('#login');

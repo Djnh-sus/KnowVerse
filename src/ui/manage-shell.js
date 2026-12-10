@@ -783,6 +783,15 @@ export function openManageHub(initialSection = null) {
 
       if (directSection) {
         mountManageSection(pageCtx.host, directSection, pageCtx, { canGoBack: false, openSection });
+        const offMeDirect = onMeChange((nextMe) => {
+          if (!nextMe || !pageCtx.host.isConnected) return;
+          const nextSections = getAvailableSections(nextMe);
+          if (!nextSections.some((s) => s.key === directSection.key)) {
+            if (!nextSections.length) pageCtx.closePage();
+            else openManageHub(null);
+          }
+        });
+        pageCtx.onCleanup(offMeDirect);
         return;
       }
 

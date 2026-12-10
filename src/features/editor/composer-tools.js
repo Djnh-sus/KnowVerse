@@ -7,17 +7,20 @@ import { extractTrailingAnswerKey } from '../upload/structure-scanner.js';
 import { insertAtCursor } from './editor-helpers.js';
 import { h, clearEl } from '../../ui/dom.js';
 
-export function resolveComposerScopeOptions(me, selectedSubject, curScope, has05b) {
+export function resolveComposerScopeOptions(me, selectedSubject, curScope, has05b, classSubjectMap = null) {
   const isSchoolSub = Boolean(selectedSubject?.school_id);
   const { hasSchool, schoolLabel } = resolveSchoolPostingAccess(me, selectedSubject, curScope);
   const participatingRoles = new Set(['student', 'homeroom', 'subject_teacher']);
+  const enabledClassesForSub =
+    classSubjectMap && selectedSubject?.id ? classSubjectMap.get(selectedSubject.id) || new Set() : null;
   const matchClasses = (me.classes || []).filter(
     (c) =>
       c &&
       !c.is_archived &&
       participatingRoles.has(c.my_role) &&
       Number(c.grade_id) === Number(selectedSubject?.grade_id) &&
-      (!selectedSubject?.school_id || c.school_id === selectedSubject.school_id)
+      (!selectedSubject?.school_id || c.school_id === selectedSubject.school_id) &&
+      (!enabledClassesForSub || enabledClassesForSub.has(c.class_id))
   );
   const uniqCls = [];
   const seenC = new Set();
@@ -452,6 +455,7 @@ export async function runAiConvertChunks({
         chunkOk = true;
         consecutiveFailures = 0;
         entries[i] = {
+          chunkIndex: i,
           result: resp.result,
           mode: resp.mode || mode,
           // Luôn giữ dòng gốc đầy đủ (không bị rút gọn) để marker-applier tái dựng nguyên văn 100%

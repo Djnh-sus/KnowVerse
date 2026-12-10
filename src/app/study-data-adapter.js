@@ -115,17 +115,22 @@ function resolveActiveSchoolId(scope) {
   return null;
 }
 
-function filterVisibleSubjects(rows, scope, me) {
+function filterVisibleSubjects(rows, scope, me, allowedClassSubjectIds = null) {
   const activeSchoolId = resolveActiveSchoolId(scope);
   return rows.filter((s) => {
     if (!s) return false;
     if (s.is_hidden) {
       const canSeeHidden =
-        me?.isAdmin || (s.school_id && me?.managedSchoolIds?.includes(s.school_id));
+        scope?.type !== 'class' &&
+        (me?.isAdmin || (s.school_id && me?.managedSchoolIds?.includes(s.school_id)));
       if (!canSeeHidden) return false;
     }
     if (activeSchoolId) {
-      return s.school_id === activeSchoolId;
+      if (s.school_id !== activeSchoolId) return false;
+      if (scope?.type === 'class' && allowedClassSubjectIds instanceof Set) {
+        return allowedClassSubjectIds.has(s.id);
+      }
+      return true;
     }
     return !s.school_id;
   });
@@ -335,7 +340,16 @@ async function executeLoadForState(seq, sb, me, scope, gradeId, scopeKey, cacheK
     return null;
   }
 
-  const visibleSubjects = filterVisibleSubjects(subjectRows, scope, me);
+  let allowedClassSubjectIds = null;
+  if (has05b && scope.type === 'class' && scope.id) {
+    const csRes = await sb.from('class_subjects').select('subject_id').eq('class_id', scope.id);
+    if (!csRes.error && Array.isArray(csRes.data)) {
+      allowedClassSubjectIds = new Set(csRes.data.map((r) => r.subject_id));
+    }
+  }
+  if (seq !== loadSeq) return null;
+
+  const visibleSubjects = filterVisibleSubjects(subjectRows, scope, me, allowedClassSubjectIds);
   const subjectIds = visibleSubjects.map((s) => s.id).filter(Boolean);
 
   const lessonsBySubject = new Map();

@@ -1766,8 +1766,6 @@
       });
     }
 
-    $('#openAccount')?.addEventListener('click', openAccountModal);
-    $('#openSettings')?.addEventListener('click', () => openSettingsModal());
     $('#logout')?.addEventListener('click', logout);
 
     document.addEventListener('click', (e) => {

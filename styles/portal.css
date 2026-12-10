@@ -121,7 +121,7 @@ body.lite {
   min-width: 236px;
   padding: 10px;
   border-radius: 18px;
-  background: var(--glass-heavy, rgba(10, 13, 22, 0.78));
+  background: var(--glass-heavy, rgba(15, 15, 17, 0.86));
   border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
   box-shadow: var(--shadow-lg, 0 24px 60px rgba(0, 0, 0, 0.55));
   backdrop-filter: var(--blur-heavy, blur(22px) saturate(160%));
@@ -267,7 +267,7 @@ body.choosing-mode .kv-portal-overlay {
   overflow-y: auto;
   padding: 28px 26px 24px;
   border-radius: var(--radius-lg, 22px);
-  background: var(--glass-heavy, rgba(10, 13, 22, 0.78));
+  background: var(--glass-heavy, rgba(15, 15, 17, 0.86));
   border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
   backdrop-filter: var(--blur-heavy, blur(22px) saturate(160%));
   -webkit-backdrop-filter: var(--blur-heavy, blur(22px) saturate(160%));
@@ -1087,9 +1087,9 @@ html.lite-root[data-motion="fast"] .kv-switch-knob {
   height: 21px;
   padding: 4px;
   border-radius: 50%;
-  border: 2px solid #0d111a;
-  background: #eef1f6;
-  color: #0a0d14;
+  border: 2px solid #111113;
+  background: #f4f4f5;
+  color: #09090b;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1571,7 +1571,7 @@ html.lite-root[data-motion="fast"] #accountOverlay .kv-account-tab-btn {
   width: 54px;
   height: 54px;
   border-radius: 50%;
-  background: linear-gradient(145deg, #2a3446, #121722);
+  background: linear-gradient(145deg, #27272a, #111113);
   border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.32));
   display: inline-flex;
   align-items: center;
@@ -1794,7 +1794,7 @@ html.lite-root[data-motion="fast"] #accountOverlay .kv-account-tab-btn {
     max-height: 100dvh;
     border-radius: 0;
     border: 0;
-    background: #0a0d16;
+    background: #09090b;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     box-shadow: none;

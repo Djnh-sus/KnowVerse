@@ -142,7 +142,7 @@ export async function renderClassSubjectsTab({
         h(
           'p',
           { className: 'kv-app-meta', style: { margin: 0 } },
-          `Phân quyền quản lý môn của lớp ${activeClass.name}, hoặc bấm "Giao bài" để đăng bài vào môn tương ứng.`
+          `Gán giáo viên bộ môn hoặc bấm Giao bài cho từng môn của lớp ${activeClass.name}.`
         )
       );
     }

@@ -238,6 +238,63 @@
   background: rgba(251, 191, 36, 0.12);
 }
 
+/* Dropdown chấm sao gọn trên thanh tiêu đề (chế độ compact / HTML Artifact) */
+.kv-star-dd {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.kv-star-dd-btn {
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.kv-star-dd-btn.is-rated {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+}
+
+.kv-star-dd-chev {
+  font-size: 11px;
+  opacity: 0.78;
+  transition: transform 0.18s ease;
+}
+
+.kv-star-dd-btn.is-open .kv-star-dd-chev {
+  transform: rotate(180deg);
+}
+
+.kv-star-dd-popover {
+  position: fixed;
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #111113;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.62);
+}
+
+.kv-star-dd-popover[hidden] {
+  display: none !important;
+}
+
+.kv-star-dd-popover > .kv-app-meta {
+  margin: 0;
+  font-size: 12px;
+  text-align: center;
+}
+
+.kv-star-dd-popover .kv-star-picker {
+  justify-content: center;
+}
+
 /* ---------- Quiz Runner ---------- */
 .kv-quiz-topstrip {
   display: flex;
@@ -361,7 +418,7 @@
 }
 
 .kv-q-head.is-multi-action > :first-child {
-  flex: 1 1 0;
+  flex: 1 1 180px;
   min-width: 0;
   overflow-wrap: break-word;
 }
@@ -384,6 +441,15 @@
   .kv-q-head.is-multi-action > .kv-row-actions-flex > .kv-app-btn,
   .kv-q-head.is-multi-action > .kv-pill-row:last-child > .kv-app-btn {
     flex: 1 1 auto;
+  }
+}
+
+@media (max-width: 600px) {
+  .kv-q-head.is-single-action {
+    flex-wrap: wrap;
+  }
+  .kv-q-head.is-single-action > :first-child {
+    flex: 1 1 160px;
   }
 }
 

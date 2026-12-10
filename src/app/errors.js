@@ -67,6 +67,7 @@ export const ERROR_MESSAGES = Object.freeze({
   bad_full_name: 'Tên đầy đủ của môn học không hợp lệ (tối đa 80 ký tự).',
   bad_visuals: 'Dữ liệu biểu tượng tự động của môn không hợp lệ.',
   subject_limit_reached: 'Khối này đã đạt giới hạn tối đa 23 môn học.',
+  subject_not_in_class: 'Môn học này hiện chưa được bật cho lớp này.',
   admin_cannot_delete: 'Tài khoản quản trị viên không thể tự xóa theo cách này.',
 
   // Mã lỗi Edge Function confirm-action, delete-account & Vercel Function /api/convert

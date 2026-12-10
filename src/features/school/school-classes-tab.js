@@ -2,10 +2,13 @@
 import { isMissingSchemaError } from '../../app/capabilities.js';
 import { refreshSession } from '../../app/session.js';
 import { translateError } from '../../app/errors.js';
+import { invalidateDataCache, loadForCurrentState } from '../../app/study-data-adapter.js';
 import { openPublicProfileCard } from '../content/reader-view.js';
+import { resolveSubjectSwatch } from '../admin/subject-style-picker.js';
 import { renderSubjectSquareSwatch } from '../admin/subject-ui-parts.js';
 import {
   createCustomSelect,
+  createMultiSelectDropdown,
   buildTeacherSelectConfig,
   createCheckPill,
   createSlidingTabs,
@@ -26,21 +29,45 @@ function buildClassAvatar(displayName, avatarPath, userId = null) {
   });
 }
 
-function buildCreateClassDrawer(sb, activeSchoolId, teachers, cleanups, onReload) {
+function buildCreateClassDrawer(sb, activeSchoolId, teachers, allSubjects, cleanups, onReload) {
   const nameInp = h('input', { type: 'text', className: 'kv-app-input', placeholder: 'Tên lớp (VD: 12A1)' });
+
+  const buildSubjectOptsForGrade = (gradeNum) =>
+    (allSubjects || [])
+      .filter((s) => Number(s.grade_id) === Number(gradeNum) && !s.is_hidden)
+      .map((s) => ({
+        value: s.id,
+        label: s.full_name || s.name,
+        sub: s.full_name && s.full_name !== s.name ? `3D: ${s.name}` : '',
+        swatch: resolveSubjectSwatch(s),
+      }));
+
+  const subjectMultiSel = createMultiSelectDropdown({
+    options: buildSubjectOptsForGrade(12),
+    values: [],
+    placeholder: 'Chọn môn học cho lớp (tùy chọn)...',
+    emptyText: 'Khối này chưa có môn học',
+    summaryUnit: 'môn',
+    ariaLabel: 'Chọn môn học cho lớp mới',
+    style: { minWidth: '240px', flex: '1 1 240px' },
+  });
+
   const gradeSel = createCustomSelect({
     options: [10, 11, 12].map((g) => ({ value: String(g), label: `Khối ${g}` })),
     value: '12',
     searchable: false,
     ariaLabel: 'Chọn khối lớp',
     style: { maxWidth: '132px' },
+    onChange: (nextGrade) => {
+      subjectMultiSel.setOptions(buildSubjectOptsForGrade(Number(nextGrade)), []);
+    },
   });
   const homeroomSel = createCustomSelect({
     ...buildTeacherSelectConfig(teachers, ''),
     ariaLabel: 'Chọn GV quản lý lớp',
     style: { minWidth: '215px', maxWidth: '250px' },
   });
-  cleanups.push(() => gradeSel.destroy(), () => homeroomSel.destroy());
+  cleanups.push(() => gradeSel.destroy(), () => homeroomSel.destroy(), () => subjectMultiSel.destroy());
 
   const createDrawer = h('div', { className: 'kv-drawer-card', hidden: true });
   const toggleCreateBtn = h(
@@ -68,19 +95,54 @@ function buildCreateClassDrawer(sb, activeSchoolId, teachers, cleanups, onReload
           showToast('Hãy nhập tên lớp.');
           return;
         }
+        const gradeNum = Number(gradeSel.value);
+        const selectedSubjectIds = subjectMultiSel.getValues();
         createClsBtn.disabled = true;
         try {
-          const { error } = await sb.rpc('create_class', {
+          const { data: createdId, error } = await sb.rpc('create_class', {
             p_school: activeSchoolId,
             p_name: name,
-            p_grade: Number(gradeSel.value),
+            p_grade: gradeNum,
             p_homeroom: homeroomSel.value || null,
           });
           if (error) throw error;
+
+          if (selectedSubjectIds.length > 0) {
+            let targetClassId = typeof createdId === 'string' ? createdId : createdId?.id || null;
+            if (!targetClassId) {
+              const { data: foundCls } = await sb
+                .from('classes')
+                .select('id')
+                .eq('school_id', activeSchoolId)
+                .eq('grade_id', gradeNum)
+                .eq('name', name)
+                .order('created_at', { ascending: false })
+                .limit(1)
+                .maybeSingle();
+              targetClassId = foundCls?.id || null;
+            }
+            if (targetClassId) {
+              const { error: csErr } = await sb.rpc('set_class_subjects', {
+                p_class: targetClassId,
+                p_subject_ids: selectedSubjectIds,
+              });
+              if (csErr && !isMissingSchemaError(csErr)) {
+                showToast(translateError(csErr));
+              }
+            }
+          }
+
           nameInp.value = '';
+          subjectMultiSel.setValues([]);
           createDrawer.hidden = true;
           toggleCreateBtn.textContent = '+ Tạo lớp học';
-          showToast(`Đã tạo lớp ${name}.`);
+          showToast(
+            selectedSubjectIds.length
+              ? `Đã tạo lớp ${name} với ${selectedSubjectIds.length} môn học.`
+              : `Đã tạo lớp ${name} (chưa gán môn học).`
+          );
+          invalidateDataCache();
+          loadForCurrentState({ force: true });
           await refreshSession().catch(() => {});
           onReload();
         } catch (err) {
@@ -95,7 +157,13 @@ function buildCreateClassDrawer(sb, activeSchoolId, teachers, cleanups, onReload
 
   createDrawer.append(
     h('span', { className: 'kv-app-card-title' }, 'Tạo lớp học mới'),
-    h('div', { className: 'kv-inline-form' }, nameInp, gradeSel.element, homeroomSel.element, createClsBtn)
+    h('div', { className: 'kv-inline-form' }, nameInp, gradeSel.element, homeroomSel.element),
+    h(
+      'div',
+      { className: 'kv-inline-form' },
+      subjectMultiSel.element,
+      createClsBtn
+    )
   );
 
   return { createDrawer, toggleCreateBtn };
@@ -367,7 +435,7 @@ function appendActiveClassRosterControls(detailHost, {
       );
     });
   } else {
-    stuDrawer.appendChild(h('p', { className: 'kv-app-meta', style: { margin: 0 } }, 'Lớp hiện chưa có học sinh nào.'));
+    stuDrawer.appendChild(h('p', { className: 'kv-app-meta', style: { margin: 0 } }, 'Chưa có học sinh nào.'));
   }
 
   detailHost.append(
@@ -376,61 +444,252 @@ function appendActiveClassRosterControls(detailHost, {
   );
 }
 
-function appendClassSubjectTeachers(detailHost, { sb, cls, allSubjects, teachers, assignedMap, detailCleanups }) {
-  detailHost.appendChild(
-    h('strong', { style: { fontSize: '13px' } }, `Phân quyền Quản lý môn của lớp ${cls.name} (Khối ${cls.grade_id}):`)
-  );
+function formatRetainedDataLabel(info) {
+  const parts = [];
+  if (info.postCount > 0) parts.push(`${info.postCount} bài tập/thông báo`);
+  if (info.contribCount > 0) parts.push(`${info.contribCount} bài đăng`);
+  if (info.teacherId) parts.push('1 phân công GV');
+  return parts.length ? `Còn ${parts.join(', ')}` : '';
+}
+
+function appendClassSubjectTeachers(
+  detailHost,
+  { sb, cls, allSubjects, rawSubjects, teachers, assignedMap, summaryBySubject, hasClassSubjects, detailCleanups, onReloadDetail }
+) {
   const gradeSubs = allSubjects.filter((s) => Number(s.grade_id) === Number(cls.grade_id));
-  gradeSubs.forEach((sub) => {
-    let curTeacher = assignedMap.get(sub.id) || '';
-    const makeCfg = (tid) => buildTeacherSelectConfig(teachers, tid);
-    const selCtrl = createCustomSelect({
-      ...makeCfg(curTeacher),
-      ariaLabel: `GV môn ${sub.name}`,
-      style: { minWidth: '215px', maxWidth: '250px', minHeight: '36px' },
-      onChange: async (nextVal) => {
-        const val = nextVal || null;
-        const { error } = await sb.rpc('set_class_subject_teacher', {
-          p_class: cls.id,
-          p_subject: sub.id,
-          p_teacher: val,
-        });
-        if (error) {
-          showToast(translateError(error));
-          const rev = makeCfg(curTeacher);
-          selCtrl.setOptions(rev.options, rev.value);
-          return;
-        }
-        curTeacher = nextVal || '';
-        const nxt = makeCfg(curTeacher);
-        selCtrl.setOptions(nxt.options, nxt.value);
-        showToast(
-          val
-            ? `Đã cập nhật GV quản lý môn ${sub.name} cho lớp ${cls.name}.`
-            : `Đã gỡ GV môn ${sub.name} khỏi lớp ${cls.name}.`
-        );
-        await refreshSession().catch(() => {});
+  const subById = new Map(gradeSubs.map((s) => [s.id, s]));
+  const rawLookup = Array.isArray(rawSubjects) ? rawSubjects : allSubjects;
+
+  const allEntries = gradeSubs.map((sub) => {
+    const sum = summaryBySubject?.get(sub.id) || null;
+    const isEnabled = hasClassSubjects ? Boolean(sum?.is_enabled) : true;
+    const teacherId = sum ? (sum.teacher_id || '') : (assignedMap.get(sub.id) || '');
+    const postCount = Number(sum?.post_count || 0);
+    const contribCount = Number(sum?.contrib_count || 0);
+    return { sub, isEnabled, teacherId, postCount, contribCount };
+  });
+
+  if (summaryBySubject) {
+    for (const [sid, sum] of summaryBySubject.entries()) {
+      if (subById.has(sid)) continue;
+      const found = rawLookup.find((s) => s.id === sid);
+      if (!found) continue;
+      allEntries.push({
+        sub: found,
+        isEnabled: Boolean(sum.is_enabled),
+        teacherId: sum.teacher_id || '',
+        postCount: Number(sum.post_count || 0),
+        contribCount: Number(sum.contrib_count || 0),
+      });
+    }
+  }
+
+  // Chỉ giữ các môn đang bật và các môn đã tắt nhưng còn dữ liệu cũ trong lớp; môn tắt không có dữ liệu thì ẩn luôn
+  const entries = allEntries.filter(
+    (e) => e.isEnabled || e.postCount > 0 || e.contribCount > 0 || Boolean(e.teacherId)
+  );
+
+  entries.sort((a, b) => {
+    if (a.isEnabled !== b.isEnabled) return a.isEnabled ? -1 : 1;
+    return Number(a.sub.sort ?? 0) - Number(b.sub.sort ?? 0) || String(a.sub.name || '').localeCompare(String(b.sub.name || ''), 'vi');
+  });
+
+  const enabledCount = entries.filter((e) => e.isEnabled).length;
+  detailHost.appendChild(
+    h(
+      'div',
+      { className: 'kv-q-head is-single-action' },
+      h('strong', { style: { fontSize: '13px' } }, `Môn học lớp ${cls.name} (Khối ${cls.grade_id})`),
+      hasClassSubjects
+        ? h('span', { className: 'kv-chip' }, `${enabledCount} môn`)
+        : null
+    )
+  );
+
+  if (!entries.length) {
+    detailHost.appendChild(
+      h('p', { className: 'kv-app-meta', style: { margin: 0 } }, 'Lớp chưa có môn học. Vào mục Môn học để gán thêm.')
+    );
+    return;
+  }
+
+  entries.forEach((entry) => {
+    const { sub, isEnabled, postCount, contribCount } = entry;
+    const displayName = sub.full_name || sub.name;
+
+    if (isEnabled) {
+      let curTeacher = entry.teacherId || '';
+      const makeCfg = (tid) => buildTeacherSelectConfig(teachers, tid);
+      const selCtrl = createCustomSelect({
+        ...makeCfg(curTeacher),
+        ariaLabel: `GV môn ${displayName}`,
+        style: { width: '164px', minWidth: '150px', maxWidth: '176px', minHeight: '36px' },
+        disabled: Boolean(cls.is_archived),
+        onChange: async (nextVal) => {
+          const val = nextVal || null;
+          const { error } = await sb.rpc('set_class_subject_teacher', {
+            p_class: cls.id,
+            p_subject: sub.id,
+            p_teacher: val,
+          });
+          if (error) {
+            showToast(translateError(error));
+            const rev = makeCfg(curTeacher);
+            selCtrl.setOptions(rev.options, rev.value);
+            return;
+          }
+          curTeacher = nextVal || '';
+          const nxt = makeCfg(curTeacher);
+          selCtrl.setOptions(nxt.options, nxt.value);
+          showToast(
+            val
+              ? `Đã gán giáo viên môn ${displayName} cho lớp ${cls.name}.`
+              : `Đã gỡ giáo viên môn ${displayName} khỏi lớp ${cls.name}.`
+          );
+          await refreshSession().catch(() => {});
+        },
+      });
+      detailCleanups.push(() => selCtrl.destroy());
+
+      const disableBtn =
+        hasClassSubjects && !cls.is_archived
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'kv-app-btn is-ghost is-sm',
+                onClick: async () => {
+                  disableBtn.disabled = true;
+                  const { error } = await sb.rpc('set_class_subject_enabled', {
+                    p_class: cls.id,
+                    p_subject: sub.id,
+                    p_enabled: false,
+                  });
+                  if (error) {
+                    showToast(translateError(error));
+                    disableBtn.disabled = false;
+                    return;
+                  }
+                  const hasData = postCount > 0 || contribCount > 0 || Boolean(curTeacher);
+                  showToast(
+                    hasData
+                      ? `Đã tắt môn ${displayName} khỏi lớp ${cls.name}. Dữ liệu cũ vẫn được giữ.`
+                      : `Đã bỏ môn ${displayName} khỏi lớp ${cls.name}.`
+                  );
+                  invalidateDataCache();
+                  loadForCurrentState({ force: true });
+                  onReloadDetail();
+                },
+              },
+              'Tắt môn'
+            )
+          : null;
+
+      detailHost.appendChild(
+        h(
+          'div',
+          { className: 'kv-compact-row is-multi-action kv-class-sub-row' },
+          h(
+            'div',
+            { className: 'kv-class-sub-info' },
+            h(
+              'div',
+              { className: 'kv-class-sub-head' },
+              renderSubjectSquareSwatch(sub, 'sm'),
+              h('span', { className: 'kv-compact-title' }, displayName)
+            )
+          ),
+          h('div', { className: 'kv-class-sub-actions' }, selCtrl.element, disableBtn)
+        )
+      );
+      return;
+    }
+
+    // Môn ĐÃ TẮT nhưng còn dữ liệu cũ: hiện 2 nút cạnh nhau [Khôi phục] & [Xóa]
+    const restoreBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'kv-app-btn is-primary is-sm',
+        disabled: Boolean(cls.is_archived),
+        onClick: async () => {
+          restoreBtn.disabled = true;
+          const { error } = await sb.rpc('set_class_subject_enabled', {
+            p_class: cls.id,
+            p_subject: sub.id,
+            p_enabled: true,
+          });
+          if (error) {
+            showToast(translateError(error));
+            restoreBtn.disabled = false;
+            return;
+          }
+          showToast(`Đã khôi phục môn ${displayName} cho lớp ${cls.name}.`);
+          invalidateDataCache();
+          loadForCurrentState({ force: true });
+          onReloadDetail();
+        },
       },
-    });
-    detailCleanups.push(() => selCtrl.destroy());
+      'Khôi phục'
+    );
+
+    const purgeBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'kv-app-btn is-danger is-sm',
+        disabled: Boolean(cls.is_archived),
+        onClick: () => {
+          openConfirmDialog({
+            title: `Xóa môn ${displayName} khỏi lớp ${cls.name}?`,
+            message: `Xóa vĩnh viễn toàn bộ dữ liệu môn ${displayName} trong lớp ${cls.name} (${formatRetainedDataLabel(entry)}). Thao tác không thể hoàn tác.`,
+            confirmText: 'Xóa',
+            danger: true,
+            onConfirm: async () => {
+              const { error } = await sb.rpc('purge_class_subject_data', {
+                p_class: cls.id,
+                p_subject: sub.id,
+              });
+              if (error) {
+                showToast(translateError(error));
+                return false;
+              }
+              showToast(`Đã xóa môn ${displayName} và dữ liệu liên quan khỏi lớp ${cls.name}.`);
+              invalidateDataCache();
+              loadForCurrentState({ force: true });
+              await refreshSession().catch(() => {});
+              onReloadDetail();
+              return true;
+            },
+          });
+        },
+      },
+      'Xóa'
+    );
 
     detailHost.appendChild(
       h(
         'div',
-        { className: 'kv-compact-row' },
+        { className: 'kv-compact-row is-multi-action kv-class-sub-row is-disabled-sub' },
         h(
-          'span',
-          { className: 'kv-compact-title', style: { display: 'inline-flex', alignItems: 'center', gap: '8px' } },
-          renderSubjectSquareSwatch(sub, 'sm'),
-          sub.name
+          'div',
+          { className: 'kv-class-sub-info' },
+          h(
+            'div',
+            { className: 'kv-class-sub-head' },
+            renderSubjectSquareSwatch(sub, 'sm'),
+            h('span', { className: 'kv-compact-title' }, displayName),
+            h('span', { className: 'kv-review-pill is-warn' }, 'Đang tắt')
+          ),
+          h('span', { className: 'kv-app-meta', style: { margin: 0 } }, formatRetainedDataLabel(entry))
         ),
-        selCtrl.element
+        h('div', { className: 'kv-class-sub-actions' }, restoreBtn, purgeBtn)
       )
     );
   });
 }
 
-function buildSchoolClassCard(cls, { sb, activeSchoolId, teachers, allSubjects, teacherNameMap, rowCleanups, onReloadTab }) {
+function buildSchoolClassCard(cls, { sb, activeSchoolId, teachers, allSubjects, rawSubjects, teacherNameMap, rowCleanups, onReloadTab }) {
   const detailHost = h('div', {
     hidden: true,
     className: 'kv-app-stack',
@@ -444,17 +703,22 @@ function buildSchoolClassCard(cls, { sb, activeSchoolId, teachers, allSubjects, 
     clearEl(detailHost);
     detailHost.appendChild(renderStateBox('loading', 'Đang tải chi tiết lớp...'));
 
-    const [cstRes, invRes, reqRpcRes, rosterRes] = await Promise.all([
+    const [cstRes, invRes, reqRpcRes, rosterRes, summaryRes] = await Promise.all([
       sb.from('class_subject_teachers').select('subject_id, teacher_id').eq('class_id', cls.id),
       sb.from('class_invites').select('class_id, code').eq('class_id', cls.id).maybeSingle(),
       sb.rpc('class_pending_requests', { p_class: cls.id }),
       sb.rpc('class_roster', { p_class: cls.id }),
+      sb.rpc('get_class_subject_data_summary', { p_class: cls.id }),
     ]);
 
     const assignedMap = new Map((cstRes.data || []).map((r) => [r.subject_id, r.teacher_id]));
     const clsCode = invRes.data?.code || null;
     const pendingReqs = Array.isArray(reqRpcRes.data) ? reqRpcRes.data : [];
     const students = Array.isArray(rosterRes.data) ? rosterRes.data : [];
+    const hasClassSubjects = !(summaryRes.error && isMissingSchemaError(summaryRes.error)) && !summaryRes.error;
+    const summaryBySubject = hasClassSubjects
+      ? new Map((summaryRes.data || []).map((r) => [r.subject_id, r]))
+      : null;
 
     await swapLoadingToContent(detailHost, () => {
       detailHost.appendChild(buildClassEditRow(sb, cls, teachers, detailCleanups, onReloadTab));
@@ -474,9 +738,13 @@ function buildSchoolClassCard(cls, { sb, activeSchoolId, teachers, allSubjects, 
         sb,
         cls,
         allSubjects,
+        rawSubjects,
         teachers,
         assignedMap,
+        summaryBySubject,
+        hasClassSubjects,
         detailCleanups,
+        onReloadDetail: loadClassDetails,
       });
     });
   }
@@ -520,7 +788,7 @@ function buildSchoolClassCard(cls, { sb, activeSchoolId, teachers, allSubjects, 
           { className: 'kv-pill-row' },
           hrName
             ? h('span', { className: 'kv-role-chip', dataset: { roleKind: 'homeroom' } }, `QL lớp: ${hrName}`)
-            : h('span', { className: 'kv-app-meta', style: { margin: 0 } }, 'Chưa chọn giáo viên quản lý lớp')
+            : h('span', { className: 'kv-app-meta', style: { margin: 0 } }, 'Chưa gán giáo viên quản lý')
         )
       ),
       expandBtn
@@ -563,14 +831,15 @@ export async function renderSchoolClassesTab(ctx) {
   setSubCleanup(() => cleanups.splice(0).forEach((fn) => fn()));
 
   const reload = () => renderSchoolClassesTab(ctx);
-  const { createDrawer, toggleCreateBtn } = buildCreateClassDrawer(sb, activeSchoolId, teachers, cleanups, reload);
+  const rawSubjects = subjectsRes.data || [];
+  const allSubjects = rawSubjects.filter((s) => !s.is_hidden);
+  const { createDrawer, toggleCreateBtn } = buildCreateClassDrawer(sb, activeSchoolId, teachers, allSubjects, cleanups, reload);
 
   let showArchived = false;
   let gradeFilter = 'all';
   let classSearch = '';
   const listWrap = h('div', { className: 'kv-app-stack' });
   const allClasses = classesRes.data || [];
-  const allSubjects = (subjectsRes.data || []).filter((s) => !s.is_hidden);
   const teacherNameMap = new Map(teachers.map((t) => [t.id, t.display_name]));
 
   function drawClasses() {
@@ -597,6 +866,7 @@ export async function renderSchoolClassesTab(ctx) {
           activeSchoolId,
           teachers,
           allSubjects,
+          rawSubjects,
           teacherNameMap,
           rowCleanups,
           onReloadTab: reload,

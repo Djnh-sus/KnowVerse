@@ -523,6 +523,377 @@ export function createCheckPill({ label = '', checked = false, onChange = null }
 }
 
 /**
+ * Dropdown chọn nhiều mục kính tối gắn nổi lên document.body (dùng chọn nhiều lớp cho môn hoặc nhiều môn cho lớp).
+ * Không đóng menu khi tích/bỏ tích từng dòng, có chọn nhanh Tất cả / Bỏ chọn và hỗ trợ trạng thái rỗng rõ ràng.
+ *
+ * @param {object} cfg
+ * @param {Array<{value: string, label: string, sub?: string, swatch?: string|{light:string,dark:string}, disabled?: boolean}>} cfg.options
+ */
+export function createMultiSelectDropdown({
+  options = [],
+  values = [],
+  placeholder = 'Chọn...',
+  emptyText = 'Không có mục nào',
+  summaryUnit = 'mục',
+  searchable = 'auto',
+  searchPlaceholder = 'Tìm nhanh...',
+  disabled = false,
+  ariaLabel = '',
+  className = '',
+  style = null,
+  onChange = null,
+} = {}) {
+  const normalizeOpts = (rawList) =>
+    (rawList || []).map((item) => {
+      if (item && typeof item === 'object') {
+        return {
+          value: String(item.value ?? ''),
+          label: String(item.label ?? item.value ?? ''),
+          sub: item.sub ? String(item.sub) : '',
+          swatch: item.swatch || null,
+          disabled: Boolean(item.disabled),
+        };
+      }
+      return { value: String(item ?? ''), label: String(item ?? ''), sub: '', swatch: null, disabled: false };
+    });
+
+  let opts = normalizeOpts(options);
+  let selected = new Set((values || []).map((v) => String(v)));
+  let isDisabled = Boolean(disabled);
+  let isOpen = false;
+  let filterText = '';
+
+  const labelSpan = h('span', { className: 'kv-cselect-label' });
+  const chevSpan = h('span', { className: 'kv-cselect-chev', 'aria-hidden': 'true' }, iconChevronDown());
+
+  const trigger = h(
+    'button',
+    {
+      type: 'button',
+      className: `kv-cselect kv-mselect${className ? ` ${className}` : ''}`,
+      disabled: isDisabled,
+      'aria-haspopup': 'listbox',
+      'aria-expanded': 'false',
+      'aria-label': ariaLabel || null,
+      style,
+    },
+    h('span', { className: 'kv-cselect-main' }, labelSpan),
+    chevSpan
+  );
+
+  const searchInput = h('input', {
+    type: 'search',
+    className: 'kv-cselect-search-input',
+    placeholder: searchPlaceholder,
+    autocomplete: 'off',
+  });
+  const searchBox = h('div', { className: 'kv-cselect-search' }, iconSearch(), searchInput);
+
+  const selectAllBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-mselect-bulk-btn',
+      onClick: (e) => {
+        e.stopPropagation();
+        opts.forEach((o) => {
+          if (!o.disabled) selected.add(o.value);
+        });
+        syncTrigger();
+        renderOptions();
+        emitChange();
+      },
+    },
+    'Chọn tất cả'
+  );
+  const clearAllBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-mselect-bulk-btn',
+      onClick: (e) => {
+        e.stopPropagation();
+        selected.clear();
+        syncTrigger();
+        renderOptions();
+        emitChange();
+      },
+    },
+    'Bỏ chọn'
+  );
+  const bulkBar = h('div', { className: 'kv-mselect-bulk' }, selectAllBtn, clearAllBtn);
+  const listEl = h('div', {
+    className: 'kv-cselect-list',
+    role: 'listbox',
+    'aria-multiselectable': 'true',
+    'data-lenis-prevent': '',
+  });
+  const menu = h('div', { className: 'kv-cselect-menu kv-mselect-menu', hidden: true }, bulkBar, searchBox, listEl);
+
+  function pruneSelected() {
+    const valid = new Set(opts.map((o) => o.value));
+    for (const v of Array.from(selected)) {
+      if (!valid.has(v)) selected.delete(v);
+    }
+  }
+
+  function emitChange() {
+    onChange?.(getValues());
+  }
+
+  function getValues() {
+    return opts.filter((o) => selected.has(o.value)).map((o) => o.value);
+  }
+
+  function syncTrigger() {
+    pruneSelected();
+    const picked = opts.filter((o) => selected.has(o.value));
+    if (!opts.length) {
+      labelSpan.textContent = emptyText;
+      trigger.classList.add('is-placeholder');
+    } else if (!picked.length) {
+      labelSpan.textContent = placeholder;
+      trigger.classList.add('is-placeholder');
+    } else if (picked.length === opts.length) {
+      labelSpan.textContent =
+        opts.length <= 3
+          ? picked.map((o) => o.label).join(', ')
+          : `Tất cả (${opts.length} ${summaryUnit})`;
+      trigger.classList.remove('is-placeholder');
+    } else if (picked.length <= 2) {
+      labelSpan.textContent = picked.map((o) => o.label).join(', ');
+      trigger.classList.remove('is-placeholder');
+    } else {
+      labelSpan.textContent = `Đã chọn ${picked.length}/${opts.length} ${summaryUnit}: ${picked.slice(0, 2).map((o) => o.label).join(', ')}…`;
+      trigger.classList.remove('is-placeholder');
+    }
+    trigger.disabled = isDisabled;
+  }
+
+  function positionMenu() {
+    if (!isOpen || !trigger.isConnected) {
+      closeMenu(true);
+      return;
+    }
+    const rect = trigger.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const minW = Math.max(rect.width, 220);
+    const width = Math.min(Math.max(minW, rect.width), vw - 16);
+    let left = rect.left;
+    if (left + width > vw - 8) left = Math.max(8, vw - width - 8);
+
+    const spaceBelow = vh - rect.bottom - 10;
+    const spaceAbove = rect.top - 10;
+    const preferAbove = spaceBelow < 220 && spaceAbove > spaceBelow;
+    const maxH = Math.max(150, Math.min(310, preferAbove ? spaceAbove - 6 : spaceBelow - 6));
+
+    menu.style.width = `${Math.round(width)}px`;
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.maxHeight = `${Math.round(maxH)}px`;
+    menu.classList.toggle('is-above', preferAbove);
+
+    if (preferAbove) {
+      menu.style.top = 'auto';
+      menu.style.bottom = `${Math.round(vh - rect.top + 6)}px`;
+    } else {
+      menu.style.bottom = 'auto';
+      menu.style.top = `${Math.round(rect.bottom + 6)}px`;
+    }
+  }
+
+  function renderOptions() {
+    clearEl(listEl);
+    bulkBar.hidden = opts.length === 0;
+    const showSearch = opts.length > 0 && (searchable === true || (searchable === 'auto' && opts.length >= 6));
+    searchBox.hidden = !showSearch;
+
+    if (!opts.length) {
+      listEl.appendChild(h('div', { className: 'kv-cselect-empty' }, emptyText));
+      return;
+    }
+
+    const q = filterText.trim().toLowerCase();
+    const filtered = q ? opts.filter((o) => `${o.label} ${o.sub}`.toLowerCase().includes(q)) : opts;
+    if (!filtered.length) {
+      listEl.appendChild(h('div', { className: 'kv-cselect-empty' }, 'Không có mục phù hợp'));
+      return;
+    }
+
+    const enabledCount = opts.filter((o) => !o.disabled).length;
+    selectAllBtn.disabled = selected.size >= enabledCount;
+    clearAllBtn.disabled = selected.size === 0;
+
+    filtered.forEach((opt) => {
+      const isSelected = selected.has(opt.value);
+      const dot = renderSwatchNode(opt.swatch);
+      const row = h(
+        'button',
+        {
+          type: 'button',
+          role: 'option',
+          disabled: opt.disabled,
+          'aria-selected': String(isSelected),
+          className: `kv-cselect-opt kv-mselect-opt${isSelected ? ' is-selected' : ''}`,
+          onClick: (e) => {
+            e.stopPropagation();
+            if (opt.disabled) return;
+            if (selected.has(opt.value)) selected.delete(opt.value);
+            else selected.add(opt.value);
+            syncTrigger();
+            renderOptions();
+            emitChange();
+          },
+        },
+        h(
+          'span',
+          { className: 'kv-cselect-opt-main' },
+          h('span', { className: 'kv-check-pill-box kv-mselect-box', 'aria-hidden': 'true' }, iconCheckSmall()),
+          dot,
+          h(
+            'span',
+            { className: 'kv-cselect-opt-text' },
+            h('span', { className: 'kv-cselect-opt-label' }, opt.label),
+            opt.sub ? h('span', { className: 'kv-cselect-opt-sub' }, opt.sub) : null
+          )
+        )
+      );
+      listEl.appendChild(row);
+    });
+  }
+
+  const onDocPointerDown = (e) => {
+    if (!isOpen) return;
+    if (trigger.contains(e.target) || menu.contains(e.target)) return;
+    closeMenu();
+  };
+
+  const onDocKeyDown = (e) => {
+    if (!isOpen) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeMenu();
+      trigger.focus({ preventScroll: true });
+    }
+  };
+
+  const onViewportChange = (e) => {
+    if (!isOpen) return;
+    if (e && e.target && menu.contains(e.target)) return;
+    positionMenu();
+  };
+
+  function openMenu() {
+    if (isOpen || isDisabled) return;
+    if (openDropdownCloser && openDropdownCloser !== closeMenu) {
+      openDropdownCloser(true);
+    }
+    openDropdownCloser = closeMenu;
+    isOpen = true;
+    filterText = '';
+    searchInput.value = '';
+    renderOptions();
+
+    if (!menu.isConnected) document.body.appendChild(menu);
+    menu.hidden = false;
+    trigger.classList.add('is-open');
+    trigger.setAttribute('aria-expanded', 'true');
+    positionMenu();
+
+    document.addEventListener('pointerdown', onDocPointerDown, true);
+    document.addEventListener('keydown', onDocKeyDown, true);
+    window.addEventListener('resize', onViewportChange, { passive: true });
+    window.addEventListener('scroll', onViewportChange, true);
+
+    if (window.gsap && !prefersReducedMotion()) {
+      window.gsap.killTweensOf(menu);
+      window.gsap.fromTo(
+        menu,
+        { autoAlpha: 0, y: menu.classList.contains('is-above') ? 6 : -6, scale: 0.97 },
+        { autoAlpha: 1, y: 0, scale: 1, duration: 0.18, ease: 'power3.out', clearProps: 'transform,opacity,visibility' }
+      );
+    }
+    if (!searchBox.hidden) requestAnimationFrame(() => searchInput.focus({ preventScroll: true }));
+  }
+
+  function closeMenu(immediate = false) {
+    if (!isOpen) return;
+    isOpen = false;
+    if (openDropdownCloser === closeMenu) openDropdownCloser = null;
+    trigger.classList.remove('is-open');
+    trigger.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('pointerdown', onDocPointerDown, true);
+    document.removeEventListener('keydown', onDocKeyDown, true);
+    window.removeEventListener('resize', onViewportChange);
+    window.removeEventListener('scroll', onViewportChange, true);
+
+    if (immediate || !window.gsap || prefersReducedMotion()) {
+      menu.hidden = true;
+      menu.remove();
+      return;
+    }
+    window.gsap.killTweensOf(menu);
+    window.gsap.to(menu, {
+      autoAlpha: 0,
+      y: menu.classList.contains('is-above') ? 4 : -4,
+      scale: 0.98,
+      duration: 0.13,
+      ease: 'power2.in',
+      onComplete: () => {
+        if (!isOpen) {
+          menu.hidden = true;
+          menu.remove();
+          window.gsap.set(menu, { clearProps: 'transform,opacity,visibility' });
+        }
+      },
+    });
+  }
+
+  trigger.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (isOpen) closeMenu();
+    else openMenu();
+  });
+
+  searchInput.addEventListener('input', () => {
+    filterText = searchInput.value;
+    renderOptions();
+  });
+
+  syncTrigger();
+
+  return {
+    element: trigger,
+    getValues,
+    setValues(nextValues = [], notify = false) {
+      selected = new Set((nextValues || []).map((v) => String(v)));
+      syncTrigger();
+      if (isOpen) renderOptions();
+      if (notify) emitChange();
+    },
+    setOptions(nextOptions = [], nextValues = undefined) {
+      opts = normalizeOpts(nextOptions);
+      if (nextValues !== undefined) {
+        selected = new Set((nextValues || []).map((v) => String(v)));
+      }
+      syncTrigger();
+      if (isOpen) renderOptions();
+    },
+    setDisabled(flag) {
+      isDisabled = Boolean(flag);
+      if (isDisabled && isOpen) closeMenu(true);
+      syncTrigger();
+    },
+    close: () => closeMenu(true),
+    destroy() {
+      closeMenu(true);
+      menu.remove();
+    },
+  };
+}
+
+/**
  * Thanh chọn ngang có nền pill trắng trượt mượt trên GPU (dùng cho chọn Khối: Chung 3 khối | Khối 10 | Khối 11 | Khối 12, trạng thái Báo lỗi...).
  */
 export function createSlidingTabs({

@@ -213,6 +213,7 @@ function renderStep2Composer({
   modal,
   state,
   allLessonsBySubject,
+  classSubjectMap,
   cleanups,
   runCleanups,
   resetDraftIdentityIfMetaChanged,
@@ -682,7 +683,8 @@ function renderStep2Composer({
       me,
       state.selectedSubject,
       curScope,
-      has05b
+      has05b,
+      classSubjectMap
     );
 
     if (!has05b) {
@@ -1280,8 +1282,40 @@ function renderStep2Composer({
     syncAiRowState();
     aiProgressWrap.hidden = false;
 
-    const jsonChunks = batchJsonItemsForAi(failingRawPayload, 3600);
-    const { okResults, failed, missingAuth, aborted } = await runAiConvertChunks({
+    const maxRepairChunkChars = 3600;
+    const jsonChunks = [];
+    const chunkTargetIndices = [];
+    let batchItems = [];
+    let batchIndices = [];
+    let batchLen = 2; // []
+
+    for (let k = 0; k < failingRawPayload.length; k += 1) {
+      const item = failingRawPayload[k];
+      const targetIdx = failingIndices[k];
+      const serialized = JSON.stringify(item);
+      if (!serialized) continue;
+      if (batchItems.length > 0 && batchLen + serialized.length + 1 > maxRepairChunkChars) {
+        jsonChunks.push(JSON.stringify(batchItems));
+        chunkTargetIndices.push(batchIndices);
+        batchItems = [];
+        batchIndices = [];
+        batchLen = 2;
+      }
+      if (serialized.length > maxRepairChunkChars) {
+        jsonChunks.push(JSON.stringify([item]).slice(0, maxRepairChunkChars + 500));
+        chunkTargetIndices.push([targetIdx]);
+      } else {
+        batchItems.push(item);
+        batchIndices.push(targetIdx);
+        batchLen += serialized.length + 1;
+      }
+    }
+    if (batchItems.length > 0) {
+      jsonChunks.push(JSON.stringify(batchItems));
+      chunkTargetIndices.push(batchIndices);
+    }
+
+    const { okEntries, okResults, failed, missingAuth, aborted } = await runAiConvertChunks({
       sb,
       rawText: '',
       customChunks: jsonChunks,
@@ -1324,20 +1358,19 @@ function renderStep2Composer({
       return false;
     }
 
-    const repaired = aiQuizResultsToQuestions(okResults).questions || [];
     let fixedCount = 0;
-    if (repaired.length === failingIndices.length) {
-      failingIndices.forEach((targetIdx, i) => {
-        const keepKey = state.currentQuestions[targetIdx]?.question_key;
-        state.currentQuestions[targetIdx] = { ...repaired[i], question_key: keepKey || repaired[i].question_key };
-        fixedCount += 1;
-      });
-    } else if (repaired.length > 0) {
-      const n = Math.min(repaired.length, failingIndices.length);
+    for (const entry of okEntries || []) {
+      const targetGroup = chunkTargetIndices[entry.chunkIndex];
+      if (!Array.isArray(targetGroup) || !targetGroup.length) continue;
+      const repairedChunk = aiQuizResultsToQuestions([entry.result]).questions || [];
+      const n = Math.min(repairedChunk.length, targetGroup.length);
       for (let i = 0; i < n; i += 1) {
-        const targetIdx = failingIndices[i];
+        const targetIdx = targetGroup[i];
         const keepKey = state.currentQuestions[targetIdx]?.question_key;
-        state.currentQuestions[targetIdx] = { ...repaired[i], question_key: keepKey || repaired[i].question_key };
+        state.currentQuestions[targetIdx] = {
+          ...repairedChunk[i],
+          question_key: keepKey || repairedChunk[i].question_key,
+        };
         fixedCount += 1;
       }
     }
@@ -1859,11 +1892,11 @@ export function openCreateContributionModal(ctx = {}) {
         try {
           const [has05b, choicesRes, quotaRes] = await Promise.all([
             probeSchema05b(sb),
-            fetchLessonChoices(sb, ctx.subjectId, ctx.gradeId),
+            fetchLessonChoices(sb, ctx.subjectId, ctx.gradeId, { classId: ctx.classId || ctx.defaultClassId || null }),
             Promise.resolve(sb.rpc('my_quota')).catch(() => ({ data: null })),
           ]);
 
-          const { subjects, lessonsBySubject, allLessonsBySubject, defaultSub } = choicesRes;
+          const { subjects, lessonsBySubject, allLessonsBySubject, defaultSub, classSubjectMap } = choicesRes;
           const quotaData = quotaRes?.data || null;
 
           clearEl(headerPillHost);
@@ -1998,6 +2031,7 @@ export function openCreateContributionModal(ctx = {}) {
               modal,
               state,
               allLessonsBySubject,
+              classSubjectMap,
               cleanups,
               runCleanups,
               resetDraftIdentityIfMetaChanged,

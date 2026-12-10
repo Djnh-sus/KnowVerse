@@ -337,10 +337,8 @@
   overscroll-behavior: contain;
   padding: 8px;
   border-radius: 18px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(12, 15, 24, 0.96);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: #111113;
   box-shadow: 0 18px 46px rgba(0, 0, 0, 0.68);
   transform-origin: top left;
   scrollbar-width: thin;
@@ -638,10 +636,8 @@
   flex-direction: column;
   padding: 6px;
   border-radius: 15px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(12, 15, 24, 0.97);
-  backdrop-filter: blur(22px) saturate(160%);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: #111113;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   transform-origin: top center;
   overflow: hidden;
@@ -789,6 +785,169 @@
   text-align: center;
   font-size: 13px;
   color: var(--muted, #9aa3b2);
+}
+
+/* Multi-select dropdown (chọn nhiều lớp cho môn / nhiều môn cho lớp) */
+.kv-mselect-bulk {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 2px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  margin-bottom: 4px;
+}
+
+.kv-mselect-bulk[hidden] {
+  display: none !important;
+}
+
+.kv-mselect-bulk-btn {
+  border: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: #eef1f6;
+  border-radius: 7px;
+  padding: 4px 9px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 640;
+  cursor: pointer;
+  transition: background-color 140ms var(--kv-ease-out), opacity 140ms ease;
+}
+
+.kv-mselect-bulk-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.kv-mselect-bulk-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.kv-mselect-opt.is-selected .kv-mselect-box {
+  background: #eef1f6;
+  border-color: #eef1f6;
+  color: #0a0d14;
+}
+
+.kv-mselect-opt.is-selected .kv-mselect-box > svg {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Khối xếp hàng dọc + khung chọn lớp kế bên (Tạo môn riêng) */
+.kv-grade-class-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.kv-grade-class-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.kv-check-pill.is-grade-lg {
+  min-height: 44px;
+  min-width: 132px;
+  padding: 9px 15px 9px 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 660;
+  flex-shrink: 0;
+}
+
+.kv-check-pill.is-grade-lg .kv-check-pill-box {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+
+.kv-check-pill.is-grade-lg .kv-check-pill-box > svg {
+  width: 13px;
+  height: 13px;
+}
+
+.kv-grade-class-picker {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.kv-grade-class-picker[hidden] {
+  display: none !important;
+}
+
+.kv-grade-class-picker > .kv-cselect {
+  width: 100%;
+  min-height: 44px;
+}
+
+/* Dòng môn đã tắt trong Chi tiết lớp */
+.kv-class-sub-row.is-disabled-sub {
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.kv-class-sub-row.is-disabled-sub .kv-subject-swatch-sm {
+  opacity: 0.52;
+  filter: saturate(0.55);
+}
+
+.kv-class-sub-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.kv-class-sub-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.kv-class-sub-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.kv-class-sub-actions > .kv-app-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@media (max-width: 900px) {
+  .kv-class-sub-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .kv-class-sub-actions > .kv-cselect {
+    flex: 1 1 160px;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+  }
+}
+
+@media (max-width: 600px) {
+  .kv-grade-class-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .kv-check-pill.is-grade-lg {
+    width: 100%;
+    justify-content: flex-start;
+  }
 }
 
 /* Check Pill kính tối thay thế <input type="checkbox"> */
@@ -1071,7 +1230,7 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px 14px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 
 .kv-assign-card-head.is-multi-action {
@@ -1083,7 +1242,8 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  flex: 1 1 0;
+  flex: 1 1 180px;
+  overflow-wrap: break-word;
 }
 
 .kv-assign-card-title {
@@ -1093,6 +1253,7 @@
   letter-spacing: -0.01em;
   color: #ffffff;
   line-height: 1.3;
+  overflow-wrap: break-word;
 }
 
 .kv-assign-card-desc {
@@ -1100,6 +1261,7 @@
   font-size: 13px;
   line-height: 1.45;
   color: rgba(214, 222, 236, 0.78);
+  overflow-wrap: break-word;
 }
 
 .kv-assign-card-controls {
@@ -1112,16 +1274,28 @@
 
 @media (max-width: 900px) {
   .kv-assign-card-head:has(> .kv-assign-card-controls),
+  .kv-assign-card-head:has(> .kv-pill-row),
   .kv-assign-card-head.is-multi-action {
     flex-direction: column;
     align-items: stretch;
   }
-  .kv-assign-card-controls {
+  .kv-assign-card-head > .kv-assign-card-info {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .kv-assign-card-controls,
+  .kv-assign-card-head > .kv-pill-row {
     width: 100%;
     flex-wrap: wrap;
-    justify-content: space-between;
+    justify-content: flex-start;
   }
-  .kv-assign-card-controls > .kv-app-btn {
+  .kv-assign-card-controls > .kv-cselect {
+    flex: 1 1 180px;
+    min-width: 0 !important;
+    max-width: none !important;
+  }
+  .kv-assign-card-controls > .kv-app-btn,
+  .kv-assign-card-head > .kv-pill-row > .kv-app-btn {
     flex: 1 1 auto;
   }
   .kv-subject-group-card {
@@ -1140,8 +1314,8 @@
   height: 34px;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.2);
-  background: linear-gradient(145deg, #2a3446, #121722);
-  color: #eef1f6;
+  background: linear-gradient(145deg, #27272a, #111113);
+  color: #f4f4f5;
   font-size: 13px;
   font-weight: 700;
   display: inline-flex;

@@ -167,21 +167,34 @@ function renderClassesPanel(container, { me, goBack }) {
   };
 
   async function fetchClassSubjects(cls) {
-    let res = await sb
-      .from('subjects')
-      .select('id, name, full_name, slug, grade_id, school_id, is_hidden, color_light, color_dark')
-      .eq('grade_id', cls.grade_id)
-      .eq('school_id', cls.school_id)
-      .order('sort');
-    if (res.error && isMissingSchemaError(res.error)) {
-      res = await sb
+    const subQuery = async () => {
+      let res = await sb
         .from('subjects')
-        .select('id, name, slug, grade_id, school_id, is_hidden')
+        .select('id, name, full_name, slug, grade_id, school_id, is_hidden, color_light, color_dark')
         .eq('grade_id', cls.grade_id)
         .eq('school_id', cls.school_id)
         .order('sort');
+      if (res.error && isMissingSchemaError(res.error)) {
+        res = await sb
+          .from('subjects')
+          .select('id, name, slug, grade_id, school_id, is_hidden')
+          .eq('grade_id', cls.grade_id)
+          .eq('school_id', cls.school_id)
+          .order('sort');
+      }
+      return res;
+    };
+
+    const [res, csRes] = await Promise.all([
+      subQuery(),
+      sb.from('class_subjects').select('subject_id').eq('class_id', cls.class_id),
+    ]);
+
+    let rows = (res.data || []).filter((s) => !s.is_hidden);
+    if (!csRes.error && Array.isArray(csRes.data)) {
+      const enabledIds = new Set(csRes.data.map((r) => r.subject_id));
+      rows = rows.filter((s) => enabledIds.has(s.id));
     }
-    const rows = (res.data || []).filter((s) => !s.is_hidden);
     rows.forEach((s) => subjectNameCache.set(s.id, s.full_name || s.name));
     renderClassMetaChips(metaLine, activeClass, subjectNameCache);
     return rows;

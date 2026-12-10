@@ -12,11 +12,6 @@ export function getUnreadCount() {
 
 export function updateNotifBadge(count) {
   unreadCount = Math.max(0, Number(count) || 0);
-  const badge = document.querySelector('#kvMenuPersonalBadge');
-  if (badge) {
-    badge.textContent = unreadCount > 99 ? '99+' : String(unreadCount);
-    badge.hidden = unreadCount === 0;
-  }
   window.KV_SHELL?.setNotifBadge?.(unreadCount);
 }
 

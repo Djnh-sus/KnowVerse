@@ -19,8 +19,9 @@ import {
 } from '../admin/subject-ui-parts.js';
 import {
   createCustomSelect,
+  createMultiSelectDropdown,
   buildTeacherSelectConfig,
-  createGradeCheckPills,
+  createCheckPill,
   createSlidingTabs,
   iconArrowLeft,
 } from '../../ui/select.js';
@@ -68,7 +69,15 @@ function countSchoolVisibleByGrade(rows, activeSchoolId) {
   return counts;
 }
 
-function buildCreateCustomSubjectDrawer({ sb, activeSchoolId, getCachedSubs, localCleanups, onCreated }) {
+function buildCreateCustomSubjectDrawer({
+  sb,
+  activeSchoolId,
+  getCachedSubs,
+  getCachedClassesByGrade,
+  getHasClassSubjects,
+  localCleanups,
+  onCreated,
+}) {
   const maxPerGrade = getMaxSubjectsPerGrade();
   const fullNameInput = h('input', {
     type: 'text',
@@ -80,8 +89,8 @@ function buildCreateCustomSubjectDrawer({ sb, activeSchoolId, getCachedSubs, loc
     type: 'text',
     className: 'kv-app-input',
     maxLength: 16,
-    placeholder: 'Tên tắt 3D (VD: STEM, ≤ 6 ký tự)',
-    style: { maxWidth: '210px' },
+    placeholder: 'Tên viết tắt (VD: STEM, tối đa 6 ký tự)',
+    style: { maxWidth: '220px' },
   });
   const slugInput = h('input', {
     type: 'text',
@@ -103,7 +112,50 @@ function buildCreateCustomSubjectDrawer({ sb, activeSchoolId, getCachedSubs, loc
     slugTouched = Boolean(slugInput.value.trim());
   });
 
-  const gradePills = createGradeCheckPills({ grades: [10, 11, 12], initial: [10, 11, 12] });
+  // Chọn khối hàng dọc (ô tích lớn hơn), tích khối nào thì hiện khung thả xuống chọn nhiều lớp của khối đó kế bên
+  const gradeRowControllers = [10, 11, 12].map((g) => {
+    const pickerWrap = h('div', { className: 'kv-grade-class-picker' });
+    const clsDropdown = createMultiSelectDropdown({
+      options: [],
+      values: [],
+      placeholder: `Chọn lớp Khối ${g} (tùy chọn)...`,
+      emptyText: 'Không có lớp học',
+      summaryUnit: 'lớp',
+      ariaLabel: `Chọn lớp Khối ${g} hiển thị môn`,
+    });
+    localCleanups.push(() => clsDropdown.destroy());
+    pickerWrap.appendChild(clsDropdown.element);
+
+    const pill = createCheckPill({
+      label: `Khối ${g}`,
+      checked: true,
+      onChange: (checked) => {
+        pickerWrap.hidden = !checked;
+        if (!checked) clsDropdown.close();
+      },
+    });
+    pill.element.classList.add('is-grade-lg');
+
+    const row = h('div', { className: 'kv-grade-class-row' }, pill.element, pickerWrap);
+    return { grade: g, pill, pickerWrap, clsDropdown, row };
+  });
+
+  const syncGradeClassOptions = (resetSelection = false) => {
+    const byGrade = getCachedClassesByGrade?.() || new Map();
+    gradeRowControllers.forEach(({ grade, clsDropdown }) => {
+      const clsList = byGrade.get(grade) || [];
+      const opts = clsList.map((c) => ({ value: c.id, label: `Lớp ${c.name}` }));
+      clsDropdown.setOptions(opts, resetSelection ? [] : undefined);
+    });
+  };
+  syncGradeClassOptions(true);
+
+  const gradeClassStack = h(
+    'div',
+    { className: 'kv-grade-class-stack' },
+    gradeRowControllers.map((r) => r.row)
+  );
+
   const styleFields = createSubjectStyleFields();
   localCleanups.push(() => styleFields.destroy());
   const capMeta = h('p', { className: 'kv-app-meta', style: { margin: 0 } }, '');
@@ -125,6 +177,7 @@ function buildCreateCustomSubjectDrawer({ sb, activeSchoolId, getCachedSubs, loc
         toggleCreateBtn.textContent = createDrawer.hidden ? '+ Tạo môn riêng' : 'Đóng khung tạo';
         if (!createDrawer.hidden) {
           syncCapacityHint();
+          syncGradeClassOptions(false);
           requestAnimationFrame(() => fullNameInput.focus());
         }
       },
@@ -141,7 +194,8 @@ function buildCreateCustomSubjectDrawer({ sb, activeSchoolId, getCachedSubs, loc
         const fullName = fullNameInput.value.trim();
         const shortName = (shortNameInput.value.trim() || suggestShortName(fullName) || fullName).trim();
         const slug = (slugInput.value.trim() || slugifyVi(fullName || shortName)).toLowerCase();
-        const grades = gradePills.getSelected();
+        const selectedRows = gradeRowControllers.filter((r) => r.pill.checked);
+        const grades = selectedRows.map((r) => r.grade);
         if (!fullName || !shortName || !slug || !grades.length) {
           showToast('Cần nhập tên đầy đủ, tên tắt 3D, mã slug và chọn ít nhất 1 khối.');
           return;
@@ -150,7 +204,7 @@ function buildCreateCustomSubjectDrawer({ sb, activeSchoolId, getCachedSubs, loc
         const counts = countSchoolVisibleByGrade(existing, activeSchoolId);
         const fullGrades = grades.filter((gr) => (counts[gr] || 0) >= maxPerGrade);
         if (fullGrades.length) {
-          showToast(`Khối ${fullGrades.join(', ')} đã đạt tối đa ${maxPerGrade} môn (4 vòng 3D). Không thể thêm mới.`);
+          showToast(`Khối ${fullGrades.join(', ')} đã đạt tối đa ${maxPerGrade} môn. Không thể thêm mới.`);
           return;
         }
         const normShort = shortName.toLowerCase();
@@ -168,6 +222,8 @@ function buildCreateCustomSubjectDrawer({ sb, activeSchoolId, getCachedSubs, loc
           return;
         }
         const { colorLight, colorDark } = styleFields.getValues();
+        const classIdsByGrade = new Map(selectedRows.map((r) => [r.grade, r.clsDropdown.getValues()]));
+
         createSubBtn.disabled = true;
         createSubBtn.textContent = 'Đang chọn biểu tượng AI...';
         try {
@@ -184,12 +240,43 @@ function buildCreateCustomSubjectDrawer({ sb, activeSchoolId, getCachedSubs, loc
             p_visuals: visuals,
           });
           if (res.error) throw res.error;
+
+          // Gán các lớp đã chọn cho từng khối vừa tạo (nếu không chọn lớp nào thì môn để rỗng lớp, có thể bật sau)
+          const hasAnyPickedClasses = Array.from(classIdsByGrade.values()).some((arr) => arr.length > 0);
+          if (getHasClassSubjects?.() !== false && hasAnyPickedClasses) {
+            const { data: createdRows } = await sb
+              .from('subjects')
+              .select('id, grade_id')
+              .eq('school_id', activeSchoolId)
+              .eq('slug', slug)
+              .in('grade_id', grades);
+
+            if (Array.isArray(createdRows) && createdRows.length > 0) {
+              for (const row of createdRows) {
+                const pickedIds = classIdsByGrade.get(Number(row.grade_id)) || [];
+                if (!pickedIds.length) continue;
+                const { error: csErr } = await sb.rpc('set_subject_classes', {
+                  p_school: activeSchoolId,
+                  p_subject: row.id,
+                  p_class_ids: pickedIds,
+                });
+                if (csErr && !isMissingSchemaError(csErr)) {
+                  showToast(translateError(csErr));
+                }
+              }
+            }
+          }
+
           fullNameInput.value = '';
           shortNameInput.value = '';
           slugInput.value = '';
           shortTouched = false;
           slugTouched = false;
-          gradePills.reset();
+          gradeRowControllers.forEach((r) => {
+            r.pill.checked = true;
+            r.pickerWrap.hidden = false;
+            r.clsDropdown.setValues([]);
+          });
           styleFields.reset();
           createDrawer.hidden = true;
           toggleCreateBtn.textContent = '+ Tạo môn riêng';
@@ -211,13 +298,18 @@ function buildCreateCustomSubjectDrawer({ sb, activeSchoolId, getCachedSubs, loc
   createDrawer.append(
     h('span', { className: 'kv-app-card-title' }, 'Tạo môn riêng của trường (chỉ thành viên trường thấy)'),
     h('div', { className: 'kv-inline-form' }, fullNameInput, shortNameInput, slugInput),
-    h('div', { className: 'kv-inline-form' }, gradePills.element),
+    h(
+      'div',
+      { className: 'kv-app-field' },
+      h('span', { className: 'kv-app-label' }, 'Chọn khối & lớp hiển thị môn'),
+      gradeClassStack
+    ),
     capMeta,
     styleFields.element,
     h(
       'p',
       { className: 'kv-app-meta', style: { margin: 0 } },
-      'Hệ thống tự động gợi ý biểu tượng 2D và vệ tinh 3D theo tên môn học.'
+      'Biểu tượng môn học được tự động gợi ý theo tên môn.'
     ),
     h('div', { className: 'kv-app-actions-end' }, createSubBtn)
   );
@@ -570,7 +662,7 @@ function renderAllGradesScope(subStage, {
       h(
         'p',
         { className: 'kv-app-meta', style: { margin: 0 } },
-        'Tên đầy đủ hiển thị trong danh sách và thẻ môn; tên tắt hiển thị trong không gian 3D.'
+        'Tên đầy đủ dùng cho danh sách và thẻ môn; tên viết tắt dùng khi hiển thị gọn.'
       )
     ),
     h(
@@ -597,7 +689,7 @@ function renderAllGradesScope(subStage, {
           h(
             'p',
             { className: 'kv-app-meta', style: { margin: 0 } },
-            'Chuyển sang từng Khối 10, 11, 12 ở thanh trên để thêm hoặc sửa danh sách bài học của môn riêng.'
+            'Chọn từng khối ở trên để quản lý bài học và lớp áp dụng.'
           )
         ),
         h('div', { className: 'kv-pill-row' }, toggleHideAllBtn, deleteAllBtn)
@@ -613,6 +705,9 @@ function renderSingleGradeScope(subStage, {
   gradeNum,
   teachers,
   cachedSstBySub,
+  cachedClassesByGrade,
+  cachedClassIdsBySubject,
+  hasClassSubjects,
   localCleanups,
   reloadAndRender,
 }) {
@@ -690,8 +785,8 @@ function renderSingleGradeScope(subStage, {
 
   subStage.appendChild(
     renderTeacherAssignCard({
-      title: `GV bộ môn trường — Khối ${gradeNum}`,
-      description: `Phụ trách duyệt bài và quản lý nội dung môn ${group.name} Khối ${gradeNum} trong phạm vi trường.`,
+      title: `GV bộ môn trường (Khối ${gradeNum})`,
+      description: 'Duyệt bài và quản lý nội dung môn này trong trường.',
       selectEl: gradeTeacherSel.element,
       actionBtn: addGradeTeacherBtn,
       chipsEl: h(
@@ -733,6 +828,94 @@ function renderSingleGradeScope(subStage, {
     })
   );
 
+  // Chọn các lớp trong khối có môn khả dụng
+  const gradeClasses = cachedClassesByGrade.get(gradeNum) || [];
+  const enabledClassSet = cachedClassIdsBySubject.get(subRow.id) || new Set();
+  const initialClassIds = gradeClasses.filter((c) => enabledClassSet.has(c.id)).map((c) => c.id);
+  const classChipsHost = h('div', { className: 'kv-pill-row' });
+
+  const renderEnabledClassChips = (pickedIds) => {
+    clearEl(classChipsHost);
+    if (!gradeClasses.length) {
+      classChipsHost.appendChild(h('span', { className: 'kv-assign-card-desc' }, 'Khối này hiện chưa có lớp học nào.'));
+      return;
+    }
+    if (!pickedIds.length) {
+      classChipsHost.appendChild(
+        h('span', { className: 'kv-assign-card-desc' }, 'Chưa bật cho lớp nào thuộc khối này.')
+      );
+      return;
+    }
+    const idSet = new Set(pickedIds);
+    gradeClasses
+      .filter((c) => idSet.has(c.id))
+      .forEach((c) => {
+        classChipsHost.appendChild(h('span', { className: 'kv-chip' }, `Lớp ${c.name}`));
+      });
+  };
+  renderEnabledClassChips(initialClassIds);
+
+  const classMultiDropdown = createMultiSelectDropdown({
+    options: gradeClasses.map((c) => ({ value: c.id, label: `Lớp ${c.name}` })),
+    values: initialClassIds,
+    placeholder: 'Chọn lớp hiển thị môn...',
+    emptyText: 'Không có lớp học',
+    summaryUnit: 'lớp',
+    ariaLabel: `Chọn lớp Khối ${gradeNum} hiển thị môn ${group.name}`,
+    style: { minWidth: '215px', maxWidth: '280px' },
+    disabled: !hasClassSubjects,
+    onChange: (nextIds) => {
+      renderEnabledClassChips(nextIds);
+    },
+  });
+  localCleanups.push(() => classMultiDropdown.destroy());
+
+  const saveClassesBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-app-btn is-primary is-sm',
+      style: { whiteSpace: 'nowrap', flexShrink: 0 },
+      disabled: !hasClassSubjects || !gradeClasses.length,
+      onClick: async () => {
+        saveClassesBtn.disabled = true;
+        try {
+          const pickedIds = classMultiDropdown.getValues();
+          const { error } = await sb.rpc('set_subject_classes', {
+            p_school: activeSchoolId,
+            p_subject: subRow.id,
+            p_class_ids: pickedIds,
+          });
+          if (error) throw error;
+          showToast(
+            pickedIds.length
+              ? `Đã cập nhật ${pickedIds.length} lớp Khối ${gradeNum} hiển thị môn ${group.name}.`
+              : `Đã tắt môn ${group.name} khỏi các lớp Khối ${gradeNum} (dữ liệu cũ vẫn được giữ).`
+          );
+          invalidateDataCache();
+          loadForCurrentState({ force: true });
+          await reloadAndRender(0);
+        } catch (err) {
+          showToast(translateError(err));
+          saveClassesBtn.disabled = false;
+        }
+      },
+    },
+    'Lưu lớp'
+  );
+
+  subStage.appendChild(
+    renderTeacherAssignCard({
+      title: `Lớp học áp dụng (Khối ${gradeNum})`,
+      description: hasClassSubjects
+        ? 'Chọn các lớp học môn này. Bỏ chọn sẽ ẩn môn khỏi lớp và giữ dữ liệu cũ.'
+        : 'Tính năng chọn lớp theo môn hiện chưa được kích hoạt.',
+      selectEl: classMultiDropdown.element,
+      actionBtn: saveClassesBtn,
+      chipsEl: classChipsHost,
+    })
+  );
+
   const lessonsCard = h('div', { className: 'kv-app-card kv-app-stack kv-assign-card' });
   const lessonDispose = renderLessonsManager(lessonsCard, {
     fixedSubjectId: subRow.id,
@@ -747,7 +930,7 @@ function renderSingleGradeScope(subStage, {
         { className: 'kv-app-card kv-assign-card' },
         h(
           'div',
-          { className: 'kv-assign-card-head' },
+          { className: 'kv-assign-card-head is-multi-action' },
           h(
             'div',
             { className: 'kv-assign-card-info' },
@@ -756,7 +939,7 @@ function renderSingleGradeScope(subStage, {
               { className: 'kv-assign-card-title' },
               `Trạng thái Khối ${gradeNum}: ${subRow.is_hidden ? 'Đang ẩn' : 'Đang hiển thị'}`
             ),
-            h('p', { className: 'kv-assign-card-desc' }, 'Ẩn, xóa hoặc chỉnh màu riêng cho khối này.')
+            h('p', { className: 'kv-assign-card-desc' }, 'Thiết lập màu sắc và trạng thái hiển thị cho khối này.')
           ),
           h(
             'div',
@@ -850,6 +1033,9 @@ export async function renderSchoolSubjectsTab({
   let teachers = [];
   let cachedSubs = [];
   let cachedSstBySub = new Map();
+  let cachedClassesByGrade = new Map();
+  let cachedClassIdsBySubject = new Map();
+  let hasClassSubjects = true;
   let activeGroupKey = null;
   let activeGradeScope = 'all';
   let detailCleanup = null;
@@ -896,12 +1082,19 @@ export async function renderSchoolSubjectsTab({
     }
     if (subRes.error) throw subRes.error;
 
-    const [tList, sstRes] = await Promise.all([
+    const [tList, sstRes, classesRes] = await Promise.all([
       fetchSchoolTeachers(activeSchoolId),
       sb
         .from('school_subject_teachers')
         .select('subject_id, teacher_id, profiles(display_name)')
         .eq('school_id', activeSchoolId),
+      sb
+        .from('classes')
+        .select('id, name, grade_id, is_archived')
+        .eq('school_id', activeSchoolId)
+        .eq('is_archived', false)
+        .order('grade_id')
+        .order('name'),
     ]);
 
     teachers = tList;
@@ -910,6 +1103,34 @@ export async function renderSchoolSubjectsTab({
     for (const r of sstRes.data || []) {
       if (!cachedSstBySub.has(r.subject_id)) cachedSstBySub.set(r.subject_id, []);
       cachedSstBySub.get(r.subject_id).push(r);
+    }
+
+    const activeClasses = Array.isArray(classesRes.data) ? classesRes.data : [];
+    cachedClassesByGrade = new Map();
+    for (const cls of activeClasses) {
+      const g = Number(cls.grade_id);
+      if (!cachedClassesByGrade.has(g)) cachedClassesByGrade.set(g, []);
+      cachedClassesByGrade.get(g).push(cls);
+    }
+
+    cachedClassIdsBySubject = new Map();
+    const activeClassIds = activeClasses.map((c) => c.id);
+    if (activeClassIds.length > 0) {
+      const csRes = await sb
+        .from('class_subjects')
+        .select('class_id, subject_id')
+        .in('class_id', activeClassIds);
+      if (csRes.error && isMissingSchemaError(csRes.error)) {
+        hasClassSubjects = false;
+      } else if (!csRes.error && Array.isArray(csRes.data)) {
+        hasClassSubjects = true;
+        for (const r of csRes.data) {
+          if (!cachedClassIdsBySubject.has(r.subject_id)) {
+            cachedClassIdsBySubject.set(r.subject_id, new Set());
+          }
+          cachedClassIdsBySubject.get(r.subject_id).add(r.class_id);
+        }
+      }
     }
   }
 
@@ -945,9 +1166,11 @@ export async function renderSchoolSubjectsTab({
         listWrap.appendChild(
           renderStateBox(
             'empty',
-            kindFilter === 'custom' && !q
-              ? 'Trường chưa có môn riêng nào. Bấm "+ Tạo môn riêng" để thêm.'
-              : 'Không tìm thấy môn học phù hợp.'
+            !q && kindFilter === 'hidden'
+              ? 'Hiện chưa có môn học nào bị ẩn.'
+              : !q && kindFilter === 'visible'
+                ? 'Hiện chưa có môn học nào đang hiển thị.'
+                : 'Không tìm thấy môn học phù hợp.'
           )
         );
         return;
@@ -1037,6 +1260,8 @@ export async function renderSchoolSubjectsTab({
       sb,
       activeSchoolId,
       getCachedSubs: () => cachedSubs,
+      getCachedClassesByGrade: () => cachedClassesByGrade,
+      getHasClassSubjects: () => hasClassSubjects,
       localCleanups,
       onCreated: () => reloadAndRender(0),
     });
@@ -1100,7 +1325,7 @@ export async function renderSchoolSubjectsTab({
       h(
         'p',
         { className: 'kv-app-meta', style: { margin: 0 } },
-        'Mọi thao tác sửa màu, đổi tên, ẩn, xóa hoặc thêm môn tại đây chỉ áp dụng riêng cho trường này.'
+        'Mọi thay đổi tại đây chỉ áp dụng trong phạm vi trường.'
       ),
       listWrap
     );
@@ -1167,6 +1392,9 @@ export async function renderSchoolSubjectsTab({
         gradeNum: Number(activeGradeScope),
         teachers,
         cachedSstBySub,
+        cachedClassesByGrade,
+        cachedClassIdsBySubject,
+        hasClassSubjects,
         localCleanups,
         reloadAndRender,
       });

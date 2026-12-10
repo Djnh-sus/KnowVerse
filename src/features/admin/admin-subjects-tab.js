@@ -474,7 +474,7 @@ function renderSystemSubjectAllGradesScope(subStage, {
       h(
         'p',
         { className: 'kv-app-meta', style: { margin: 0 } },
-        'Tên đầy đủ hiển thị trong danh sách và thẻ môn; tên tắt hiển thị trong không gian 3D.'
+        'Tên đầy đủ dùng cho danh sách và thẻ môn; tên viết tắt dùng khi hiển thị gọn.'
       )
     ),
     h(
@@ -547,7 +547,7 @@ function renderSystemSubjectAllGradesScope(subStage, {
           h(
             'p',
             { className: 'kv-app-meta', style: { margin: 0 } },
-            'Chọn từng khối 10, 11, 12 ở thanh trên để quản lý danh sách bài học riêng từng khối.'
+            'Chọn từng khối ở trên để quản lý bài học.'
           )
         ),
         h('div', { className: 'kv-pill-row' }, toggleHideAllBtn, deleteAllBtn)
@@ -690,7 +690,7 @@ function renderSystemSubjectSingleGradeScope(subStage, {
       { className: 'kv-app-card kv-app-stack kv-assign-card' },
       h(
         'div',
-        { className: 'kv-assign-card-head' },
+        { className: 'kv-assign-card-head is-multi-action' },
         h(
           'div',
           { className: 'kv-assign-card-info' },
@@ -700,7 +700,7 @@ function renderSystemSubjectSingleGradeScope(subStage, {
             h('h4', { className: 'kv-assign-card-title' }, `Khối ${gradeNum} · ${group.name}`),
             subRow.is_hidden ? h('span', { className: 'kv-review-pill is-bad' }, 'Đang ẩn') : null
           ),
-          h('p', { className: 'kv-assign-card-desc' }, 'Phân quyền Quản lý môn hoặc bật/tắt hiển thị cho khối này.')
+          h('p', { className: 'kv-assign-card-desc' }, 'Gán người quản lý hoặc bật, tắt môn cho khối này.')
         ),
         h('div', { className: 'kv-pill-row' }, toggleGradeMgrBtn, hideGradeBtn, delGradeBtn)
       ),

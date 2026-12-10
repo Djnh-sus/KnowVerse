@@ -8,11 +8,6 @@ import {
 } from './page-loader.js';
 
 const NARROW_BREAKPOINT_PX = 900;
-const SWIPE_EDGE_MIN_PX = 76;
-const SWIPE_EDGE_RATIO = 0.3;
-const SWIPE_LOCK_DX = 16;
-const SWIPE_COMMIT_RATIO = 0.28;
-const SWIPE_COMMIT_VELOCITY = 0.42;
 const MIN_LOAD_BEAT_MS = 170;
 
 let shellRootEl = null;
@@ -68,147 +63,6 @@ export function createShellBackButton({ label = 'Quay về', onClick }) {
     h('span', { className: 'kv-shell-back-icon', 'aria-hidden': 'true' }, iconShellBackChevron()),
     h('span', null, label)
   );
-}
-
-/**
- * Kiểm tra phần tử chạm có nằm trong vùng cuộn ngang riêng không để tránh tranh chấp cử chỉ vuốt quay lại.
- * @param {EventTarget|null} target
- * @param {HTMLElement} stopAtEl
- * @returns {boolean}
- */
-function isInsideHorizontalScrollable(target, stopAtEl) {
-  let node = target instanceof Element ? target : null;
-  while (node && node !== stopAtEl) {
-    if (node.matches('input, textarea, select, [data-no-swipe-back]')) {
-      return true;
-    }
-    const style = window.getComputedStyle(node);
-    const ox = style.overflowX;
-    if ((ox === 'auto' || ox === 'scroll') && node.scrollWidth > node.clientWidth + 4 && node.scrollLeft > 0) {
-      return true;
-    }
-    node = node.parentElement;
-  }
-  return false;
-}
-
-/**
- * Gắn cử chỉ vuốt từ trái qua phải (chỉ ở giao diện hẹp <= 900px) để quay lại mục cha an toàn.
- * @param {HTMLElement} activeLayerEl
- * @param {HTMLElement|null} underLayerEl
- * @param {() => void} onCommitBack
- * @returns {() => void}
- */
-function attachSwipeBackGesture(activeLayerEl, underLayerEl, onCommitBack) {
-  let tracking = false;
-  let lockedAxis = null;
-  let startX = 0;
-  let startY = 0;
-  let lastX = 0;
-  let lastTime = 0;
-  let velocityX = 0;
-
-  const resetVisuals = () => {
-    activeLayerEl.classList.remove('is-swiping');
-    if (window.gsap) {
-      window.gsap.to(activeLayerEl, {
-        x: 0,
-        duration: 0.22,
-        ease: 'power3.out',
-        clearProps: 'transform',
-      });
-      if (underLayerEl) {
-        window.gsap.to(underLayerEl, {
-          xPercent: -18,
-          opacity: 0.52,
-          duration: 0.22,
-          ease: 'power3.out',
-        });
-      }
-    } else {
-      activeLayerEl.style.transform = '';
-    }
-  };
-
-  const onTouchStart = (e) => {
-    if (!isNarrowShellViewport() || e.touches.length !== 1) return;
-    const t = e.touches[0];
-    const edgeWidth = Math.max(SWIPE_EDGE_MIN_PX, window.innerWidth * SWIPE_EDGE_RATIO);
-    if (t.clientX > edgeWidth) return;
-    if (isInsideHorizontalScrollable(e.target, activeLayerEl)) return;
-
-    tracking = true;
-    lockedAxis = null;
-    startX = t.clientX;
-    startY = t.clientY;
-    lastX = t.clientX;
-    lastTime = Date.now();
-    velocityX = 0;
-  };
-
-  const onTouchMove = (e) => {
-    if (!tracking || e.touches.length !== 1) return;
-    const t = e.touches[0];
-    const dx = t.clientX - startX;
-    const dy = t.clientY - startY;
-
-    if (!lockedAxis) {
-      if (Math.abs(dx) < SWIPE_LOCK_DX && Math.abs(dy) < SWIPE_LOCK_DX) return;
-      if (dx > 0 && dx > Math.abs(dy) * 1.45) {
-        lockedAxis = 'x';
-        activeLayerEl.classList.add('is-swiping');
-        if (underLayerEl) underLayerEl.hidden = false;
-      } else {
-        lockedAxis = 'y';
-        tracking = false;
-        return;
-      }
-    }
-
-    if (lockedAxis !== 'x') return;
-    const clampedDx = Math.max(0, Math.min(window.innerWidth, dx));
-    const now = Date.now();
-    const dt = Math.max(1, now - lastTime);
-    velocityX = (t.clientX - lastX) / dt;
-    lastX = t.clientX;
-    lastTime = now;
-
-    const progress = clampedDx / Math.max(1, window.innerWidth);
-    activeLayerEl.style.transform = `translate3d(${clampedDx}px, 0, 0)`;
-    if (underLayerEl) {
-      underLayerEl.style.transform = `translate3d(${(-18 + 18 * progress).toFixed(2)}%, 0, 0)`;
-      underLayerEl.style.opacity = String((0.52 + 0.48 * progress).toFixed(3));
-    }
-    e.preventDefault();
-  };
-
-  const onTouchEnd = () => {
-    if (!tracking) return;
-    tracking = false;
-    if (lockedAxis !== 'x') return;
-    lockedAxis = null;
-
-    const dx = Math.max(0, lastX - startX);
-    const ratio = dx / Math.max(1, window.innerWidth);
-    if (ratio >= SWIPE_COMMIT_RATIO || velocityX >= SWIPE_COMMIT_VELOCITY) {
-      activeLayerEl.classList.remove('is-swiping');
-      onCommitBack();
-    } else {
-      resetVisuals();
-    }
-  };
-
-  activeLayerEl.addEventListener('touchstart', onTouchStart, { passive: true });
-  activeLayerEl.addEventListener('touchmove', onTouchMove, { passive: false });
-  activeLayerEl.addEventListener('touchend', onTouchEnd, { passive: true });
-  activeLayerEl.addEventListener('touchcancel', onTouchEnd, { passive: true });
-
-  return () => {
-    activeLayerEl.removeEventListener('touchstart', onTouchStart);
-    activeLayerEl.removeEventListener('touchmove', onTouchMove);
-    activeLayerEl.removeEventListener('touchend', onTouchEnd);
-    activeLayerEl.removeEventListener('touchcancel', onTouchEnd);
-  };
 }
 
 /**
@@ -598,8 +452,7 @@ async function executeIsolatedLoad(entry, renderTask, { loadLabel = 'Đang tải
 
 /**
  * Đẩy một trang con mới vào trong trang hiện tại:
- * - Màn hẹp (<= 900px): trượt phải -> trái + gắn vuốt trái -> phải quay lại + nút Quay về.
- * - Màn rộng (> 900px): mờ đi -> hiện loader 12 chấm -> load xong hiện từ trên xuống + nút Quay về.
+ * dùng thống nhất trên mọi cỡ màn hình: mờ lớp cũ -> loader 12 chấm -> load xong hiện từ trên xuống + nút Quay về.
  * @param {{ title?: string, backLabel?: string, loadLabel?: string, render: (ctx: object) => Promise<void>|void }} opts
  */
 export async function pushShellSubView({
@@ -625,7 +478,6 @@ export async function pushShellSubView({
     onBack: () => popShellSubView(),
   });
 
-  const narrow = isNarrowShellViewport();
   const reduced = isShellMotionReduced();
 
   const ctx = {
@@ -648,40 +500,6 @@ export async function pushShellSubView({
   viewStack.push(nextEntry);
   emitDepthChange();
 
-  if (narrow && !reduced && window.gsap) {
-    stageHostEl.appendChild(nextEntry.layerEl);
-    nextEntry.swipeCleanup = attachSwipeBackGesture(nextEntry.layerEl, parentEntry?.layerEl || null, () => {
-      popShellSubView();
-    });
-
-    window.gsap.set(nextEntry.layerEl, { xPercent: 100, opacity: 1 });
-    window.gsap.to(nextEntry.layerEl, {
-      xPercent: 0,
-      duration: 0.28,
-      ease: 'power3.out',
-      clearProps: 'transform',
-    });
-    if (parentEntry) {
-      window.gsap.to(parentEntry.layerEl, {
-        xPercent: -18,
-        opacity: 0.52,
-        duration: 0.28,
-        ease: 'power3.out',
-        onComplete: () => {
-          if (viewStack[viewStack.length - 1] === nextEntry) {
-            parentEntry.layerEl.hidden = true;
-          }
-        },
-      });
-    }
-
-    await executeIsolatedLoad(nextEntry, () => render(ctx), {
-      loadLabel,
-      isStillValid: () => mySeq === pageSessionSeq && viewStack.includes(nextEntry),
-    });
-    return;
-  }
-
   if (parentEntry) {
     if (!reduced) await blurDimOutLayer(parentEntry.layerEl);
     if (mySeq !== pageSessionSeq) return;
@@ -690,11 +508,6 @@ export async function pushShellSubView({
   }
 
   stageHostEl.appendChild(nextEntry.layerEl);
-  if (narrow) {
-    nextEntry.swipeCleanup = attachSwipeBackGesture(nextEntry.layerEl, parentEntry?.layerEl || null, () => {
-      popShellSubView();
-    });
-  }
 
   await executeIsolatedLoad(nextEntry, () => render(ctx), {
     loadLabel,
@@ -703,41 +516,16 @@ export async function pushShellSubView({
 }
 
 /**
- * Quay lại tầng trang cha trước đó và khôi phục đúng vị trí cuộn cũ.
+ * Quay lại tầng trang cha trước đó và khôi phục đúng vị trí cuộn cũ (thống nhất hiệu ứng mờ -> hiện trên mọi cỡ màn).
  */
 export async function popShellSubView() {
   if (viewStack.length <= 1) return;
 
   const popped = viewStack.pop();
   const parentEntry = viewStack[viewStack.length - 1];
-  const narrow = isNarrowShellViewport();
   const reduced = isShellMotionReduced();
 
   emitDepthChange();
-
-  if (narrow && !reduced && window.gsap) {
-    parentEntry.layerEl.hidden = false;
-    restoreEntryScroll(parentEntry);
-
-    window.gsap.killTweensOf([popped.layerEl, parentEntry.layerEl]);
-    window.gsap.to(parentEntry.layerEl, {
-      xPercent: 0,
-      opacity: 1,
-      duration: 0.26,
-      ease: 'power3.out',
-      clearProps: 'transform,opacity',
-    });
-    await new Promise((resolve) => {
-      window.gsap.to(popped.layerEl, {
-        xPercent: 100,
-        duration: 0.26,
-        ease: 'power3.out',
-        onComplete: resolve,
-      });
-    });
-    destroyViewEntry(popped);
-    return;
-  }
 
   if (!reduced) {
     await blurDimOutLayer(popped.layerEl);
@@ -788,6 +576,17 @@ export async function openShellPage({
   root.hidden = false;
   document.body.classList.add('kv-shell-open');
   window.KnowVerse3D?.setOverlayOpen?.(true);
+
+  if (id === 'profile') {
+    const accountMenu = document.getElementById('menu');
+    if (accountMenu && !accountMenu.hidden) {
+      if (window.gsap) window.gsap.killTweensOf(accountMenu);
+      accountMenu._closing = false;
+      accountMenu.hidden = true;
+      accountMenu.style.pointerEvents = '';
+      document.getElementById('avatar')?.setAttribute('aria-expanded', 'false');
+    }
+  }
 
   if (!wasOpen && window.gsap && !isShellMotionReduced()) {
     window.gsap.fromTo(

@@ -90,7 +90,20 @@ export async function fetchEligibleTeacherClasses(sb, me, customList, subjectId,
     }
   }
 
+  let enabledClassIds = null;
+  if (sb && subjectId) {
+    try {
+      const csRes = await sb.from('class_subjects').select('class_id').eq('subject_id', subjectId);
+      if (!csRes.error && Array.isArray(csRes.data)) {
+        enabledClassIds = new Set(csRes.data.map((r) => r.class_id));
+      }
+    } catch {
+      // Giữ nguyên danh sách nếu DB chưa có bảng class_subjects
+    }
+  }
+
   return Array.from(map.values()).filter((cls) => {
+    if (enabledClassIds && !enabledClassIds.has(cls.class_id)) return false;
     if (primaryClassId && cls.class_id === primaryClassId) return true;
     if (subjectGradeId && cls.grade_id && Number(cls.grade_id) !== Number(subjectGradeId)) return false;
     if (!cls.isHomeroom && subjectId && cls.subjectIds.size > 0 && !cls.subjectIds.has(subjectId)) return false;

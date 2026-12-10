@@ -8,7 +8,7 @@
 (function (global) {
   'use strict';
 
-  const DEEP_BG = '#05070d';
+  const DEEP_BG = '#09090b';
   const cache = new Map();
   let unsubscribeSubjects = null;
   let currentKey = null;
@@ -96,8 +96,8 @@
           ? study.getSubjectTheme(resolvedKey)
           : study.resolveSubjectTheme?.(info)) || {};
 
-    const light = tokens.light || tokens.accent || '#dfe5eb';
-    const dark = tokens.dark || tokens.accentDark || '#1d5be0';
+    const light = tokens.light || tokens.accent || '#f4f4f5';
+    const dark = tokens.dark || tokens.accentDark || '#a1a1aa';
     const surface = tokens.surface || computeSurfaceColors(light, dark);
     const sig = buildSignature(resolvedKey, { light, dark, surface });
 
@@ -121,7 +121,7 @@
       cardBg2: surface.bg2,
       cardBorder: tokens.cardBorder || surface.bd1,
       btnGrad: tokens.btnGrad || `linear-gradient(135deg, ${light}, ${dark})`,
-      onAccent: tokens.onAccent || '#060913',
+      onAccent: tokens.onAccent || '#09090b',
       soft: tokens.soft || '#a1a1aa',
     };
     cache.set(resolvedKey, theme);
@@ -194,7 +194,7 @@
     styleObj.setProperty('--glow-dark', theme.glow2dDark || theme.glowDark || `rgba(${theme.darkRgb}, 0.34)`);
     styleObj.setProperty('--soft', theme.soft || '#a1a1aa');
     styleObj.setProperty('--btn-grad', theme.btnGrad);
-    styleObj.setProperty('--on-accent', theme.onAccent || '#060913');
+    styleObj.setProperty('--on-accent', theme.onAccent || '#09090b');
 
     styleObj.setProperty('--card-accent', theme.light);
     styleObj.setProperty('--card-accent-rgb', theme.lightRgb);

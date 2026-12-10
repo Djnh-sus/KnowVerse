@@ -25,7 +25,7 @@
 
 /* Bề mặt kính tối 3D đặt ở .kv-sec-card.sec-card (0,2,0) để thắng .kv-sec-card từ section-card.css */
 .kv-sec-card.sec-card {
-  background: linear-gradient(165deg, rgba(20, 26, 42, .90), rgba(9, 12, 22, .94));
+  background: linear-gradient(165deg, rgba(24, 24, 27, .94), rgba(14, 14, 17, .97));
   border: 1.5px solid color-mix(
     in srgb,
     var(--accent, #7dd3fc) 28%,
@@ -63,7 +63,7 @@
 .kv-sec-card.sec-card:hover,
 .kv-sec-card.sec-card:focus-visible,
 .kv-sec-card.sec-card.is-linked-hover {
-  background: linear-gradient(165deg, rgba(20, 26, 42, .90), rgba(9, 12, 22, .94));
+  background: linear-gradient(165deg, rgba(24, 24, 27, .94), rgba(14, 14, 17, .97));
   border-color: color-mix(in srgb, var(--accent, #7dd3fc) 78%, #fff);
   box-shadow:
     0 24px 52px rgba(0, 0, 0, .70),
@@ -82,7 +82,7 @@
   height: calc(12px * var(--ui));
   min-width: 9px;
   min-height: 9px;
-  background: rgba(15, 20, 34, .94);
+  background: rgba(17, 17, 19, .96);
   border-left: 1.5px solid color-mix(
     in srgb,
     var(--accent, #7dd3fc) 34%,
@@ -102,7 +102,7 @@
 .kv-sec-card.sec-card:hover .card-beak,
 .kv-sec-card.sec-card:focus-visible .card-beak,
 .kv-sec-card.sec-card.is-linked-hover .card-beak {
-  background: rgba(15, 20, 34, .94);
+  background: rgba(17, 17, 19, .96);
   border-left-color: color-mix(in srgb, var(--accent, #7dd3fc) 82%, #fff);
   border-top-color: color-mix(in srgb, var(--accent, #7dd3fc) 82%, #fff);
 }

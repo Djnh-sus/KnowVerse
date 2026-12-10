@@ -1,4 +1,5 @@
 // src/features/editor/editor-helpers.js — Tiện ích dùng chung cho trình đăng bài & trình sửa bản nháp.
+import { getMe } from '../../app/session.js';
 import { getScope } from '../../app/scope.js';
 import { probeSchema05b, isMissingSchemaError } from '../../app/capabilities.js';
 import { filterLessonsForScope } from '../../app/lesson-filters.js';
@@ -69,9 +70,27 @@ export function buildLimitPillText(q) {
   return `${q.total_used ?? 0}/${q.total_limit ?? 30} bài · Hôm nay ${q.daily_used ?? 0}/${q.daily_limit ?? 10}`;
 }
 
-export async function fetchLessonChoices(sb, preSubjectId, preGradeId) {
+export async function fetchLessonChoices(sb, preSubjectId, preGradeId, { classId = null } = {}) {
   const has05b = await probeSchema05b(sb);
+  const me = getMe();
+  const curScope = getScope();
+  const targetClassId = classId || (curScope?.type === 'class' ? curScope.id : null);
+  const myClassIds = Array.from(
+    new Set(
+      [
+        targetClassId,
+        ...(Array.isArray(me?.classes) ? me.classes.map((c) => c?.class_id) : []),
+        ...(Array.isArray(me?.managedClasses) ? me.managedClasses.map((c) => c?.class_id) : []),
+      ].filter(Boolean)
+    )
+  );
+
   const gradesPromise = sb.from('grades').select('id, is_open');
+  const classSubsPromise =
+    has05b && myClassIds.length > 0
+      ? sb.from('class_subjects').select('class_id, subject_id').in('class_id', myClassIds)
+      : Promise.resolve({ data: null, error: null });
+
   let subRes;
   if (has05b) {
     subRes = await sb
@@ -89,14 +108,22 @@ export async function fetchLessonChoices(sb, preSubjectId, preGradeId) {
   } else {
     subRes = await sb.from('subjects').select('id, grade_id, name, slug, sort').order('grade_id').order('sort');
   }
-  const gradesRes = await gradesPromise;
+  const [gradesRes, classSubsRes] = await Promise.all([gradesPromise, classSubsPromise]);
   const openGrades =
     !gradesRes?.error && Array.isArray(gradesRes?.data) && gradesRes.data.length > 0
       ? new Set(gradesRes.data.filter((g) => g.is_open).map((g) => Number(g.id)))
       : null;
 
+  let classSubjectMap = null;
+  if (has05b && myClassIds.length > 0 && !classSubsRes?.error && Array.isArray(classSubsRes?.data)) {
+    classSubjectMap = new Map();
+    for (const r of classSubsRes.data) {
+      if (!classSubjectMap.has(r.subject_id)) classSubjectMap.set(r.subject_id, new Set());
+      classSubjectMap.get(r.subject_id).add(r.class_id);
+    }
+  }
+
   const subjects = subRes.data || [];
-  const curScope = getScope();
   const scopeSchoolId =
     curScope?.type === 'school'
       ? curScope.id
@@ -108,11 +135,22 @@ export async function fetchLessonChoices(sb, preSubjectId, preGradeId) {
   );
   const preSubRow = preSubjectId ? baseVisible.find((s) => s.id === preSubjectId) : null;
   const effectiveSchoolId = preSubRow ? (preSubRow.school_id || null) : scopeSchoolId;
-  const scopedSubs = baseVisible.filter((s) =>
+  let scopedSubs = baseVisible.filter((s) =>
     effectiveSchoolId ? s.school_id === effectiveSchoolId : !s.school_id
   );
-  const visibleSubs = scopedSubs.length ? scopedSubs : baseVisible;
-  if (!visibleSubs.length) return { subjects: [], lessonsBySubject: new Map(), defaultSub: null };
+  if (targetClassId && classSubjectMap && !preSubjectId) {
+    const classFiltered = scopedSubs.filter((s) => classSubjectMap.get(s.id)?.has(targetClassId));
+    scopedSubs = classFiltered;
+  }
+  const visibleSubs =
+    targetClassId && classSubjectMap && !preSubjectId
+      ? scopedSubs
+      : scopedSubs.length
+        ? scopedSubs
+        : baseVisible;
+  if (!visibleSubs.length) {
+    return { subjects: [], lessonsBySubject: new Map(), allLessonsBySubject: new Map(), defaultSub: null, classSubjectMap };
+  }
 
   const subIds = visibleSubs.map((s) => s.id);
   let lesRes = await sb
@@ -151,6 +189,7 @@ export async function fetchLessonChoices(sb, preSubjectId, preGradeId) {
     lessonsBySubject,
     allLessonsBySubject,
     defaultSub: defaultSub || visibleSubs[0],
+    classSubjectMap,
   };
 }
 

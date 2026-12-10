@@ -9,25 +9,25 @@
 }
 
 body.lite {
-  --bg: #05070d;
-  --lite-bg: #05070d;
+  --bg: #09090b;
+  --lite-bg: #09090b;
   --text: #f5f5f7;
-  --muted: #8b95a8;
-  --soft: #a9b4c7;
+  --muted: #a1a1aa;
+  --soft: #d4d4d8;
 
-  --accent: #dfe5eb;
-  --accent-rgb: 223, 229, 235;
-  --accent-dark: #1d5be0;
-  --accent-dark-rgb: 29, 91, 224;
-  --glow: rgba(223, 229, 235, 0.28);
-  --glow-dark: rgba(29, 91, 224, 0.28);
-  --btn-grad: linear-gradient(135deg, #dfe5eb, #cbd5e1);
-  --on-accent: #060913;
+  --accent: #f4f4f5;
+  --accent-rgb: 244, 244, 245;
+  --accent-dark: #a1a1aa;
+  --accent-dark-rgb: 161, 161, 170;
+  --glow: rgba(244, 244, 245, 0.22);
+  --glow-dark: rgba(161, 161, 170, 0.22);
+  --btn-grad: linear-gradient(135deg, #f4f4f5, #d4d4d8);
+  --on-accent: #09090b;
 
-  --card-bg-1: #161b2b;
-  --card-bg-2: #0b0e18;
-  --card-bg-1-hover: #1e253a;
-  --card-bg-2-hover: #101524;
+  --card-bg-1: #18181b;
+  --card-bg-2: #111113;
+  --card-bg-1-hover: #222226;
+  --card-bg-2-hover: #161619;
   --card-bd-1: rgba(255, 255, 255, 0.26);
   --card-bd-2: rgba(255, 255, 255, 0.12);
   --card-bd-1-hover: rgba(255, 255, 255, 0.50);
@@ -35,7 +35,7 @@ body.lite {
   --card-rim-top: rgba(255, 255, 255, 0.18);
   --card-border: rgba(255, 255, 255, 0.26);
   --card-spot: rgba(255, 255, 255, 0.08);
-  --card-icon-bg: radial-gradient(circle at 38% 28%, rgba(255, 255, 255, 0.18) 0%, #0b0e18 100%);
+  --card-icon-bg: radial-gradient(circle at 38% 28%, rgba(255, 255, 255, 0.18) 0%, #111113 100%);
   --card-icon-border: rgba(255, 255, 255, 0.32);
   --card-arrow-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.06) 100%);
   --card-arrow-border: rgba(255, 255, 255, 0.28);
@@ -55,7 +55,7 @@ body.lite {
   min-height: 100dvh;
   margin: 0;
   padding: 0;
-  background: #05070d;
+  background: #09090b;
   color: var(--text);
   font: 100%/1.5 var(--font);
   -webkit-font-smoothing: antialiased;
@@ -71,7 +71,7 @@ html.lite-root {
   min-height: 100%;
   margin: 0;
   padding: 0;
-  background: #05070d;
+  background: #09090b;
   color: #f5f5f7;
   overflow-x: clip;
   overflow-y: auto;
@@ -85,19 +85,19 @@ body.lite::-webkit-scrollbar {
 }
 
 body.lite[data-theme="home"] {
-  --bg: #05070d;
-  --lite-bg: #05070d;
-  --accent: #dfe5eb;
-  --accent-rgb: 223, 229, 235;
-  --accent-dark: #1d5be0;
-  --accent-dark-rgb: 29, 91, 224;
-  --soft: #a9b4c7;
-  --btn-grad: linear-gradient(135deg, #dfe5eb, #cbd5e1);
-  --on-accent: #060913;
-  --card-bg-1: #161b2b;
-  --card-bg-2: #0b0e18;
-  --card-bg-1-hover: #1e253a;
-  --card-bg-2-hover: #101524;
+  --bg: #09090b;
+  --lite-bg: #09090b;
+  --accent: #f4f4f5;
+  --accent-rgb: 244, 244, 245;
+  --accent-dark: #a1a1aa;
+  --accent-dark-rgb: 161, 161, 170;
+  --soft: #d4d4d8;
+  --btn-grad: linear-gradient(135deg, #f4f4f5, #d4d4d8);
+  --on-accent: #09090b;
+  --card-bg-1: #18181b;
+  --card-bg-2: #111113;
+  --card-bg-1-hover: #222226;
+  --card-bg-2-hover: #161619;
   --card-bd-1: rgba(255, 255, 255, 0.26);
   --card-bd-2: rgba(255, 255, 255, 0.12);
   --card-bd-1-hover: rgba(255, 255, 255, 0.50);

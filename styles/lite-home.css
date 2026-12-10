@@ -21,6 +21,7 @@
 }
 
 .lite-home-banner {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -31,6 +32,8 @@
 }
 
 .lite-home-title {
+  position: relative;
+  z-index: 1;
   margin: 0;
   font-size: clamp(2.75rem, 5.6vw, 4rem);
   font-weight: 840;
@@ -38,13 +41,34 @@
   line-height: 1;
   color: #ffffff;
   font-optical-sizing: auto;
+  text-shadow: 0 0 26px rgba(255, 255, 255, 0.22);
+}
+
+.lite-home-title::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 145%;
+  height: 230%;
+  border-radius: 999px;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.045) 44%,
+    transparent 72%
+  );
+  filter: blur(22px);
+  pointer-events: none;
+  z-index: -1;
 }
 
 .lite-home-info {
   margin: 2px 0 0;
   font-size: 0.96875rem;
   font-weight: 500;
-  color: #b8c4d9;
+  color: #a1a1aa;
   letter-spacing: 0.005em;
 }
 

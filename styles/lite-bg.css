@@ -15,8 +15,7 @@
   z-index: 0;
   pointer-events: none;
   overflow: hidden;
-  background:
-    radial-gradient(ellipse 88% 64% at 50% 0%, #0b1020 0%, #060912 52%, #04060c 100%);
+  background: #09090b;
 }
 
 /* Bầu trời sao mờ phía sau khi đang mở môn (Trang chủ đã có lớp sao riêng cuộn theo KnowVerse) */

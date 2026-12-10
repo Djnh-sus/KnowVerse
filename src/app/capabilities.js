@@ -6,6 +6,7 @@ const flags = {
   ext06Favorites: null,  // toggle_favorite / my_favorites
   ext06ClassInvite: null,// join_class_by_code / request_join_class
   ext06ViewHistory: null,// my_view_history
+  ext06ClassSubjects: null, // class_subjects + set_subject_classes / set_class_subjects
 };
 
 export function isMissingSchemaError(err) {

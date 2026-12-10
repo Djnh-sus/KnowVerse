@@ -165,8 +165,8 @@
 }
 
 .kv-app-select option {
-  background: #0e121c;
-  color: #eef1f6;
+  background: #111113;
+  color: #f4f4f5;
 }
 
 .kv-app-input:focus,
@@ -405,10 +405,16 @@ h4 + .kv-app-state.is-empty {
 }
 
 @media (max-width: 900px) {
-  .kv-compact-row.is-multi-action {
+  .kv-compact-row.is-multi-action,
+  .kv-compact-row:has(> .kv-cselect) {
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
+  }
+  .kv-compact-row:has(> .kv-cselect) > .kv-cselect {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
   }
   .kv-compact-row.is-multi-action > .kv-pill-row:last-child {
     width: 100%;
