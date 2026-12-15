@@ -114,6 +114,10 @@
     if (global.location.hash === targetHash) {
       syncRoute(true);
     } else {
+      const switchingSubject = st().state.subject !== subjectName && (!subjectName || targetHash !== '#/');
+      if (switchingSubject && !global.KV_NAV_STACK?.isHashSuppressed?.()) {
+        global.LiteMotionFX?.stopPageLenis?.();
+      }
       global.location.hash = targetHash;
     }
   }
@@ -191,6 +195,7 @@
     state.subject = nextSubject;
     state.section = nextSection;
     document.body.classList.toggle('in-subject', Boolean(nextSubject));
+    global.KV_SHELL?.refreshDockVisibility?.();
 
     // 2. Trang chủ -> Môn học (biến hình đặc liên tục GPU)
     if (!prevSubject && nextSubject) {
@@ -431,7 +436,14 @@
     });
 
     document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (
+        global.KV_NAV_STACK?.hasActive?.() ||
+        document.body.classList.contains('kv-shell-open') ||
+        document.body.classList.contains('kv-modal-open')
+      ) {
+        return;
+      }
       if (global.LiteDetail.isOpen() && !global.LiteDetail.isClosing() && st().state.subject) {
         navigate(st().state.subject, null);
         return;
@@ -441,7 +453,7 @@
     });
 
     global.addEventListener('hashchange', () => {
-      if (global.KV_ROUTER?.isContentRoutePopping?.()) return;
+      if (global.KV_ROUTER?.isContentRoutePopping?.() || global.KV_NAV_STACK?.isHashSuppressed?.()) return;
       syncRoute(true);
     });
 
@@ -489,6 +501,13 @@
   }
 
   function init() {
+    if (global.history && 'scrollRestoration' in global.history) {
+      try {
+        global.history.scrollRestoration = 'manual';
+      } catch (_) {
+        /* Bỏ qua nếu trình duyệt chặn scrollRestoration */
+      }
+    }
     global.LiteTheme.init();
     global.LiteHeader.init({
       onNavigate: navigate,

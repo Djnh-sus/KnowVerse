@@ -174,12 +174,12 @@ async function buildMockDocxArrayBuffer() {
   assert.ok(extracted && extracted.length > 50, 'Phải trích xuất được văn bản từ .docx');
   const res = scanRawQuizDeterministically(extracted);
   assert.equal(res.questions.length, 5, `Phải tách 5 câu từ .docx, thực tế: ${res.questions.length}`);
-  assert.equal(res.questions[0].answer.index, 1, 'Câu 1: chỉ in đậm chữ B. -> phải ra B (index 1)');
+  assert.equal(res.questions[0].answer.index, null, 'Câu 1: chỉ in đậm chữ B. không còn được suy đoán -> phải để null');
   assert.equal(res.questions[1].answer.index, 2, 'Câu 2: 4 nhãn đều đậm nhưng chỉ C. gạch chân -> phải ra C (index 2)');
   assert.equal(res.questions[2].answer.index, 3, 'Câu 3: phương án ngang 1 dòng, chữ D. tô đỏ -> phải ra D (index 3)');
   assert.equal(res.questions[3].answer.index, 0, 'Câu 4: highlight vàng phương án A -> phải ra A (index 0)');
   assert.equal(res.questions[4].answer.index, 3, 'Câu 5: có dòng Đáp án: D -> ưu tiên D (index 3) hơn in đậm A');
-  console.log('PASS [2/6] .docx XML clue reader (chỉ đậm nhãn / gạch chân / đỏ ngang dòng / highlight / ưu tiên đáp án tường minh)');
+  console.log('PASS [2/6] .docx XML clue reader (bỏ in đậm thuần / giữ gạch chân / đỏ ngang dòng / highlight / đáp án tường minh)');
 }
 
 // ==================== CA 3: TEXT / MARKDOWN / HTML IN ĐẬM HOẶC GẠCH CHÂN CHỈ Ở NHÃN ====================
@@ -206,14 +206,24 @@ B. Nhiễu
 **C.** Nhãn đậm
 D. Nhiễu
 Đáp án: A
+Câu 5: Đánh dấu * trước phương án đúng?
+A. Sai 1
+*B. Đúng nhờ dấu sao
+C. Sai 3
+D. Sai 4
+
+Câu 6: Đánh dấu gạch chân ++ trước nhãn?
+A. 1   B. 2   ++C.++ 3   D. 4
 `;
   const res = scanRawQuizDeterministically(mdQuiz);
-  assert.equal(res.questions.length, 4);
-  assert.equal(res.questions[0].answer.index, 1, 'MD Câu 1: chỉ **B.** -> B');
+  assert.equal(res.questions.length, 6);
+  assert.equal(res.questions[0].answer.index, null, 'MD Câu 1: chỉ **B.** không được suy đoán -> null');
   assert.equal(res.questions[1].answer.index, 2, 'MD Câu 2: <u>C.</u> ngang dòng -> C');
-  assert.equal(res.questions[2].answer.index, 3, 'MD Câu 3: 4 nhãn đậm nhưng D đậm full -> D');
+  assert.equal(res.questions[2].answer.index, null, 'MD Câu 3: chỉ in đậm toàn bộ không được suy đoán -> null');
   assert.equal(res.questions[3].answer.index, 0, 'MD Câu 4: có Đáp án: A -> ưu tiên A');
-  console.log('PASS [3/6] Text/Markdown/HTML suy đoán in đậm/gạch chân chỉ ở nhãn A/B/C/D khi không có đáp án');
+  assert.equal(res.questions[4].answer.index, 1, 'MD Câu 5: dấu * trước B -> B');
+  assert.equal(res.questions[5].answer.index, 2, 'MD Câu 6: gạch chân ++C.++ -> C');
+  console.log('PASS [3/6] Text/Markdown/HTML: bỏ in đậm thuần, giữ gạch chân <u>/++ và dấu * / Đáp án tường minh');
 }
 
 // ==================== CA 4: CHIA LÔ THEO CÂU + SKELETON + GIẢI MÃ COMPACT_QUESTIONS 42 CÂU ====================
@@ -229,7 +239,7 @@ D. Nhiễu
   const skelLines = buildSkeletonTextForScan(scanSplit.chunks[0]).split('\n');
   assert.equal(skelLines.length, origLines.length, 'Skeleton không được làm lệch số thứ tự dòng');
 
-  // Test giải mã compact_questions với dòng ngang + đáp án bảng
+  // Test giải mã compact_questions với gating nghiêm ngặt (chặn đáp án AI bịa khi đề không có bằng chứng)
   const miniLines = [
     'Câu 1: Đạo hàm của x^2 là?',
     'A. x   **B.** 2x   C. 2   D. x^2',
@@ -239,6 +249,8 @@ D. Nhiễu
     'c) Đỉnh O',
     'd) GTNN = 1',
     'Câu 3: Tính 2 + 3 =',
+    'Câu 4: Tính 4 + 5 =',
+    'Đáp án: 9',
   ];
   const mapped = applyScanMarkersToQuiz(
     [
@@ -246,17 +258,19 @@ D. Nhiễu
         lines: miniLines,
         result: {
           title: 'Mini Compact',
-          compact_questions: ['mcq|1-1|2||', 'tf|3-3|4,5,6,7|TFTF|', 'short|8-8||5|'],
-          answer_key: [],
+          compact_questions: ['mcq|1-1|2|B|', 'tf|3-3|4,5,6,7|TFTF|', 'short|8-8||5|', 'short|9-9||9|'],
+          answer_key: ['1:B'],
         },
       },
-    ]
+    ],
+    { hasExplicitKeyHeading: false }
   );
-  assert.equal(mapped.questions.length, 3);
-  assert.equal(mapped.questions[0].answer.index, 1, 'Compact phải tự nhận **B.** trên dòng ngang dù AI để trống đáp án');
-  assert.deepEqual(mapped.questions[1].answer.values, [true, false, true, false]);
-  assert.deepEqual(mapped.questions[2].answer.accepted, ['5']);
-  console.log(`PASS [4/6] chunkQuizByQuestions (scan=${scanSplit.chunks.length} lô, format=${formatSplit.chunks.length} lô) + skeleton + compact_questions`);
+  assert.equal(mapped.questions.length, 4);
+  assert.equal(mapped.questions[0].answer.index, null, 'Compact phải chặn **B.** và answer_key khi không có tiêu đề bảng đáp án');
+  assert.deepEqual(mapped.questions[1].answer.values, [null, null, null, null], 'Compact phải chặn TF AI tự điền khi đề không có đáp án');
+  assert.deepEqual(mapped.questions[2].answer.accepted.filter(Boolean), [], 'Compact phải chặn đáp án ngắn AI tự điền khi đề trống');
+  assert.deepEqual(mapped.questions[3].answer.accepted, ['9'], 'Compact phải giữ đáp án ngắn khi có dòng Đáp án: 9 tường minh');
+  console.log(`PASS [4/6] chunkQuizByQuestions (scan=${scanSplit.chunks.length} phần, format=${formatSplit.chunks.length} phần) + skeleton + compact_questions gating`);
 }
 
 // ==================== CA 5: FLAT MARKDOWN AI-MAPPER + JSON NGOÀI LẪN HTML ====================
@@ -301,8 +315,8 @@ if (process.argv.includes('--live')) {
 
   globalThis.fetch = async (url, init) => {
     const u = String(url);
-    if (u.includes('/rpc/take_ai_quota')) {
-      return new Response(JSON.stringify({ used: 1, limit: 9999, unlimited: true }), { status: 200 });
+    if (u.includes('/rpc/take_ai_quota') || u.includes('/rpc/take_subject_visuals_quota')) {
+      return new Response(JSON.stringify({ used: 1, limit: 9999, unlimited: true, user_id: 'live-test-user' }), { status: 200 });
     }
     if (u.includes('/rpc/refund_ai_quota')) return new Response('{}', { status: 200 });
     return realFetch(url, init);
@@ -346,7 +360,11 @@ if (process.argv.includes('--live')) {
   assert.equal(scanOut.status, 200, `LIVE scan 42 câu lỗi HTTP ${scanOut.status}: ${JSON.stringify(scanOut.body)}`);
   const scanMapped = applyScanMarkersToQuiz(
     [{ lines: scanSplit.chunks[0].split('\n'), result: scanOut.body.result }],
-    { externalAnswerKey: scanSplit.externalAnswerKey, externalExplainKey: scanSplit.externalExplainKey }
+    {
+      externalAnswerKey: scanSplit.externalAnswerKey,
+      externalExplainKey: scanSplit.externalExplainKey,
+      hasExplicitKeyHeading: scanSplit.hasExplicitKeyHeading,
+    }
   );
   assert.ok(scanMapped.questions.length >= 40, `LIVE scan 42 câu tách được quá ít: ${scanMapped.questions.length}`);
   console.log(
@@ -378,10 +396,63 @@ if (process.argv.includes('--live')) {
   const fmtMapped = aiQuizResultsToQuestions(fmtResults, {
     externalAnswerKey: fmtSplit.externalAnswerKey,
     externalExplainKey: fmtSplit.externalExplainKey,
+    sourceUnitsByKey: fmtSplit.sourceUnitsByKey,
   });
   assert.ok(fmtMapped.questions.length >= 40, `LIVE format 42 câu tách được quá ít: ${fmtMapped.questions.length}`);
   console.log(
-    `PASS [6b/6] LIVE Quét sâu 42 câu (${fmtSplit.chunks.length} lô tuần tự Markdown+$LaTeX$): HTTP 200 trong ${fmtMs}ms, tách ${fmtMapped.questions.length}/42 câu, thiếu ĐA=${fmtMapped.unknownAnswerCount}`
+    `PASS [6b/6] LIVE Quét sâu 42 câu (${fmtSplit.chunks.length} phần tuần tự Markdown+$LaTeX$): HTTP 200 trong ${fmtMs}ms, tách ${fmtMapped.questions.length}/42 câu, thiếu ĐA=${fmtMapped.unknownAnswerCount}`
+  );
+
+  // 6c. Live kiểm tra file KHÔNG đáp án (docs/fixtures/quiz-no-answers.txt): 0 đáp án bị bịa ở cả scan và format
+  const countAnswered = (qs) =>
+    qs.filter((q) => {
+      if (q.qtype === 'mcq') return Number.isInteger(q.answer?.index);
+      if (q.qtype === 'tf') return Array.isArray(q.answer?.values) && q.answer.values.some((v) => typeof v === 'boolean');
+      return Array.isArray(q.answer?.accepted) && q.answer.accepted.some((x) => String(x || '').trim().length > 0);
+    }).length;
+
+  const noAnsFixture = fs.readFileSync(path.resolve('docs/fixtures/quiz-no-answers.txt'), 'utf8');
+  const noAnsScanSplit = chunkQuizByQuestions(noAnsFixture, { mode: 'scan' });
+  const noAnsScanOut = await invoke({
+    kind: 'quiz',
+    mode: 'scan',
+    text: buildSkeletonTextForScan(noAnsScanSplit.chunks[0]),
+    context: { subject: 'Toán', grade: 12 },
+  });
+  assert.equal(noAnsScanOut.status, 200, `LIVE no-answer scan lỗi HTTP ${noAnsScanOut.status}: ${JSON.stringify(noAnsScanOut.body)}`);
+  const noAnsScanMapped = applyScanMarkersToQuiz(
+    [{ lines: noAnsScanSplit.chunks[0].split('\n'), result: noAnsScanOut.body.result }],
+    {
+      externalAnswerKey: noAnsScanSplit.externalAnswerKey,
+      externalExplainKey: noAnsScanSplit.externalExplainKey,
+      hasExplicitKeyHeading: noAnsScanSplit.hasExplicitKeyHeading,
+    }
+  );
+  assert.equal(countAnswered(noAnsScanMapped.questions), 0, 'LIVE scan không được bịa đáp án trên quiz-no-answers.txt');
+
+  const noAnsFmtSplit = chunkQuizByQuestions(noAnsFixture, { mode: 'format' });
+  const noAnsFmtResults = [];
+  for (let idx = 0; idx < noAnsFmtSplit.chunks.length; idx += 1) {
+    if (idx > 0) await new Promise((r) => setTimeout(r, 250));
+    const out = await invoke({
+      kind: 'quiz',
+      mode: 'format',
+      text: noAnsFmtSplit.chunks[idx],
+      part: { index: idx + 1, total: noAnsFmtSplit.chunks.length },
+      context: { subject: 'Toán', grade: 12 },
+    });
+    assert.equal(out.status, 200, `LIVE no-answer format phần ${idx + 1} lỗi HTTP ${out.status}`);
+    noAnsFmtResults.push(out.body.result);
+  }
+  const noAnsFmtMapped = aiQuizResultsToQuestions(noAnsFmtResults, {
+    externalAnswerKey: noAnsFmtSplit.externalAnswerKey,
+    externalExplainKey: noAnsFmtSplit.externalExplainKey,
+    sourceUnitsByKey: noAnsFmtSplit.sourceUnitsByKey,
+  });
+  assert.equal(countAnswered(noAnsFmtMapped.questions), 0, 'LIVE format không được bịa đáp án trên quiz-no-answers.txt');
+  assert.equal('user_id' in (scanOut.body.quota || {}), false, 'Response quota không được lộ user_id');
+  console.log(
+    `PASS [6c/6] LIVE quiz-no-answers.txt: 0 đáp án bị bịa (scan=${noAnsScanMapped.questions.length} câu, format=${noAnsFmtMapped.questions.length} câu)`
   );
 } else {
   console.log('SKIP [6/6] Chạy với cờ --live để test đề 42 câu thật lên Gemini API.');

@@ -116,9 +116,20 @@
     function open() {
       footEl.hidden = !viewTransformed;
       core.open(triggerBtn, { autoFocus: true });
+      global.KV_NAV_STACK?.push?.({
+        id: 'kv-3d-subject-finder',
+        priority: 30,
+        trackHistory: false,
+        isOpen: () => Boolean(core.isOpen),
+        onBack: () => {
+          if (core.isScopeOpen) core.setScopeOpen(false);
+          else close();
+        },
+      });
     }
 
     function close(immediate = false) {
+      global.KV_NAV_STACK?.remove?.('kv-3d-subject-finder');
       core.close(triggerBtn, immediate);
     }
 
@@ -148,7 +159,7 @@
     document.addEventListener(
       'keydown',
       (e) => {
-        if (e.key === 'Escape' && core.isOpen) {
+        if (e.key === 'Escape' && core.isOpen && !global.KV_NAV_STACK?.hasActive?.()) {
           e.preventDefault();
           e.stopImmediatePropagation();
           if (core.isScopeOpen) core.setScopeOpen(false);

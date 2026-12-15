@@ -3,6 +3,7 @@ import { isMissingSchemaError } from '../../app/capabilities.js';
 import { translateError } from '../../app/errors.js';
 import { openContributionReader, openPublicProfileCard } from '../content/reader-view.js';
 import { openQuizRunner } from '../content/quiz-runner.js';
+import { callWithPasswordConfirm } from '../editor/confirm-action.js';
 import { resolveSubjectSwatch } from '../admin/subject-style-picker.js';
 import { createSubjectGradePicker } from '../../ui/select.js';
 import { createMiniAvatar } from '../../ui/list-rows.js';
@@ -133,9 +134,12 @@ function buildSchoolPostRow(c, { sb, subNameMap, onReload }) {
               confirmText: 'Xóa',
               danger: true,
               onConfirm: async () => {
-                const { error: dErr } = await sb.rpc('delete_contribution', { p_contribution: c.id });
-                if (dErr) {
-                  showToast(translateError(dErr));
+                const res = await callWithPasswordConfirm(() =>
+                  sb.rpc('delete_contribution', { p_contribution: c.id })
+                );
+                if (res?.cancelled) return false;
+                if (res?.error) {
+                  showToast(translateError(res.error));
                   return false;
                 }
                 showToast('Đã xóa bài.');

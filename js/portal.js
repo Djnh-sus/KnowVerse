@@ -501,8 +501,25 @@
     `;
   }
 
+  const PORTAL_NAV_MODAL_IDS = new Set(['accountOverlay', 'settingsOverlay', 'modeSwitchOverlay']);
+
   function animateModalOpen(overlay, options = {}) {
     if (!overlay) return;
+    if (PORTAL_NAV_MODAL_IDS.has(overlay.id)) {
+      window.KV_NAV_STACK?.push?.({
+        id: `kv-portal-${overlay.id}`,
+        priority: 20,
+        trackHistory: true,
+        isOpen: () => Boolean(overlay && !overlay.hidden && !overlay._closing),
+        onBack: () => {
+          if (overlay.id === 'modeSwitchOverlay') {
+            openSettingsModal({ expandDisplay: true });
+            return;
+          }
+          closePortalModal(overlay);
+        },
+      });
+    }
     const keepBackdrop = !!(options && options.keepBackdrop);
     overlay._closing = false;
     overlay.style.pointerEvents = '';
@@ -538,17 +555,45 @@
     }
   }
 
+  let portalSavedLiteScrollY = null;
+
   function syncModalBodyState() {
-    const hasOpen = ['#accountOverlay', '#settingsOverlay', '#modeSwitchOverlay'].some((sel) => {
+    const hasPortalOpen = ['#accountOverlay', '#settingsOverlay', '#modeSwitchOverlay'].some((sel) => {
       const el = $(sel);
       return el && !el.hidden && !el._closing;
     });
+    const hasAppOpen = Boolean(document.querySelector('.kv-app-overlay:not([hidden])'));
+    const hasOpen = hasPortalOpen || hasAppOpen;
+    const wasOpen = document.body.classList.contains('kv-modal-open');
+    const isLiteHost = document.body.classList.contains('lite') && !document.body.classList.contains('kv-shell-open');
+
+    if (hasOpen && !wasOpen && isLiteHost) {
+      portalSavedLiteScrollY = Math.max(0, window.scrollY || 0);
+      window.LiteMotionFX?.stopPageLenis?.();
+    }
+
     document.body.classList.toggle('kv-modal-open', hasOpen);
-    window.KnowVerse3D?.setOverlayOpen?.(hasOpen);
+    window.KnowVerse3D?.setOverlayOpen?.(hasOpen || document.body.classList.contains('kv-shell-open'));
+
+    if (!hasOpen && wasOpen && isLiteHost && !document.body.classList.contains('scroll-locked')) {
+      const restoreY = typeof portalSavedLiteScrollY === 'number' ? portalSavedLiteScrollY : null;
+      portalSavedLiteScrollY = null;
+      if (restoreY !== null && Math.abs((window.scrollY || 0) - restoreY) > 1) {
+        if (window.LiteMotionFX?.scrollPageInstant) {
+          window.LiteMotionFX.scrollPageInstant(restoreY);
+        } else {
+          window.scrollTo({ top: restoreY, left: 0, behavior: 'instant' });
+        }
+      }
+      window.LiteMotionFX?.startPageLenis?.();
+    }
   }
 
   function closePortalModal(overlay, options = {}) {
     if (!overlay || overlay.hidden) return;
+    if (PORTAL_NAV_MODAL_IDS.has(overlay.id)) {
+      window.KV_NAV_STACK?.remove?.(`kv-portal-${overlay.id}`);
+    }
     const immediate = !!(options && options.immediate);
     const handoffOut = !!(options && options.handoffOut);
     const panel = overlay.querySelector('.kv-modal-panel');
@@ -1355,6 +1400,19 @@
                 <div id="kvNotifGroupBody" class="kv-setting-group-body">
                   <div class="kv-setting-subrow">
                     <div class="kv-setting-submeta">
+                      <h4 class="kv-setting-subname">Thông báo trên thiết bị</h4>
+                      <p class="kv-setting-desc" data-push-device-desc="1">Nhận tin bài tập và kết quả duyệt ngay khi không mở trang.</p>
+                    </div>
+                    <div class="kv-setting-right kv-pill-row">
+                      <button type="button" class="kv-row-btn is-secondary" data-push-test-btn="1" hidden>Gửi thử</button>
+                      <button type="button" class="kv-switch" role="switch" aria-checked="false" aria-label="Bật thông báo trên thiết bị này" data-push-device-switch="1">
+                        <span class="kv-switch-knob" aria-hidden="true"></span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="kv-setting-subrow">
+                    <div class="kv-setting-submeta">
                       <h4 class="kv-setting-subname">Kết quả duyệt bài</h4>
                       <p class="kv-setting-desc">Nhận thông báo khi bài đóng góp có kết quả duyệt</p>
                     </div>
@@ -1498,6 +1556,22 @@
         }
       });
     });
+
+    const pushSwitch = overlay.querySelector('[data-push-device-switch]');
+    if (pushSwitch) {
+      pushSwitch.addEventListener('click', () => {
+        const nextVal = pushSwitch.getAttribute('aria-checked') !== 'true';
+        pushSwitch.setAttribute('aria-checked', String(nextVal));
+        window.KV_SETTINGS?.toggleDevicePush?.(nextVal, overlay);
+      });
+    }
+
+    const pushTestBtn = overlay.querySelector('[data-push-test-btn]');
+    if (pushTestBtn) {
+      pushTestBtn.addEventListener('click', () => {
+        window.KV_SETTINGS?.sendTestPush?.(pushTestBtn);
+      });
+    }
 
     overlay.querySelectorAll('[data-setting-action]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1665,6 +1739,7 @@
   function closeAccountMenu(immediate = false) {
     const menu = $('#menu');
     const avatar = $('#avatar');
+    window.KV_NAV_STACK?.remove?.('kv-portal-menu');
     if (!menu || menu.hidden) return;
     if (avatar) avatar.setAttribute('aria-expanded', 'false');
 
@@ -1705,6 +1780,13 @@
     menu.style.pointerEvents = '';
     menu.hidden = false;
     avatar.setAttribute('aria-expanded', 'true');
+    window.KV_NAV_STACK?.push?.({
+      id: 'kv-portal-menu',
+      priority: 25,
+      trackHistory: false,
+      isOpen: () => Boolean(menu && !menu.hidden && !menu._closing),
+      onBack: () => closeAccountMenu(),
+    });
 
     if (!window.gsap) return;
     window.gsap.killTweensOf(menu);
@@ -1777,6 +1859,7 @@
       'keydown',
       (e) => {
         if (e.key !== 'Escape') return;
+        if (window.KV_NAV_STACK?.hasActive?.()) return;
         if (closeAnyInfoModal()) {
           e.preventDefault();
           e.stopImmediatePropagation();

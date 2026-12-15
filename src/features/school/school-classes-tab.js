@@ -2,6 +2,7 @@
 import { isMissingSchemaError } from '../../app/capabilities.js';
 import { refreshSession } from '../../app/session.js';
 import { translateError } from '../../app/errors.js';
+import { triggerPushOutbox } from '../../app/push-client.js';
 import { invalidateDataCache, loadForCurrentState } from '../../app/study-data-adapter.js';
 import { openPublicProfileCard } from '../content/reader-view.js';
 import { resolveSubjectSwatch } from '../admin/subject-style-picker.js';
@@ -38,7 +39,6 @@ function buildCreateClassDrawer(sb, activeSchoolId, teachers, allSubjects, clean
       .map((s) => ({
         value: s.id,
         label: s.full_name || s.name,
-        sub: s.full_name && s.full_name !== s.name ? `3D: ${s.name}` : '',
         swatch: resolveSubjectSwatch(s),
       }));
 
@@ -346,6 +346,7 @@ function appendActiveClassRosterControls(detailHost, {
         const { error } = await sb.rpc('class_handle_join_request', { p_request: rid, p_approve: approve });
         if (error) showToast(translateError(error));
         else {
+          triggerPushOutbox();
           showToast(approve ? 'Đã duyệt vào lớp.' : 'Đã từ chối.');
           onReloadDetail();
         }

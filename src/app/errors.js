@@ -9,7 +9,7 @@ export const ERROR_MESSAGES = Object.freeze({
   confirmation_required: 'Hãy nhập lại mật khẩu để tiếp tục.',
   quota_total_reached: 'Bạn đã đạt số bài tối đa. Xóa bớt bài cũ để đăng thêm.',
   quota_pending_reached: 'Bạn đang có quá nhiều bài chờ duyệt. Đợi duyệt xong rồi gửi tiếp.',
-  quota_daily_reached: 'Bạn đã đạt giới hạn gửi bài trong ngày. Vui lòng thử lại vào ngày mai.',
+  quota_daily_reached: 'Bạn đã đạt giới hạn gửi bài trong ngày. Thử lại vào ngày mai.',
   quota_feedback_reached: 'Hôm nay bạn đã gửi đủ phản hồi.',
   quota_ai_reached: 'Hôm nay bạn đã dùng hết lượt chuyển nội dung bằng AI.',
   lesson_not_available: 'Bài học này hiện chưa nhận nội dung.',
@@ -24,13 +24,13 @@ export const ERROR_MESSAGES = Object.freeze({
   contribution_inactive: 'Bài này đã bị ẩn hoặc xóa.',
   open_revision_exists: 'Bài này đang có một bản chưa hoàn tất.',
   nothing_published: 'Bài này chưa có bản đã duyệt để chỉnh sửa.',
-  bad_validation: 'Dữ liệu bài không hợp lệ. Vui lòng kiểm tra lại.',
-  bad_questions: 'Dữ liệu bài không hợp lệ. Vui lòng kiểm tra lại.',
-  bad_answers: 'Dữ liệu bài không hợp lệ. Vui lòng kiểm tra lại.',
-  unknown_question: 'Dữ liệu bài không hợp lệ. Vui lòng kiểm tra lại.',
+  bad_validation: 'Dữ liệu bài chưa hợp lệ. Hãy kiểm tra lại.',
+  bad_questions: 'Dữ liệu bài chưa hợp lệ. Hãy kiểm tra lại.',
+  bad_answers: 'Dữ liệu bài chưa hợp lệ. Hãy kiểm tra lại.',
+  unknown_question: 'Dữ liệu bài chưa hợp lệ. Hãy kiểm tra lại.',
   too_many_questions: 'Tối đa 200 câu hỏi cho một bộ đề.',
   questions_not_allowed: 'Loại nội dung này không có câu hỏi.',
-  artifact_too_large: 'File HTML quá lớn (tối đa 200.000 ký tự).',
+  artifact_too_large: 'Tệp HTML quá lớn (tối đa 200.000 ký tự).',
   bad_stars: 'Không thể chấm sao bài này.',
   not_rateable: 'Không thể chấm sao bài này.',
   not_a_teacher: 'Người này chưa được cấp quyền giáo viên hoặc không thuộc trường.',
@@ -42,7 +42,7 @@ export const ERROR_MESSAGES = Object.freeze({
   user_not_found: 'Không có tài khoản với email này.',
   user_banned: 'Tài khoản này đang bị khóa.',
   user_has_roles: 'Người này còn giữ vai trò trong trường. Hãy gỡ vai trò trước.',
-  self_has_school_roles: 'Bạn đang giữ vai trò quản lý hoặc giáo viên trong trường. Vui lòng nhờ quản lý trường hoặc quản trị viên gỡ quyền trước khi rời trường.',
+  self_has_school_roles: 'Bạn đang giữ vai trò quản lý hoặc giáo viên trong trường. Hãy nhờ quản lý trường hoặc quản trị viên gỡ quyền trước khi rời trường.',
   no_pending_request: 'Không còn yêu cầu nào đang chờ duyệt.',
   class_archived: 'Lớp này đã lưu trữ.',
   class_name_taken: 'Tên hoặc mã này đã được dùng.',
@@ -75,20 +75,24 @@ export const ERROR_MESSAGES = Object.freeze({
   // Mã lỗi Edge Function confirm-action, delete-account & Vercel Function /api/convert
   password_not_set: 'Bạn chưa đặt mật khẩu. Hãy đặt mật khẩu trước.',
   auth_unavailable: 'Dịch vụ xác thực đang tạm bận. Hãy thử lại sau vài giây.',
-  delete_failed: 'Chưa thể xóa tài khoản lúc này. Vui lòng thử lại.',
+  delete_failed: 'Chưa thể xóa tài khoản lúc này. Hãy thử lại.',
   wrong_password: 'Mật khẩu không đúng.',
   locked: 'Bạn nhập sai quá nhiều lần. Thử lại sau 15 phút.',
   bad_request: 'Yêu cầu chưa hợp lệ, hãy kiểm tra lại nội dung.',
-  unauthorized: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+  unauthorized: 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.',
   too_large: 'Nội dung gửi lên vượt quá giới hạn cho phép.',
-  ai_failed: 'Không thể chuyển đổi nội dung bằng AI. Vui lòng thử lại hoặc soạn thủ công.',
-  ai_overloaded: 'Dịch vụ AI đang quá tải. Vui lòng thử lại sau giây lát.',
-  timeout: 'Xử lý quá lâu, vui lòng thử lại với đoạn ngắn hơn.',
-  server_misconfigured: 'Hệ thống chưa được cấu hình đầy đủ. Vui lòng báo cho quản trị viên.',
+  ai_failed: 'Không thể chuyển đổi nội dung bằng AI. Hãy thử lại hoặc soạn thủ công.',
+  ai_network_error: 'Không kết nối được tới máy chủ xử lý AI. Kiểm tra mạng rồi thử lại sau.',
+  ai_overloaded: 'Dịch vụ AI đang quá tải. Thử lại sau giây lát.',
+  timeout: 'Xử lý quá lâu, thử lại với đoạn ngắn hơn.',
+  server_misconfigured: 'Máy chủ chưa được cấu hình đầy đủ. Hãy báo cho quản trị viên.',
   token_invalid: 'Liên kết duyệt bài không hợp lệ hoặc đã bị thay đổi.',
   token_used: 'Liên kết duyệt bài này đã được sử dụng trước đó.',
-  token_expired: 'Liên kết duyệt bài đã hết hạn (quá 7 ngày). Vui lòng mở mục Quản lý để xử lý.',
+  token_expired: 'Liên kết duyệt bài đã hết hạn (quá 7 ngày). Mở mục Quản lý để xử lý.',
   already_reviewed: 'Bài đóng góp này đã được xử lý trước đó.',
+  assignment_expired: 'Bài tập này đã hết hạn nộp.',
+  max_attempts_reached: 'Bạn đã dùng hết số lượt làm bài cho phép.',
+  reminder_cooldown: 'Bạn vừa gửi nhắc nhở gần đây. Đợi 30 phút trước khi gửi lại.',
 });
 
 export function extractErrorCode(err) {
@@ -111,12 +115,73 @@ export function extractErrorCode(err) {
   return '';
 }
 
-export function translateError(err, fallback = 'Đã xảy ra lỗi. Vui lòng thử lại sau.') {
+let lastAuthExpiryEmitAt = 0;
+
+export function isExplicitAuthExpiredError(err) {
+  if (!err || typeof err !== 'object') return false;
+  const status = Number(err.status || err.statusCode || 0);
+  const code = String(err.code || err.error_code || err.error || '').toLowerCase();
+  const msg = String(err.message || err.details || '').toLowerCase();
+  if (status === 401 && code !== 'wrong_password') return true;
+  if (
+    code === 'pgrst301' ||
+    code === 'bad_jwt' ||
+    code === 'session_expired' ||
+    code === 'session_not_found' ||
+    code === 'refresh_token_not_found' ||
+    code === 'refresh_token_already_used'
+  ) {
+    return true;
+  }
+  return /jwt expired|invalid jwt|refresh_token_not_found|refresh_token_already_used|invalid refresh token|session_expired|session_not_found/i.test(
+    msg
+  );
+}
+
+export function isPostgresPermissionDeniedError(err) {
+  if (!err || typeof err !== 'object') return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || '');
+  return (
+    code === '42501' ||
+    /permission denied for (table|function|relation|schema|sequence)/i.test(msg)
+  );
+}
+
+function notifyPossibleAuthExpiry(err) {
+  if (typeof window === 'undefined' || !window.KV_ME) return;
+  const now = Date.now();
+  if (now - lastAuthExpiryEmitAt < 4000) return;
+  lastAuthExpiryEmitAt = now;
+  window.dispatchEvent(
+    new CustomEvent('kv:auth-expired', {
+      detail: { code: err?.code || '', message: err?.message || '' },
+    })
+  );
+}
+
+export function translateError(err, fallback = 'Đã xảy ra lỗi. Hãy thử lại sau.') {
   const code = extractErrorCode(err);
   if (code && ERROR_MESSAGES[code]) {
+    if (code === 'unauthorized') notifyPossibleAuthExpiry(err);
+    if (
+      code === 'ai_network_error' &&
+      typeof window !== 'undefined' &&
+      /^(localhost|127\.0\.0\.1)$/i.test(String(window.location?.hostname || ''))
+    ) {
+      return 'Không kết nối được tới máy chủ xử lý AI cục bộ. Kiểm tra máy chủ phát triển rồi thử lại.';
+    }
     return ERROR_MESSAGES[code];
   }
   if (err && typeof err === 'object') {
+    if (isExplicitAuthExpiredError(err)) {
+      notifyPossibleAuthExpiry(err);
+      return ERROR_MESSAGES.unauthorized;
+    }
+    if (isPostgresPermissionDeniedError(err)) {
+      notifyPossibleAuthExpiry(err);
+      return 'Phiên đăng nhập đã hết hạn hoặc bạn không có quyền truy cập. Hãy đăng nhập lại.';
+    }
     if (err.code === '23505') return 'Dữ liệu này đã tồn tại.';
     if (/failed to fetch|networkerror|load failed/i.test(String(err.message || ''))) {
       return 'Không kết nối được tới máy chủ. Kiểm tra mạng rồi thử lại.';

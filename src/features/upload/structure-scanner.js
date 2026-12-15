@@ -3,9 +3,87 @@
 import { markdownToDoc } from '../editor/markdown-bridge.js';
 import { normalizeIncomingQuestion } from '../editor/quiz-builder.js';
 import { cleanHtmlToMarkdown, cleanTipTapDocHtml } from './html-cleaner.js';
+import {
+  ANSWER_KEY_HEADING_RE,
+  isAnswerKeyHeadingLine,
+  parseAnswerKeySync,
+  normalizeShortAnswerValue,
+} from './answer-key-parser.js';
+
+export { ANSWER_KEY_HEADING_RE, isAnswerKeyHeadingLine };
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 const TF_LETTERS = ['a', 'b', 'c', 'd'];
+
+const PLACEHOLDER_ANSWER_RE =
+  /^(?:không\s*(?:có|rõ|biết|xác\s*định)?|chưa\s*(?:có|rõ|biết|xác\s*định|điền)(?:\s*đáp\s*án)?|không\s*có\s*đáp\s*án|n\/?a|none|null|nil|undefined|unknown|empty|blank|trống|để\s*trống|tự\s*điền|u+|\?+|\.{2,}|[-–—]+)$/i;
+
+export function isPlaceholderAnswer(val) {
+  const s = String(val ?? '')
+    .trim()
+    .replace(/^[(\["']+|[\])"'.]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!s) return true;
+  return PLACEHOLDER_ANSWER_RE.test(s);
+}
+
+export function hasExplicitAnswerKeyHeading(lines) {
+  if (!Array.isArray(lines) || !lines.length) return false;
+  return lines.some((ln) => isAnswerKeyHeadingLine(String(ln || '').trim()));
+}
+
+function isGfmTableLine(line) {
+  const t = String(line || '').trim();
+  if (!t || !t.includes('|')) return false;
+  if (t.startsWith('|') && t.endsWith('|') && t.split('|').length >= 3) return true;
+  return /^\|?(?:\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$/.test(t);
+}
+
+function cleanStemHeadingPrefix(rawText) {
+  let s = String(rawText || '').trim();
+  const hadLeadingBold = /^\*\*(?:câu|bài|question|\d)/i.test(s) && !/^\*\*[^*]+\*\*/.test(s.split('\n')[0]);
+  s = s
+    .replace(/^(?:\*\*|__|#{1,4}\s*)?(?:\[)?(?:câu|bài|question)\s*\d+(?:\])?\s*(?:(?:\(|\[)\s*(?:NT\d+|TH\d*|VD\d*|VDC|NB\d*|M\d+)\s*(?:\)|\]))*\s*(?:\([^)]*\))?\s*[:.)\-]?(?:\*\*|__)?\s*/i, '')
+    .replace(/^(?:(?:\(|\[)\s*(?:NT\d+|TH\d*|VD\d*|VDC|NB\d*|M\d+)\s*(?:\)|\]))+\s*/i, '')
+    .replace(/^\d{1,3}\s*[.)]\s*/, '')
+    .trim();
+  // Khôi phục dấu mở ** nếu ban đầu cả dòng đầu câu nằm trong một cặp **...** bị cắt đầu
+  if (hadLeadingBold) {
+    const firstLine = s.split('\n')[0] || '';
+    const countBold = (firstLine.match(/\*\*/g) || []).length;
+    if (countBold % 2 === 1) s = `**${s}`;
+  }
+  return s;
+}
+
+export function wrapQuestionEnvelope(text, { idx = 1, key = '' } = {}) {
+  const safeKey = String(key || '').replace(/["\r\n<>]/g, '');
+  const keyAttr = safeKey ? ` key="${safeKey}"` : '';
+  return `<<<KV_Q idx="${idx}"${keyAttr}>>>\n${String(text || '').trim()}\n<<</KV_Q>>>`;
+}
+
+export function wrapQuestionsForAi(items) {
+  if (!Array.isArray(items) || !items.length) return '';
+  return items
+    .map((item, i) => {
+      if (typeof item === 'string') return wrapQuestionEnvelope(item, { idx: i + 1 });
+      const body = typeof item?.text === 'string' ? item.text : JSON.stringify(item?.payload ?? item);
+      return wrapQuestionEnvelope(body, { idx: item?.idx || i + 1, key: item?.key || '' });
+    })
+    .join('\n\n');
+}
+
+export function unwrapQuestionEnvelopes(text) {
+  const src = String(text || '');
+  const out = [];
+  const re = /<<<KV_Q\s+idx="(\d+)"(?:\s+key="([^"]*)")?>>>\s*\n([\s\S]*?)\n<<<\/KV_Q>>>/g;
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    out.push({ idx: Number(m[1]), key: m[2] || '', body: m[3].trim() });
+  }
+  return out;
+}
 
 function stripCodeFence(text) {
   const t = String(text || '').trim();
@@ -97,9 +175,11 @@ function parseLetterToIndex(val, optCount) {
   }
   const s = String(val ?? '').trim();
   if (!s) return null;
-  const m = s.match(/^(?:đáp án|đa|key|chọn)?\s*[:\-]?\s*\*?\s*([A-F])\b/i);
-  if (m) {
-    const idx = LETTERS.indexOf(m[1].toUpperCase());
+  // Chỉ nhận chữ cái đứng độc lập hoặc sau tiền tố Đáp án/Chọn tường minh, không bắt chữ cái ngẫu nhiên trong câu dài
+  const explicitPrefix = s.match(/^(?:đáp\s*án|đa|key|chọn)\s*[:\-]\s*\*?\s*([A-F])(?:\s*[.)])?(?:\s|$)/i);
+  const standalone = explicitPrefix || s.match(/^\*?\s*([A-F])(?:\s*[.)])?\s*$/i);
+  if (standalone) {
+    const idx = LETTERS.indexOf(standalone[1].toUpperCase());
     if (idx >= 0 && idx < optCount) return idx;
   }
   if (/^\d+$/.test(s)) {
@@ -161,11 +241,14 @@ export function parseTfAnswerString(raw) {
   }
   if (labelHits >= 2) return byLabel;
 
-  // 3) Dạng chuỗi gọn 4 ký tự: "ĐSĐS", "DSDS", "TFTF"
+  // 3) Dạng chuỗi gọn 4 ký tự: "ĐSĐS", "DSDS", "TFTF", "TFUU" (U/? = chưa rõ)
   const upper = s.toUpperCase();
   const compact = upper.replace(/[\s,;\-|/]+/g, '');
-  if (/^[ĐDSTF]{4}$/.test(compact)) {
-    return Array.from(compact).map((ch) => ch === 'Đ' || ch === 'D' || ch === 'T');
+  if (/^[ĐDSTFU?]{4}$/.test(compact)) {
+    const mapped = Array.from(compact).map((ch) =>
+      ch === 'Đ' || ch === 'D' || ch === 'T' ? true : ch === 'S' || ch === 'F' ? false : null
+    );
+    return mapped.some((v) => v !== null) ? mapped : null;
   }
 
   // 4) Dạng 4 token cách nhau: "Đ - S - Đ - S", "Đúng, Sai, Đúng, Sai"
@@ -198,18 +281,42 @@ function parseTfObjectMap(obj) {
   return hits >= 2 ? vals : null;
 }
 
-function detectSectionPartHint(line) {
-  const t = String(line || '').trim();
+export function detectSectionPartHint(line) {
+  const t = String(line || '')
+    .trim()
+    .replace(/^#{1,4}\s*/, '')
+    .replace(/\*\*|__|\+\+/g, '')
+    .replace(/^\*+|\*+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!t) return null;
-  if (/^(?:#{1,4}\s*)?(?:phần|part)\s*(?:ii|2)\b/i.test(t) || /(?:trắc\s+nghiệm\s+)?đúng\s*[-–/]\s*sai/i.test(t)) {
-    if (/^(?:#{1,4}\s*)?(?:phần|part)\b/i.test(t) || /^(?:câu\s+trắc\s+nghiệm\s+)?đúng\s*[-–/]\s*sai/i.test(t)) {
-      return 'tf';
-    }
+  if (
+    /^(?:phần|part)\s*(?:iv|4)\b/i.test(t) ||
+    /^(?:phần|part)\s+[IVX0-9]+\b.*tự\s+luận/i.test(t) ||
+    /^(?:[IVX0-9]+[.)]\s*)?tự\s+luận\b/i.test(t)
+  ) {
+    return 'essay';
   }
-  if (/^(?:#{1,4}\s*)?(?:phần|part)\s*(?:iii|3)\b/i.test(t) || /^(?:#{1,4}\s*)?(?:câu\s+trắc\s+nghiệm\s+)?trả\s+lời\s+ngắn/i.test(t)) {
+  // PHẦN I. TRẮC NGHIỆM KHÁCH QUAN (đề Sinh gộp 3 mục 1/2/3 bên trong -> 'auto')
+  if (/^(?:phần|part)\s*(?:i|1)\b.*trắc\s+nghiệm\s+khách\s+quan/i.test(t)) {
+    return 'auto';
+  }
+  if (
+    /^(?:phần|part)\s*(?:ii|2)\b/i.test(t) ||
+    /^(?:\d+[.)]\s*)?(?:câu\s+)?(?:trắc\s+nghiệm\s+)?(?:dạng\s+)?đúng\s*[-–/]\s*sai/i.test(t)
+  ) {
+    return 'tf';
+  }
+  if (
+    /^(?:phần|part)\s*(?:iii|3)\b/i.test(t) ||
+    /^(?:\d+[.)]\s*)?(?:câu\s+)?(?:trắc\s+nghiệm\s+)?(?:dạng\s+)?trả\s+lời\s+ngắn/i.test(t)
+  ) {
     return 'short';
   }
-  if (/^(?:#{1,4}\s*)?(?:phần|part)\s*(?:i|1)\b/i.test(t) || /^(?:#{1,4}\s*)?(?:trắc\s+nghiệm\s+)?nhiều\s+(?:phương\s+án|lựa\s+chọn)/i.test(t)) {
+  if (
+    /^(?:phần|part)\s*(?:i|1)\b/i.test(t) ||
+    /^(?:\d+[.)]\s*)?(?:câu\s+)?(?:trắc\s+nghiệm\s+)?(?:dạng\s+)?nhiều\s+(?:phương\s+án|lựa\s+chọn)/i.test(t)
+  ) {
     return 'mcq';
   }
   return null;
@@ -575,6 +682,11 @@ export function expandInlineOptionLines(rawLine) {
   const trimmed = line.trim();
   if (!trimmed) return [];
 
+  // Giữ nguyên các dòng bảng GFM pipe table (không để bộ tách phương án làm vỡ ô bảng)
+  if (isGfmTableLine(trimmed)) {
+    return [trimmed];
+  }
+
   // Không tách dòng đáp án/giải thích để khỏi làm vỡ `Đáp án: a) Đúng, b) Sai`
   if (/^(?:đáp án|đa|key|chọn đáp án|kết quả|giải thích|lời giải|hướng dẫn)\b/i.test(trimmed)) {
     return [trimmed];
@@ -649,364 +761,34 @@ export function expandInlineOptionLines(rawLine) {
   return [trimmed];
 }
 
-function splitTableCells(line) {
-  const s = String(line || '').trim();
-  if (!s) return [];
-  if (s.includes('|')) {
-    return s
-      .replace(/^\|/, '')
-      .replace(/\|$/, '')
-      .split('|')
-      .map((c) => c.trim());
-  }
-  if (s.includes('\t')) {
-    return s.split('\t').map((c) => c.trim());
-  }
-  if (/\s{2,}/.test(s)) {
-    return s.split(/\s{2,}/).map((c) => c.trim());
-  }
-  return [];
-}
-
-function isMarkdownDividerRow(cells) {
-  return cells.length >= 2 && cells.every((c) => !c || /^:?-+:?$/.test(c));
-}
-
-function extractDetailedSolutionsBlock(lines) {
-  const explainByPart = new Map([
-    ['mcq', new Map()],
-    ['tf', new Map()],
-    ['short', new Map()],
-  ]);
-  const globalExplain = new Map();
-  const ansFromExplainByPart = new Map([
-    ['mcq', new Map()],
-    ['tf', new Map()],
-    ['short', new Map()],
-  ]);
-  const ansFromExplainGlobal = new Map();
-
-  const headingIdx = lines.findIndex((ln, idx) => {
-    if (idx < Math.max(4, Math.floor(lines.length * 0.3))) return false;
-    return /^(?:#{1,3}\s*)?(?:\*\*|__)?(?:hướng\s+dẫn\s+giải(?:\s+chi\s+tiết)?|lời\s+giải(?:\s+chi\s+tiết)?|giải\s+chi\s+tiết)(?:\*\*|__)?\s*[:\-]*$/i.test(
-      ln.trim()
-    );
-  });
-  if (headingIdx < 0) {
-    return {
-      lines,
-      explainKey: {
-        lookup: () => '',
-        size: 0,
-      },
-      fallbackAnswers: {
-        lookup: () => '',
-      },
-    };
-  }
-
-  const tail = lines.slice(headingIdx + 1);
-  let activePart = null;
-  let curQNum = null;
-  let curPart = null;
-  let curBuf = [];
-  let count = 0;
-
-  const flush = () => {
-    if (curQNum == null || !curBuf.length) return;
-    const text = curBuf.join('\n').trim();
-    if (!text) return;
-    if (curPart && explainByPart.has(curPart)) {
-      explainByPart.get(curPart).set(curQNum, text);
-    }
-    if (!globalExplain.has(curQNum) || !curPart) {
-      globalExplain.set(curQNum, text);
-    }
-    const mcqHint = text.match(/(?:chọn|đáp\s+án)\s*[:\-]?\s*\*?\s*([A-F])\b/i);
-    const tfHint = curPart === 'tf' ? parseTfAnswerString(text) : null;
-    if (tfHint) {
-      const tfStr = tfHint.map((v) => (v === true ? 'Đ' : v === false ? 'S' : '?')).join('');
-      if (!tfStr.includes('?')) {
-        ansFromExplainByPart.get('tf').set(curQNum, tfStr);
-        if (!ansFromExplainGlobal.has(curQNum)) ansFromExplainGlobal.set(curQNum, tfStr);
-      }
-    } else if (mcqHint && curPart !== 'short') {
-      const ch = mcqHint[1].toUpperCase();
-      if (curPart && ansFromExplainByPart.has(curPart)) ansFromExplainByPart.get(curPart).set(curQNum, ch);
-      if (!ansFromExplainGlobal.has(curQNum)) ansFromExplainGlobal.set(curQNum, ch);
-    }
-    count += 1;
-  };
-
-  for (const raw of tail) {
-    const t = raw.trim();
-    if (!t) continue;
-    const pHint = detectSectionPartHint(t);
-    if (pHint) {
-      flush();
-      curQNum = null;
-      curBuf = [];
-      activePart = pHint;
-      continue;
-    }
-    const qm = t.match(/^(?:\*\*|__|#{1,4}\s*)?(?:\[)?(?:câu|bài)\s*(\d{1,3})(?:\])?\s*[:.)\-]?(?:\*\*|__)?\s*(.*)$/i);
-    if (qm) {
-      flush();
-      curQNum = Number(qm[1]);
-      curPart = activePart;
-      curBuf = qm[2]?.trim() ? [qm[2].trim()] : [];
-      continue;
-    }
-    if (curQNum != null) curBuf.push(t);
-  }
-  flush();
-
-  if (count < 2) {
-    return {
-      lines,
-      explainKey: { lookup: () => '', size: 0 },
-      fallbackAnswers: { lookup: () => '' },
-    };
-  }
-
-  const hasPartExplain =
-    explainByPart.get('mcq').size > 0 || explainByPart.get('tf').size > 0 || explainByPart.get('short').size > 0;
-  const hasPartFallbackAns =
-    ansFromExplainByPart.get('mcq').size > 0 ||
-    ansFromExplainByPart.get('tf').size > 0 ||
-    ansFromExplainByPart.get('short').size > 0;
-
-  return {
-    lines: lines.slice(0, headingIdx),
-    explainKey: {
-      size: count,
-      lookup(partHint, qNum) {
-        if (partHint && explainByPart.get(partHint)?.has(qNum)) {
-          return explainByPart.get(partHint).get(qNum);
-        }
-        if (partHint && hasPartExplain) return '';
-        return globalExplain.get(qNum) || '';
-      },
-    },
-    fallbackAnswers: {
-      lookup(partHint, qNum) {
-        if (partHint && ansFromExplainByPart.get(partHint)?.has(qNum)) {
-          return ansFromExplainByPart.get(partHint).get(qNum);
-        }
-        if (partHint && hasPartFallbackAns) return '';
-        return ansFromExplainGlobal.get(qNum) || '';
-      },
-    },
-  };
-}
-
 /**
- * Tách bảng / khối đáp án ở cuối đề (hỗ trợ cả đề 1 phần lẫn đề THPT 3 phần PHẦN I / PHẦN II / PHẦN III reset số Câu 1,
- * bảng đáp án nhiều tầng hàng Word/Markdown/tab và tách riêng khối Lời giải chi tiết cuối đề).
+ * Tách bảng / khối đáp án ở cuối đề (ủy quyền cho answer-key-parser.js hỗ trợ đủ 5 bố cục KHKT:
+ * đề THPT 3 phần reset Câu 1, bảng ngang nhiều dải, 3 kiểu bảng Đ/S vMerge/gridSpan/5x5, bảng dọc,
+ * ma trận nhiều mã đề và khối Lời giải chi tiết cuối đề).
  */
-export function extractTrailingAnswerKey(lines) {
-  const solSplit = extractDetailedSolutionsBlock(lines);
-  const workLines = solSplit.lines;
-
-  const byPart = new Map([
-    ['mcq', new Map()],
-    ['tf', new Map()],
-    ['short', new Map()],
-  ]);
-  const globalMap = new Map();
-  let totalEntries = 0;
-  let cutIndex = workLines.length;
-
-  const headingIdx = workLines.findIndex((ln, idx) => {
-    if (idx < Math.max(2, Math.floor(workLines.length * 0.22))) return false;
-    return /^(?:#{1,3}\s*)?(?:\*\*|__)?(?:bảng\s+đáp\s+án|đáp\s+án(?:\s+tham\s+khảo|\s+chi\s+tiết|\s+trắc\s+nghiệm)?|hướng\s+dẫn\s+chấm|key)(?:\*\*|__)?\s*[:\-]*$/i.test(
-      ln.trim()
-    );
-  });
-
-  const scanStart = headingIdx >= 0 ? headingIdx : Math.max(0, workLines.length - 45);
-  const candidateLines = workLines.slice(scanStart);
-
-  const recordAnswer = (part, qNum, ansVal) => {
-    if (!Number.isInteger(qNum) || qNum < 1 || qNum > 300 || !ansVal) return;
-    const cleanVal = String(ansVal).trim();
-    if (!cleanVal) return;
-    if (part && byPart.has(part)) {
-      byPart.get(part).set(qNum, cleanVal);
-    }
-    if (!globalMap.has(qNum) || !part) {
-      globalMap.set(qNum, cleanVal);
-    }
-    totalEntries += 1;
-  };
-
-  const pairRegex =
-    /(?:[Cc][âÂ][Uu]\s*)?(\d{1,3})\s*(?:[:.\-)]\s*|\s+)([ĐDSTF](?:[\s,\-/]+[ĐDSTF]){3}(?![\p{L}\p{N}])|[ĐDSTF]{4}(?![\p{L}\p{N}])|[A-F](?![\p{L}\p{N}]))/gu;
-  const compactPairRegex = /(?<![\p{L}\p{N}])(\d{1,3})([A-F])(?![\p{L}\p{N}])/gu;
-
-  let activeKeyPart = null;
-  const matchedLineIndices = [];
-
-  for (let i = 0; i < candidateLines.length; i += 1) {
-    const raw = candidateLines[i].trim();
-    if (!raw) continue;
-    if (headingIdx >= 0 && i === 0) continue;
-
-    // Khi không có tiêu đề "BẢNG ĐÁP ÁN", tuyệt đối bỏ qua dòng câu hỏi, câu dẫn dài chứa '?' hoặc dòng phương án A./B./a)
-    if (
-      headingIdx < 0 &&
-      (raw.includes('?') ||
-        (/^(?:câu|bài)\s*\d+\s*[:.)\-]/i.test(raw) && raw.length > 26) ||
-        /^(?:\*|\*\*|__|\+\+){0,2}[A-Fa-d](?:\*\*|__|\+\+)?[.)]\s+/u.test(raw))
-    ) {
-      continue;
-    }
-
-    const partHint = detectSectionPartHint(raw);
-    if (partHint) {
-      activeKeyPart = partHint;
-      if (headingIdx >= 0) matchedLineIndices.push(scanStart + i);
-      continue;
-    }
-
-    // Dạng dòng chi tiết 1 câu trong bảng đáp án: "Câu 1: a) Đúng, b) Sai, c) Đúng, d) Sai" hoặc "Câu 1: 12,5"
-    if (headingIdx >= 0) {
-      const fullLineMatch = raw.match(/^(?:câu\s*)?(\d{1,3})\s*[:.\-)]\s*(.+)$/i);
-      if (fullLineMatch) {
-        const qNum = Number(fullLineMatch[1]);
-        const rest = fullLineMatch[2].trim();
-        if (activeKeyPart === 'tf' || parseTfAnswerString(rest)) {
-          recordAnswer(activeKeyPart || 'tf', qNum, rest);
-          matchedLineIndices.push(scanStart + i);
-          continue;
-        }
-        if (activeKeyPart === 'short' && rest.length <= 80 && !/[A-F][.)]\s+/i.test(rest)) {
-          recordAnswer('short', qNum, rest);
-          matchedLineIndices.push(scanStart + i);
-          continue;
-        }
-      }
-    }
-
-    // Bảng Markdown / Word table / Tab nhiều tầng hàng:
-    // "Câu | 1 | 2 | 3" (+ tùy chọn "|---|---|---|") + "Đáp án | A | B | C" (hoặc giá trị ngắn / ĐSĐS)
-    const rowA = splitTableCells(raw);
-    if (rowA.length >= 2) {
-      let nextIdx = i + 1;
-      while (nextIdx < candidateLines.length && !candidateLines[nextIdx].trim()) nextIdx += 1;
-      if (nextIdx < candidateLines.length && isMarkdownDividerRow(splitTableCells(candidateLines[nextIdx]))) {
-        nextIdx += 1;
-      }
-      if (nextIdx < candidateLines.length) {
-        const rowB = splitTableCells(candidateLines[nextIdx]);
-        const nums = rowA.map((c) => {
-          const m = c.match(/^(?:câu\s*)?(\d{1,3})$/i);
-          return m ? Number(m[1]) : null;
-        });
-        const numCount = nums.filter((n) => n != null).length;
-        if (numCount >= 2 && rowB.length >= numCount) {
-          let added = 0;
-          for (let k = 0; k < rowA.length; k += 1) {
-            const cellVal = rowB[k];
-            if (nums[k] != null && cellVal && cellVal.length <= 60) {
-              const looksLikeAns =
-                activeKeyPart === 'short' ||
-                /^[A-F]$/i.test(cellVal) ||
-                Boolean(parseTfAnswerString(cellVal)) ||
-                (headingIdx >= 0 && /^[-+]?\d+(?:[.,/]\d+)?$/.test(cellVal));
-              if (looksLikeAns) {
-                const effPart =
-                  activeKeyPart ||
-                  (parseTfAnswerString(cellVal) ? 'tf' : /^[A-F]$/i.test(cellVal) ? 'mcq' : 'short');
-                recordAnswer(effPart, nums[k], cellVal);
-                added += 1;
-              }
-            }
-          }
-          if (added >= 2) {
-            for (let x = i; x <= nextIdx; x += 1) matchedLineIndices.push(scanStart + x);
-            i = nextIdx;
-            continue;
-          }
-        }
-      }
-
-      // Bảng Đúng/Sai dạng 1 câu / 1 hàng: "Câu 1 | Đ | S | Đ | S"
-      if (rowA.length >= 5) {
-        const firstNum = rowA[0].match(/^(?:câu\s*)?(\d{1,3})$/i);
-        if (firstNum) {
-          const joinedRest = rowA.slice(1, 5).join(' ');
-          if (parseTfAnswerString(joinedRest)) {
-            recordAnswer(activeKeyPart || 'tf', Number(firstNum[1]), joinedRest);
-            matchedLineIndices.push(scanStart + i);
-            continue;
-          }
-        }
-      }
-    }
-
-    let linePairs = 0;
-    let m;
-    pairRegex.lastIndex = 0;
-    while ((m = pairRegex.exec(raw)) !== null) {
-      const qNum = Number(m[1]);
-      if (qNum >= 1 && qNum <= 300) {
-        recordAnswer(activeKeyPart, qNum, m[2].trim());
-        linePairs += 1;
-      }
-    }
-    compactPairRegex.lastIndex = 0;
-    while ((m = compactPairRegex.exec(raw)) !== null) {
-      const qNum = Number(m[1]);
-      if (qNum >= 1 && qNum <= 300) {
-        const targetMap = activeKeyPart ? byPart.get(activeKeyPart) : globalMap;
-        if (!targetMap?.has(qNum)) {
-          recordAnswer(activeKeyPart, qNum, m[2].trim());
-          linePairs += 1;
-        }
-      }
-    }
-
-    if (linePairs >= 2 || (headingIdx >= 0 && linePairs >= 1)) {
-      matchedLineIndices.push(scanStart + i);
-    }
-  }
-
-  if (totalEntries >= 2) {
-    const candidateCut = headingIdx >= 0 ? headingIdx : Math.min(...matchedLineIndices);
-    // Khi không có tiêu đề BẢNG ĐÁP ÁN, đảm bảo phía sau candidateCut không còn chứa dòng câu hỏi + phương án thật
-    const tailHasRealQuestions =
-      headingIdx < 0 &&
-      workLines
-        .slice(candidateCut)
-        .some((l) => /^(?:\*|\*\*|__|\+\+){0,2}A(?:\*\*|__|\+\+)?[.)]\s+/u.test(l.trim()));
-    if (tailHasRealQuestions) {
-      byPart.forEach((mp) => mp.clear());
-      globalMap.clear();
-    } else {
-      cutIndex = candidateCut;
-    }
-  } else {
-    byPart.forEach((mp) => mp.clear());
-    globalMap.clear();
-  }
-
-  const hasPartKeys = byPart.get('mcq').size > 0 || byPart.get('tf').size > 0 || byPart.get('short').size > 0;
+export function extractTrailingAnswerKey(lines, tables = []) {
+  const parsed = parseAnswerKeySync({ lines, tables, standalone: false });
+  const keySet = parsed.activeKey;
+  const cutIndex = parsed.matched ? parsed.bodyCutoffLine : lines.length;
 
   return {
-    contentLines: workLines.slice(0, cutIndex),
-    explainKey: solSplit.explainKey,
-    answerKey: {
-      byPart,
-      global: globalMap,
+    contentLines: lines.slice(0, cutIndex),
+    explainKey: {
+      size: keySet.explains.size,
       lookup(partHint, qNum) {
-        if (partHint && byPart.get(partHint)?.has(qNum)) {
-          return byPart.get(partHint).get(qNum);
-        }
-        const fromSol = solSplit.fallbackAnswers.lookup(partHint, qNum);
-        if (fromSol) return fromSol;
-        if (partHint && hasPartKeys) return '';
-        return globalMap.get(qNum) || '';
+        return keySet.lookupExplain(partHint, qNum);
+      },
+    },
+    hasExplicitKeyHeading: Boolean(parsed.hasExplicitHeading && keySet.count > 0),
+    answerKeyResult: parsed,
+    answerKey: {
+      byPart: keySet.byPart,
+      global: keySet.global,
+      answers: keySet.answers,
+      explains: keySet.explains,
+      count: keySet.count,
+      lookup(partHint, qNum) {
+        return keySet.lookup(partHint, qNum);
       },
     },
   };
@@ -1041,11 +823,87 @@ function extractInlineTfMarker(rawText) {
   return { optText, val };
 }
 
+function stripFullBodyUnderline(text) {
+  const s = String(text || '').trim();
+  const m = s.match(/^\+\+((?:(?!\+\+)[\s\S])+)\+\+$/);
+  return m ? m[1].trim() : s;
+}
+
 function matchTfStatementLine(line) {
-  // Khớp: "a) ...", "a. ...", "(a) ...", "- a) ...", "**a)** ...", "Ý a: ...", "Mệnh đề a) ..."
-  const m = line.match(/^(?:[-*+•]\s*)?(?:\*\*|__)?(?:(?:ý|mệnh\s+đề)\s+)?(?:\(([a-d])\)|([a-d])[.):])(?:\*\*|__)?\s+(.+)$/);
+  const s = String(line || '').trim();
+  // Khớp: "a) ...", "*a) ...", "**a)** ...", "++a)++ ...", "(a) ...", "- a) ...", "Ý a: ...", "Mệnh đề a) ..."
+  const m = s.match(
+    /^(?:[-+•]\s*)?(\*?)\s*((?:\*\*|__|\+\+){0,2})(?:(?:ý|mệnh\s+đề)\s+)?(?:\(([a-d])\)|([a-d])((?:\*\*|__|\+\+){0,2})([.):]))((?:\*\*|__|\+\+){0,2})\s+(.+)$/
+  );
   if (!m) return null;
-  return { letter: m[1] || m[2], body: m[3].trim() };
+
+  const starred = m[1] === '*';
+  const preMark = m[2] || '';
+  const letter = m[3] || m[4];
+  const midMark = m[5] || '';
+  const postMark = m[7] || '';
+  let body = m[8].trim();
+
+  const hasUnderlineLabel = preMark.includes('++') || midMark.includes('++') || postMark.includes('++');
+  const hasBoldLabel =
+    preMark.includes('**') ||
+    preMark.includes('__') ||
+    midMark.includes('**') ||
+    midMark.includes('__') ||
+    postMark.includes('**') ||
+    postMark.includes('__');
+
+  let boldFull = false;
+  let underlineFull = false;
+
+  if (preMark.includes('++') && !midMark.includes('++') && !postMark.includes('++') && body.endsWith('++')) {
+    underlineFull = true;
+    body = `++${body.slice(0, -2).trim()}++`;
+  }
+  if ((preMark.includes('**') || preMark.includes('__')) && !midMark && !postMark) {
+    if (body.endsWith('**') || body.endsWith('__')) {
+      boldFull = true;
+      // Bảo toàn in đậm phần thân phương án thay vì xóa mất định dạng hiển thị
+      const mark = body.endsWith('__') ? '__' : '**';
+      body = `${mark}${body.slice(0, -2).trim()}${mark}`;
+    }
+  }
+  if (/^(?:\*\*|__)(?:(?!\*\*|__)[\s\S])+(?:\*\*|__)$/.test(body)) {
+    boldFull = true;
+  }
+  if (/^\+\+(?:(?!\+\+)[\s\S])+\+\+$/.test(body)) {
+    underlineFull = true;
+  }
+
+  return {
+    letter,
+    body,
+    starred,
+    clue: {
+      underline: hasUnderlineLabel || underlineFull,
+      underlineFull,
+      boldLabel: hasBoldLabel || boldFull,
+      boldFull,
+    },
+  };
+}
+
+function inferTfValuesFromClues(clues, starredFlags) {
+  if (!Array.isArray(clues) || clues.length !== 4) return null;
+  if (Array.isArray(starredFlags) && starredFlags.length === 4) {
+    const starCount = starredFlags.filter(Boolean).length;
+    if (starCount >= 1 && starCount < 4) {
+      return { values: starredFlags.map((flag) => Boolean(flag)), tier: 'star' };
+    }
+  }
+  for (const tier of ['underline']) {
+    const flags = clues.map((c) => c?.[tier] === true);
+    const hits = flags.filter(Boolean).length;
+    if (hits >= 1 && hits < 4) {
+      return { values: flags, tier };
+    }
+  }
+  return null;
 }
 
 function parseMcqOptionLine(rawLine) {
@@ -1073,23 +931,21 @@ function parseMcqOptionLine(rawLine) {
 
   if (preMark.includes('++') && !midMark.includes('++') && !postMark.includes('++') && body.endsWith('++')) {
     underlineFull = true;
-    body = body.slice(0, -2).trim();
+    body = `++${body.slice(0, -2).trim()}++`;
   }
   if ((preMark.includes('**') || preMark.includes('__')) && !midMark && !postMark) {
     if (body.endsWith('**') || body.endsWith('__')) {
       boldFull = true;
-      body = body.slice(0, -2).trim();
+      const mark = body.endsWith('__') ? '__' : '**';
+      body = `${mark}${body.slice(0, -2).trim()}${mark}`;
     }
   }
-  if (/^(?:\*\*|__).+(?:\*\*|__)$/.test(body)) {
+  if (/^(?:\*\*|__)(?:(?!\*\*|__)[\s\S])+(?:\*\*|__)$/.test(body)) {
     boldFull = true;
-    body = body.slice(2, -2).trim();
   }
-  if (/^\+\+.+\+\+$/.test(body)) {
+  if (/^\+\+(?:(?!\+\+)[\s\S])+\+\+$/.test(body)) {
     underlineFull = true;
-    body = body.slice(2, -2).trim();
   }
-  body = body.replace(/^\+\+(.+)\+\+$/, '$1').trim();
 
   return {
     starred,
@@ -1097,13 +953,25 @@ function parseMcqOptionLine(rawLine) {
     text: cleanHtmlToMarkdown(body, { inline: true }),
     clue: {
       underline: hasUnderlineLabel || underlineFull,
+      underlineFull,
       boldLabel: hasBoldLabel || boldFull,
       boldFull,
     },
   };
 }
 
-function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', partHint = null, externalExplain = '') {
+function appendOptionContinuation(prevText, nextLine) {
+  const prev = String(prevText || '');
+  const next = String(nextLine || '').trim();
+  if (!next) return prev;
+  // Giữ nguyên các dòng bảng GFM bên trong phương án (nối bằng \n, không gộp 1 dòng!)
+  if (isGfmTableLine(next) || isGfmTableLine(prev.split('\n').pop() || '')) {
+    return `${prev}\n${next}`.trim();
+  }
+  return `${prev} ${cleanHtmlToMarkdown(next, { inline: true })}`.trim();
+}
+
+function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', partHint = null, externalExplain = '', sourceQNum = null) {
   const expanded = [];
   for (const raw of blockLines) {
     const parts = expandInlineOptionLines(raw);
@@ -1113,8 +981,11 @@ function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', partHint
   const stemLines = [];
   const mcqOpts = [];
   const mcqClues = [];
+  const mcqStarredFlags = [];
   const tfOpts = [];
   const tfVals = [];
+  const tfClues = [];
+  const tfStarredFlags = [];
   const ansLines = [];
   const explainLines = [];
   let inExplain = false;
@@ -1136,12 +1007,12 @@ function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', partHint
       continue;
     }
 
-    if (/^(?:\*\*|__)?(?:đáp án|đa|key|chọn đáp án|kết quả)(?:\*\*|__)?\s*[:\-]?\s*(.*)$/i.test(t)) {
-      const m = t.match(/^(?:\*\*|__)?(?:đáp án|đa|key|chọn đáp án|kết quả)(?:\*\*|__)?\s*[:\-]?\s*(.*)$/i);
+    if (/^(?:\*\*|__)?(?:đáp án|đáp số|đa|key|chọn đáp án|kết quả)(?:\*\*|__)?\s*[:\-]?\s*(.*)$/i.test(t)) {
+      const m = t.match(/^(?:\*\*|__)?(?:đáp án|đáp số|đa|key|chọn đáp án|kết quả)(?:\*\*|__)?\s*[:\-]?\s*(.*)$/i);
       const rest = (m?.[1] || '').trim();
-      if (/[:\-]/.test(t) || /^(?:đáp án|đa|key|chọn đáp án)\b/i.test(t)) {
+      if (/[:\-]/.test(t) || /^(?:đáp án|đáp số|đa|key|chọn đáp án)\b/i.test(t)) {
         inAnswer = true;
-        if (rest) ansLines.push(rest);
+        if (rest && !isPlaceholderAnswer(rest)) ansLines.push(rest);
         continue;
       }
     }
@@ -1151,35 +1022,41 @@ function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', partHint
       continue;
     }
 
-    if (/^(?:=>|->|chọn)\s*([A-F])\b/i.test(t)) {
-      const m = t.match(/^(?:=>|->|chọn)\s*([A-F])\b/i);
+    if (/^(?:=>|->|[Cc][Hh][Ọọ][Nn])\s*\*?\s*([A-F])(?![\p{L}\p{N}])/u.test(t)) {
+      const m = t.match(/^(?:=>|->|[Cc][Hh][Ọọ][Nn])\s*\*?\s*([A-F])(?![\p{L}\p{N}])/u);
       if (m) ansLines.push(m[1].toUpperCase());
       continue;
     }
 
-    const tfMatch = matchTfStatementLine(t);
-    if (tfMatch && mcqOpts.length === 0 && tfOpts.length < 4) {
-      const { optText, val } = extractInlineTfMarker(tfMatch.body);
-      tfOpts.push(cleanHtmlToMarkdown(optText, { inline: true }));
-      tfVals.push(val);
-      continue;
+    // Không cho dòng bảng GFM khớp nhầm thành dòng phương án
+    if (!isGfmTableLine(t)) {
+      const tfMatch = matchTfStatementLine(t);
+      if (tfMatch && mcqOpts.length === 0 && tfOpts.length < 4) {
+        const { optText, val } = extractInlineTfMarker(tfMatch.body);
+        tfOpts.push(cleanHtmlToMarkdown(optText, { inline: true }));
+        tfVals.push(val);
+        tfClues.push(tfMatch.clue);
+        tfStarredFlags.push(Boolean(tfMatch.starred));
+        continue;
+      }
+
+      const parsedMcq = parseMcqOptionLine(t);
+      if (parsedMcq) {
+        if (parsedMcq.starred) starredIdx = mcqOpts.length;
+        mcqOpts.push(parsedMcq.text);
+        mcqClues.push(parsedMcq.clue);
+        mcqStarredFlags.push(Boolean(parsedMcq.starred));
+        continue;
+      }
     }
 
-    const parsedMcq = parseMcqOptionLine(t);
-    if (parsedMcq) {
-      if (parsedMcq.starred) starredIdx = mcqOpts.length;
-      mcqOpts.push(parsedMcq.text);
-      mcqClues.push(parsedMcq.clue);
-      continue;
-    }
-
-    // Dòng tiếp nối của phương án trước đó
+    // Dòng tiếp nối của phương án trước đó (giữ nguyên bảng GFM nhiều dòng trong phương án)
     if (mcqOpts.length > 0 && !/^(?:\[)?(?:câu|bài)\s*\d+/i.test(t)) {
-      mcqOpts[mcqOpts.length - 1] = `${mcqOpts[mcqOpts.length - 1]} ${cleanHtmlToMarkdown(t, { inline: true })}`.trim();
+      mcqOpts[mcqOpts.length - 1] = appendOptionContinuation(mcqOpts[mcqOpts.length - 1], t);
       continue;
     }
     if (tfOpts.length > 0 && !/^(?:\[)?(?:câu|bài)\s*\d+/i.test(t)) {
-      tfOpts[tfOpts.length - 1] = `${tfOpts[tfOpts.length - 1]} ${cleanHtmlToMarkdown(t, { inline: true })}`.trim();
+      tfOpts[tfOpts.length - 1] = appendOptionContinuation(tfOpts[tfOpts.length - 1], t);
       continue;
     }
 
@@ -1187,14 +1064,7 @@ function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', partHint
   }
 
   const effectiveAns = ansLines.join('\n').trim() || externalAnswer || '';
-  const rawStem = cleanHtmlToMarkdown(
-    stemLines
-      .join('\n')
-      .replace(/^(?:\*\*|__|#{1,4}\s*)?(?:\[)?(?:câu|bài|question)\s*\d+(?:\])?\s*(?:\([^)]*\))?\s*[:.)\-]?(?:\*\*|__)?\s*/i, '')
-      .replace(/^\d+\s*[.)]\s*/, '')
-      .trim(),
-    { inline: false }
-  );
+  const rawStem = cleanHtmlToMarkdown(cleanStemHeadingPrefix(stemLines.join('\n')), { inline: false });
 
   const contentDoc = markdownToDoc(rawStem || cleanHtmlToMarkdown(expanded.join('\n')));
   const finalExplainText = explainLines.length ? explainLines.join('\n') : String(externalExplain || '').trim();
@@ -1213,56 +1083,149 @@ function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', partHint
       : partHint === 'tf' && mcqOpts.length === 4
         ? mcqOpts.map((o) => extractInlineTfMarker(o).val)
         : [];
+  const promotedTfClues = tfOpts.length >= 2 ? tfClues : partHint === 'tf' && mcqOpts.length === 4 ? mcqClues : [];
+  const promotedTfStarred =
+    tfOpts.length >= 2 ? tfStarredFlags : partHint === 'tf' && mcqOpts.length === 4 ? mcqStarredFlags : [];
 
   if (promotedTfOpts.length >= 2) {
     let vals = [0, 1, 2, 3].map((i) => (typeof promotedTfVals[i] === 'boolean' ? promotedTfVals[i] : null));
+    let usedUnderlineClue = false;
     if (effectiveAns && vals.some((v) => v === null)) {
       const parsed = parseTfAnswerString(effectiveAns);
       if (parsed) {
         vals = [0, 1, 2, 3].map((i) => (vals[i] !== null ? vals[i] : parsed[i]));
       }
     }
-    const fourOpts = [0, 1, 2, 3].map((i) => promotedTfOpts[i] || '');
+    if (vals.every((v) => v === null) && promotedTfClues.length === 4) {
+      const inferred = inferTfValuesFromClues(promotedTfClues, promotedTfStarred);
+      if (inferred) {
+        vals = inferred.values;
+        usedUnderlineClue = inferred.tier === 'underline';
+      }
+    }
+    const fourOpts = [0, 1, 2, 3].map((i) => {
+      const txt = promotedTfOpts[i] || '';
+      return usedUnderlineClue && vals[i] === true && promotedTfClues[i]?.underlineFull
+        ? stripFullBodyUnderline(txt)
+        : txt;
+    });
     return normalizeIncomingQuestion(
-      { qtype: 'tf', content: contentDoc, options: fourOpts, answer: { values: vals }, explain: explainDoc },
+      { qtype: 'tf', content: contentDoc, options: fourOpts, answer: { values: vals }, explain: explainDoc, sourceQNum, partHint: 'tf' },
       outIndex
     );
   }
 
   if (mcqOpts.length >= 2) {
-    // 1. Ưu tiên đáp án tường minh (dòng "Đáp án:" hoặc Bảng đáp án cuối đề)
     let ansIdx = effectiveAns ? parseLetterToIndex(effectiveAns, mcqOpts.length) : null;
-    // 2. Nếu không có đáp án tường minh -> lấy dấu `*` (từ .docx/.html highlight/màu đỏ/gạch chân/in đậm hoặc đánh dấu tay)
     if (ansIdx == null) ansIdx = starredIdx;
-    // 3. Nếu vẫn chưa có -> lấy lựa chọn duy nhất được gạch chân hoặc in đậm (chỉ cần ở nhãn A/B/C/D)
+    let usedUnderlineClue = false;
     if (ansIdx == null) {
-      for (const tier of ['underline', 'boldLabel', 'boldFull']) {
-        const hits = [];
-        for (let k = 0; k < mcqClues.length; k += 1) {
-          if (mcqClues[k]?.[tier] === true) hits.push(k);
-        }
-        if (hits.length === 1) {
-          ansIdx = hits[0];
-          break;
-        }
+      const hits = [];
+      for (let k = 0; k < mcqClues.length; k += 1) {
+        if (mcqClues[k]?.underline === true) hits.push(k);
+      }
+      if (hits.length === 1) {
+        ansIdx = hits[0];
+        usedUnderlineClue = true;
       }
     }
+    const finalOpts = mcqOpts.slice(0, 6).map((txt, idx) =>
+      usedUnderlineClue && idx === ansIdx && mcqClues[idx]?.underlineFull ? stripFullBodyUnderline(txt) : txt
+    );
     return normalizeIncomingQuestion(
-      { qtype: 'mcq', content: contentDoc, options: mcqOpts.slice(0, 6), answer: { index: ansIdx }, explain: explainDoc },
+      { qtype: 'mcq', content: contentDoc, options: finalOpts, answer: { index: ansIdx }, explain: explainDoc, sourceQNum, partHint: 'mcq' },
       outIndex
     );
   }
 
-  const accepted = effectiveAns
-    ? cleanHtmlToMarkdown(effectiveAns, { inline: true })
+  const shortAnsSource =
+    ansLines.join('\n').trim() ||
+    (externalAnswer && !/^[A-F]$/i.test(externalAnswer.trim()) && !parseTfAnswerString(externalAnswer)
+      ? externalAnswer
+      : partHint === 'short'
+        ? externalAnswer
+        : '');
+  const accepted = shortAnsSource
+    ? normalizeShortAnswerValue(cleanHtmlToMarkdown(shortAnsSource, { inline: true }))
         .split('|')
         .map((s) => s.trim())
-        .filter(Boolean)
+        .filter((s) => s && !isPlaceholderAnswer(s))
     : [];
   return normalizeIncomingQuestion(
-    { qtype: 'short', content: contentDoc, options: null, answer: { accepted }, explain: explainDoc },
+    { qtype: 'short', content: contentDoc, options: null, answer: { accepted }, explain: explainDoc, sourceQNum, partHint: 'short' },
     outIndex
   );
+}
+
+export function extractQuestionAnswerEvidence(rawBlockText, { partHint = null, externalAnswer = '' } = {}) {
+  const clean = cleanHtmlToMarkdown(String(rawBlockText || '').replace(/\r\n?/g, '\n'), { inline: false });
+  const lines = clean
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const parsed = lines.length ? parseQuizBlockLines(lines, 0, externalAnswer, partHint, '') : null;
+
+  const hasExplicitAnswerLine = lines.some((l) => {
+    const m = /^(?:\*\*|__)?(?:đáp\s*án|đáp\s*số|đa|key|chọn\s*đáp\s*án|kết\s*quả)(?:\*\*|__)?\s*[:\-]\s*(.+)$/i.exec(l);
+    if (m) return !isPlaceholderAnswer(m[1].trim());
+    return /^(?:=>|->|[Cc][Hh][Ọọ][Nn])\s*\*?\s*[A-F](?![\p{L}\p{N}])/u.test(l);
+  });
+  const candidateMentionLines = lines.length > 1 ? lines.slice(1) : [];
+  const hasExplainAnswerMention = candidateMentionLines.some((l) => {
+    if (/\bkhông\s+(?:có\s+)?đáp\s*(?:án|số)\b/i.test(l)) return false;
+    if (/[Cc][Hh][Ọọ][Nn]\s+[A-F]\s+(?:hay|hoặc|và)\b/iu.test(l)) return false;
+    return (
+      /(?:[Cc][Hh][Ọọ][Nn]|[Đđ][Áá][Pp]\s+[Áá][Nn])\s*(?:[:\-]\s*|\s+)\*?[A-F](?![\p{L}\p{N}])/u.test(l) ||
+      /(?:[Đđ][Áá][Pp]\s+[Ss][Ốố]|[Đđ][Áá][Pp]\s+[Áá][Nn]|[Kk][Ếế][Tt]\s+[Qq][Uu][Ảả])\s*[:\-=]\s*\*?[-+]?\d/u.test(l) ||
+      /(?:ý\s*)?(?:đúng|sai)\s*[:\-]\s*[a-dA-D]|(?:^|[\s,;|(])(?:ý\s*)?[a-dA-D]\s*[.):\-=>]\s*(?:đúng|sai)(?![\p{L}\p{N}])/iu.test(
+        l
+      )
+    );
+  });
+  // Siết chặt: ++từ gạch chân++ trong thân câu hoặc gạch chân 1 phần từ (work++ed++) KHÔNG kích hoạt manh mối đáp án!
+  const hasStarOrUnderline = lines.some((l) => {
+    if (isGfmTableLine(l)) return false;
+    if (/(?:^|[\s\t])\*\s*(?:[A-F][.)]|(?:\([a-d]\)|[a-d][.):]))/.test(l)) return true;
+    const expandedSegs = expandInlineOptionLines(l);
+    for (const seg of expandedSegs) {
+      const mOpt = seg.match(
+        /^(?:[-+•]\s*)?\*?\s*((?:\*\*|__|\+\+){0,2})(?:(?:ý|mệnh\s+đề)\s+)?(?:\(([a-d])\)|([A-F]|[a-d])((?:\*\*|__|\+\+){0,2})([.):]))((?:\*\*|__|\+\+){0,2})\s+(.+)$/
+      );
+      if (!mOpt) continue;
+      const pre = mOpt[1] || '';
+      const mid = mOpt[4] || '';
+      const post = mOpt[6] || '';
+      const body = (mOpt[7] || '').trim();
+      if (pre.includes('++') || mid.includes('++') || post.includes('++')) return true;
+      if (/^\+\+(?:(?!\+\+)[\s\S])+\+\+$/.test(body)) return true;
+      if (/(\[đúng\]|\(đúng\)|\(đ\)|\[đ\]|\[sai\]|\(sai\)|\(s\)|\[s\]|\[true\]|\(true\)|\[false\]|\(false\))/i.test(body)) {
+        return true;
+      }
+    }
+    return false;
+  });
+
+  const hasMcq = Boolean(parsed?.qtype === 'mcq' && Number.isInteger(parsed.answer?.index));
+  const mcqIndex = hasMcq ? parsed.answer.index : null;
+  const tfValues = parsed?.qtype === 'tf' && Array.isArray(parsed.answer?.values) ? parsed.answer.values : null;
+  const hasTf = Boolean(tfValues && tfValues.some((v) => typeof v === 'boolean'));
+  const shortAccepted =
+    parsed?.qtype === 'short' && Array.isArray(parsed.answer?.accepted)
+      ? parsed.answer.accepted.map((s) => String(s || '').trim()).filter((s) => s && !isPlaceholderAnswer(s))
+      : [];
+  const hasShort = shortAccepted.length > 0;
+
+  return {
+    hasMcq,
+    mcqIndex,
+    hasTf,
+    tfValues,
+    hasShort,
+    shortAccepted,
+    hasExplicitAnswerLine,
+    hasExplainAnswerMention,
+    hasStarOrUnderline,
+  };
 }
 
 export function isQuestionMissingAnswer(q) {
@@ -1307,12 +1270,20 @@ export function computeQuizDiagnostics(questions, extra = {}) {
     }
   }
 
+  const skippedEssayCount = Number(extra.skippedEssayCount) || 0;
+  const mathtypeWarnings = Array.isArray(extra.mathtypeWarnings) ? extra.mathtypeWarnings : [];
   const warnings = [];
   if (missingAnswerCount > 0) {
     warnings.push(`${missingAnswerCount}/${list.length} câu chưa có đáp án.`);
   }
   if (oversizedOptionCount > 0) {
     warnings.push(`${oversizedOptionCount} câu có phương án dài bất thường, nên quét lại cấu trúc bằng AI.`);
+  }
+  if (skippedEssayCount > 0) {
+    warnings.push(`Đã bỏ qua ${skippedEssayCount} câu tự luận.`);
+  }
+  if (mathtypeWarnings.length > 0) {
+    warnings.push(`${mathtypeWarnings.length} công thức MathType cần kiểm tra lại.`);
   }
 
   const confidence =
@@ -1331,6 +1302,8 @@ export function computeQuizDiagnostics(questions, extra = {}) {
     short,
     missingAnswerCount,
     oversizedOptionCount,
+    skippedEssayCount,
+    mathtypeWarnings,
     questionIssues,
     answerKeyAppliedCount: extra.answerKeyAppliedCount || 0,
     explainAppliedCount: extra.explainAppliedCount || 0,
@@ -1343,13 +1316,13 @@ export function computeQuizDiagnostics(questions, extra = {}) {
 /**
  * Bộ quét câu hỏi cục bộ thông minh (Tầng 1):
  * - Nhận JSON (dù dán trực tiếp hay tải file), làm sạch mọi thẻ HTML
- * - Hỗ trợ đề THPT 3 phần (PHẦN I / II / III) kèm bảng đáp án theo từng phần
- * - Nhận diện Đúng/Sai chuẩn kể cả a./a)/đáp án nhiều dòng
+ * - Hỗ trợ đề THPT 3 phần (PHẦN I / II / III) kèm bảng đáp án đa bố cục, tự bỏ qua PHẦN IV / TỰ LUẬN
+ * - Nhận diện Đúng/Sai chuẩn kể cả a./a)/đáp án nhiều dòng và giữ nguyên bảng GFM + định dạng
  */
-export function scanRawQuizDeterministically(rawText) {
+export function scanRawQuizDeterministically(rawText, { tables = [], mathtypeWarnings = [] } = {}) {
   const rawStr = String(rawText || '').replace(/\r\n?/g, '\n').trim();
   if (!rawStr) {
-    return { questions: [], title: '', diagnostics: computeQuizDiagnostics([]) };
+    return { questions: [], title: '', diagnostics: computeQuizDiagnostics([], { mathtypeWarnings }) };
   }
 
   // 1) Kiểm tra nếu người dùng dán thẳng JSON (giữ nguyên JSON trước khi làm sạch từng field bên trong)
@@ -1365,18 +1338,23 @@ export function scanRawQuizDeterministically(rawText) {
   // 2) Làm sạch thẻ HTML trong văn bản dán/tải lên trước khi tách câu
   const clean = cleanHtmlToMarkdown(rawStr, { inline: false });
   if (!clean) {
-    return { questions: [], title: '', diagnostics: computeQuizDiagnostics([]) };
+    return { questions: [], title: '', diagnostics: computeQuizDiagnostics([], { mathtypeWarnings }) };
   }
 
   const allLines = clean.split('\n');
-  const { contentLines, answerKey, explainKey } = extractTrailingAnswerKey(allLines);
+  const { contentLines, answerKey, explainKey } = extractTrailingAnswerKey(allLines, tables);
+
+  const explicitCauRe =
+    /^(?:\*\*|__|#{1,4}\s*)?(?:\[)?(?:câu|bài|question)\s*\d+(?:\])?\s*(?:(?:\(|\[)[^)\]]*(?:\)|\]))*\s*[:.)\-]?/i;
+  const usesExplicitCauKeyword = contentLines.some((ln) => explicitCauRe.test(ln.trim()));
 
   const isQuestionStart = (line) => {
     const t = line.trim();
-    return (
-      /^(?:\*\*|__|#{1,4}\s*)?(?:\[)?(?:câu|bài|question)\s*\d+(?:\])?\s*(?:\([^)]*\))?\s*[:.)\-]?/i.test(t) ||
-      /^(?:\*\*|__)?\d{1,3}\s*[.)]\s+\S/.test(t)
-    );
+    if (!t || isGfmTableLine(t)) return false;
+    if (explicitCauRe.test(t)) return true;
+    // Khi đề đã dùng tường minh "Câu N" / "Bài N", các dòng "1. ...", "2. ..." bên trong là ý liệt kê của câu hỏi, không tách thành câu mới!
+    if (usesExplicitCauKeyword) return false;
+    return /^(?:\*\*|__)?\d{1,3}\s*[.)]\s+\S/.test(t);
   };
 
   const extractQuestionNumber = (line) => {
@@ -1393,45 +1371,65 @@ export function scanRawQuizDeterministically(rawText) {
   let curQNum = null;
   let curPartHint = null;
   let activePartHint = null;
+  let inEssaySection = false;
+  let skippedEssayCount = 0;
   let sawNumberedStart = false;
   let sawAnySection = false;
+
+  const pushCurrentBlock = () => {
+    if (!curLines.length) return;
+    if (curPartHint === 'essay') {
+      skippedEssayCount += 1;
+    } else {
+      blocks.push({ lines: curLines, qNum: curQNum, partHint: curPartHint === 'auto' ? null : curPartHint });
+    }
+    curLines = [];
+    curQNum = null;
+  };
 
   for (const rawLine of contentLines) {
     const trimmed = rawLine.trim();
 
     const detectedPart = detectSectionPartHint(trimmed);
-    if (detectedPart && !isQuestionStart(trimmed)) {
+    if (detectedPart && (!isQuestionStart(trimmed) || /^\d+[.)]\s*(?:câu\s+)?trắc\s+nghiệm/i.test(trimmed.replace(/^(?:\*\*|__)+/, '')))) {
       sawAnySection = true;
-      if (curLines.length) {
-        blocks.push({ lines: curLines, qNum: curQNum, partHint: curPartHint });
-        curLines = [];
-        curQNum = null;
+      pushCurrentBlock();
+      if (detectedPart === 'essay') {
+        inEssaySection = true;
+        activePartHint = 'essay';
+      } else {
+        inEssaySection = false;
+        activePartHint = detectedPart;
       }
-      activePartHint = detectedPart;
       continue;
     }
 
     if (
-      (/^#{1,3}\s+/.test(trimmed) || /^(?:phần|part)\s+[IVX0-9]+/i.test(trimmed)) &&
+      (/^#{1,3}\s+/.test(trimmed) || /^(?:\*\*|__)?(?:phần|part)\s+[IVX0-9]+/i.test(trimmed)) &&
       !isQuestionStart(trimmed)
     ) {
       sawAnySection = true;
-      if (curLines.length) {
-        blocks.push({ lines: curLines, qNum: curQNum, partHint: curPartHint });
-        curLines = [];
-        curQNum = null;
-      }
+      pushCurrentBlock();
       continue;
     }
 
     if (isQuestionStart(rawLine)) {
       sawNumberedStart = true;
-      if (curLines.length > 0) {
-        blocks.push({ lines: curLines, qNum: curQNum, partHint: curPartHint });
+      pushCurrentBlock();
+      if (inEssaySection) {
+        curLines = [rawLine];
+        curQNum = extractQuestionNumber(rawLine);
+        curPartHint = 'essay';
+      } else {
+        curLines = [rawLine];
+        curQNum = extractQuestionNumber(rawLine);
+        curPartHint = activePartHint;
       }
-      curLines = [rawLine];
-      curQNum = extractQuestionNumber(rawLine);
-      curPartHint = activePartHint;
+      continue;
+    }
+
+    if (inEssaySection) {
+      if (curLines.length > 0) curLines.push(rawLine);
       continue;
     }
 
@@ -1440,13 +1438,14 @@ export function scanRawQuizDeterministically(rawText) {
       continue;
     }
 
-    if (trimmed || curLines.length > 0) {
-      curLines.push(rawLine);
+    // Bỏ qua dòng hướng dẫn đầu phần (vd "Thí sinh trả lời từ câu 1 đến câu 12...") nằm giữa tiêu đề PHẦN và Câu 1
+    if (curLines.length === 0) {
+      continue;
     }
+
+    curLines.push(rawLine);
   }
-  if (curLines.length > 0) {
-    blocks.push({ lines: curLines, qNum: curQNum, partHint: curPartHint });
-  }
+  pushCurrentBlock();
 
   let detectedTitle = '';
   if (sawNumberedStart && preambleLines.length > 0) {
@@ -1464,9 +1463,9 @@ export function scanRawQuizDeterministically(rawText) {
       .map((chunk) => chunk.split('\n').filter((l) => l.trim()))
       .filter((arr) => arr.length > 0);
     if (byParagraph.length >= 2) {
-      finalBlocks = byParagraph.map((arr, idx) => ({ lines: arr, qNum: idx + 1, partHint: activePartHint }));
+      finalBlocks = byParagraph.map((arr, idx) => ({ lines: arr, qNum: idx + 1, partHint: activePartHint === 'auto' ? null : activePartHint }));
     } else if (finalBlocks.length === 0 && preambleLines.length > 0) {
-      finalBlocks = [{ lines: preambleLines, qNum: 1, partHint: activePartHint }];
+      finalBlocks = [{ lines: preambleLines, qNum: 1, partHint: activePartHint === 'auto' ? null : activePartHint }];
     }
   }
 
@@ -1482,13 +1481,15 @@ export function scanRawQuizDeterministically(rawText) {
     const extExp = explainKey?.lookup ? explainKey.lookup(blk.partHint, keyNum) : '';
     if (extAns) answerKeyAppliedCount += 1;
     if (extExp) explainAppliedCount += 1;
-    questions.push(parseQuizBlockLines(nonEmpty, questions.length, extAns, blk.partHint, extExp));
+    questions.push(parseQuizBlockLines(nonEmpty, questions.length, extAns, blk.partHint, extExp, blk.qNum));
   }
 
   const diagnostics = computeQuizDiagnostics(questions, {
     source: 'local_text',
     answerKeyAppliedCount,
     explainAppliedCount,
+    skippedEssayCount,
+    mathtypeWarnings,
   });
 
   return { questions, title: detectedTitle, diagnostics };

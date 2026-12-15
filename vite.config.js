@@ -14,7 +14,28 @@ const copyLegacyAssets = () => ({
   },
 });
 
-// Middleware dev-only để test /api/convert ngay trên `npm run dev` mà KHÔNG để lộ GEMINI_API_KEY ra client bundle.
+function mountLocalApiRoute(server, mountPath, relFilePath, fallbackError) {
+  server.middlewares.use(mountPath, async (req, res, next) => {
+    if (req.url && req.url !== '/' && !req.url.startsWith('/?')) {
+      next();
+      return;
+    }
+    try {
+      const apiEntryUrl = `${pathToFileURL(resolve(process.cwd(), relFilePath)).href}?t=${Date.now()}`;
+      const mod = await import(/* @vite-ignore */ apiEntryUrl);
+      await mod.default(req, res);
+    } catch (err) {
+      console.error(`[vite local ${mountPath}]`, err?.message || err);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(JSON.stringify({ error: fallbackError }));
+      }
+    }
+  });
+}
+
+// Middleware dev-only để chạy các serverless API ngay trên `npm run dev` mà không lộ khóa bí mật ra client bundle.
 const localApiMiddleware = (env) => ({
   name: 'knowverse-local-api',
   apply: 'serve',
@@ -25,8 +46,22 @@ const localApiMiddleware = (env) => ({
       'GEMINI_LITE_MODEL',
       'SUPABASE_URL',
       'SUPABASE_PUBLISHABLE_KEY',
+      'SUPABASE_SERVICE_ROLE_KEY',
       'VITE_SUPABASE_URL',
       'VITE_SUPABASE_PUBLISHABLE_KEY',
+      'SMTP_HOST',
+      'SMTP_PORT',
+      'SMTP_USER',
+      'SMTP_PASS',
+      'SMTP_FROM',
+      'RESEND_API_KEY',
+      'SITE_URL',
+      'APP_URL',
+      'VERCEL_URL',
+      'MAIL_CRON_SECRET',
+      'VAPID_PUBLIC_KEY',
+      'VAPID_PRIVATE_KEY',
+      'VAPID_SUBJECT',
     ];
     for (const key of serverKeys) {
       if (!process.env[key] && env[key]) {
@@ -34,24 +69,11 @@ const localApiMiddleware = (env) => ({
       }
     }
 
-    server.middlewares.use('/api/convert', async (req, res, next) => {
-      if (req.url && req.url !== '/' && !req.url.startsWith('/?')) {
-        next();
-        return;
-      }
-      try {
-        const apiEntryUrl = `${pathToFileURL(resolve(process.cwd(), 'api/convert.js')).href}?t=${Date.now()}`;
-        const mod = await import(/* @vite-ignore */ apiEntryUrl);
-        await mod.default(req, res);
-      } catch (err) {
-        console.error('[vite local api/convert]', err?.message || err);
-        if (!res.headersSent) {
-          res.statusCode = 500;
-          res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.end(JSON.stringify({ error: 'ai_failed' }));
-        }
-      }
-    });
+    mountLocalApiRoute(server, '/api/convert', 'api/convert.js', 'ai_failed');
+    mountLocalApiRoute(server, '/api/send-mail', 'api/send-mail.js', 'mail_worker_failed');
+    mountLocalApiRoute(server, '/api/push', 'api/push.js', 'push_worker_failed');
+    mountLocalApiRoute(server, '/api/email-review', 'api/email-review.js', 'email_review_failed');
+    mountLocalApiRoute(server, '/api/delete-account', 'api/delete-account.js', 'delete_account_failed');
   },
 });
 

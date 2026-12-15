@@ -20,10 +20,19 @@ async function parseInvokeError(err, data) {
       if (parsed && typeof parsed === 'object') return parsed;
     } catch {
       try {
-        const parsed2 = await err.context.json();
-        if (parsed2 && typeof parsed2 === 'object') return parsed2;
+        const text = await err.context.clone().text();
+        if (text) {
+          try {
+            const parsed2 = JSON.parse(text);
+            if (parsed2 && typeof parsed2 === 'object') return parsed2;
+          } catch {
+            if (text.includes('password_not_set')) return { error: 'password_not_set' };
+            if (text.includes('wrong_password')) return { error: 'wrong_password' };
+            if (text.includes('locked')) return { error: 'locked', retry_after_sec: 900 };
+          }
+        }
       } catch {
-        // Bỏ qua nếu response không phải JSON
+        // Bỏ qua nếu response không đọc được
       }
     }
   }
@@ -149,18 +158,29 @@ export function promptSetPasswordDialog({
                 let confirmed = false;
                 if (autoConfirmAfterSet) {
                   try {
-                    const confRes = await sb.functions.invoke('confirm-action', { body: { password: pw } });
-                    if (!confRes.error && confRes.data?.confirmed_until) {
-                      confirmed = true;
+                    await sb.auth.refreshSession().catch(() => {});
+                    for (let attempt = 0; attempt < 2; attempt += 1) {
+                      if (attempt > 0) await new Promise((r) => setTimeout(r, 450));
+                      const confRes = await sb.functions.invoke('confirm-action', { body: { password: pw } });
+                      if (!confRes.error && confRes.data?.confirmed_until) {
+                        confirmed = true;
+                        break;
+                      }
                     }
                   } catch {
-                    // Nếu xác nhận ngay lỗi mạng, trả confirmed = false để bước gọi mở lại hộp thoại xác nhận
+                    // Sẽ mở hộp thoại xác nhận nếu xác thực tự động thất bại
                   }
                 }
 
                 p1.value = '';
                 p2.value = '';
-                showToast(confirmed ? 'Đã đặt mật khẩu và xác nhận thành công.' : 'Đã đặt mật khẩu tài khoản thành công.');
+                showToast(
+                  confirmed
+                    ? 'Đã đặt mật khẩu và xác nhận thành công.'
+                    : autoConfirmAfterSet
+                      ? 'Đã đặt mật khẩu. Nhập lại mật khẩu để hoàn tất xác thực.'
+                      : 'Đã đặt mật khẩu tài khoản thành công.'
+                );
                 finish({ ok: true, confirmed });
                 modal.close();
               } catch (err) {
@@ -243,7 +263,7 @@ function openPasswordVerifyOverlay(sb) {
           const tick = () => {
             const m = Math.floor(left / 60);
             const s = left % 60;
-            errEl.textContent = `Bạn đã nhập sai quá 5 lần. Vui lòng thử lại sau ${m} phút ${String(s).padStart(2, '0')} giây.`;
+            errEl.textContent = `Bạn đã nhập sai quá 5 lần. Thử lại sau ${m} phút ${String(s).padStart(2, '0')} giây.`;
             errEl.hidden = false;
             if (left <= 0) {
               clearInterval(countdownTimer);
@@ -265,7 +285,7 @@ function openPasswordVerifyOverlay(sb) {
               e.preventDefault();
               const password = passInput.value;
               if (!password) {
-                errEl.textContent = 'Vui lòng nhập mật khẩu.';
+                errEl.textContent = 'Hãy nhập mật khẩu.';
                 errEl.hidden = false;
                 passInput.focus();
                 return;
@@ -326,11 +346,11 @@ function openPasswordVerifyOverlay(sb) {
                     'Tài khoản này chưa có email liên kết để xác nhận mật khẩu.';
                   errEl.hidden = false;
                 } else if (parsed?.error === 'unauthorized') {
-                  errEl.textContent = 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.';
+                  errEl.textContent = 'Phiên đăng nhập đã hết hạn, hãy đăng nhập lại.';
                   errEl.hidden = false;
                 } else {
                   errEl.textContent =
-                    'Không xác nhận được mật khẩu lúc này. Vui lòng thử lại sau.';
+                    'Không xác nhận được mật khẩu lúc này. Hãy thử lại sau.';
                   errEl.hidden = false;
                 }
               } catch (err) {

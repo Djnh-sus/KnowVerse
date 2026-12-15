@@ -31,7 +31,7 @@
   }
 
   if (gsap) {
-    gsap.ticker.lagSmoothing(500, 33);
+    gsap.ticker.lagSmoothing(0);
     gsap.ticker.add((time) => {
       const ms = time * 1000;
       for (const inst of activeLenis) {
@@ -78,13 +78,18 @@
     }
   }
 
+  function isPageScrollLocked() {
+    const cl = document.body.classList;
+    return cl.contains('scroll-locked') || cl.contains('kv-modal-open') || cl.contains('kv-shell-open');
+  }
+
   function syncPageLenis() {
     if (isReduced()) {
       destroyPageLenis();
       return;
     }
     if (!pageLenis) initPageLenis();
-    if (pageLenis && document.body.classList.contains('scroll-locked')) {
+    if (pageLenis && isPageScrollLocked()) {
       pageLenis.stop();
     }
   }
@@ -96,20 +101,36 @@
   }
 
   function startPageLenis() {
-    if (!pageLenis || document.body.classList.contains('scroll-locked')) return;
-    if (typeof pageLenis.resize === 'function') pageLenis.resize();
-    if (typeof pageLenis.start === 'function') pageLenis.start();
+    if (!pageLenis || isPageScrollLocked()) return;
+    if (typeof pageLenis.dimensions?.resize === 'function') pageLenis.dimensions.resize();
+    else if (pageLenis.isScrolling !== 'smooth' && typeof pageLenis.resize === 'function') pageLenis.resize();
+    if (pageLenis.isStopped) {
+      if (typeof pageLenis.reset === 'function') pageLenis.reset();
+      if (typeof pageLenis.start === 'function') pageLenis.start();
+      if (Math.abs((pageLenis.targetScroll ?? 0) - (global.scrollY || 0)) > 1 && typeof pageLenis.reset === 'function') {
+        pageLenis.reset();
+      }
+    }
   }
 
   function scrollPageInstant(topY) {
     const y = Math.max(0, Number(topY) || 0);
-    if (pageLenis && typeof pageLenis.resize === 'function') {
-      pageLenis.resize();
+    if (pageLenis) {
+      if (typeof pageLenis.dimensions?.resize === 'function') pageLenis.dimensions.resize();
+      const prevY = global.scrollY || 0;
+      if (typeof pageLenis.scrollTo === 'function') {
+        pageLenis.scrollTo(y, { immediate: true, force: true });
+      }
+      if (Math.abs((global.scrollY || 0) - y) > 1) {
+        global.scrollTo({ top: y, left: 0, behavior: 'instant' });
+      }
+      if (Math.abs((global.scrollY || 0) - prevY) > 1 && typeof pageLenis.preventNextNativeScrollEvent === 'function') {
+        pageLenis.preventNextNativeScrollEvent();
+      }
+      if (typeof pageLenis.reset === 'function') pageLenis.reset();
+      return;
     }
     global.scrollTo({ top: y, left: 0, behavior: 'instant' });
-    if (pageLenis && typeof pageLenis.scrollTo === 'function') {
-      pageLenis.scrollTo(y, { immediate: true, force: true });
-    }
   }
 
   function destroyDetailLenis() {

@@ -379,7 +379,7 @@ async function executeLoadForState(seq, sb, me, scope, gradeId, scopeKey, cacheK
     const fetchPosts = async () => {
       let res = await sb
         .from('class_posts')
-        .select('id, class_id, subject_id, author_id, kind, section, title, body, due_at, contribution_id, state, created_at')
+        .select('id, class_id, subject_id, author_id, kind, section, title, body, due_at, max_attempts, last_reminded_at, contribution_id, state, created_at')
         .eq('class_id', scope.id)
         .eq('state', 'active')
         .in('subject_id', subjectIds)
@@ -388,7 +388,7 @@ async function executeLoadForState(seq, sb, me, scope, gradeId, scopeKey, cacheK
       if (res.error && isMissingSchemaError(res.error)) {
         res = await sb
           .from('class_posts')
-          .select('id, class_id, subject_id, author_id, kind, title, body, due_at, contribution_id, state, created_at')
+          .select('id, class_id, subject_id, author_id, kind, section, title, body, due_at, contribution_id, state, created_at')
           .eq('class_id', scope.id)
           .eq('state', 'active')
           .in('subject_id', subjectIds)
@@ -412,12 +412,13 @@ async function executeLoadForState(seq, sb, me, scope, gradeId, scopeKey, cacheK
       sb
         .from('contributions')
         .select(
-          'id, subject_id, lesson_id, author_id, kind, scope, class_id, published_revision_id, created_at, lessons(id, title, subject_id), profiles!contributions_author_id_fkey(display_name, is_teacher, role), revisions!revisions_contribution_id_fkey(id, title)'
+          'id, subject_id, lesson_id, author_id, kind, scope, class_id, is_class_assignment, published_revision_id, created_at, lessons(id, title, subject_id), profiles!contributions_author_id_fkey(display_name, is_teacher, role), revisions!revisions_contribution_id_fkey(id, title)'
         )
         .eq('scope', 'class')
         .eq('class_id', scope.id)
         .eq('state', 'active')
         .eq('visibility', 'scope')
+        .eq('is_class_assignment', false)
         .in('kind', ['summary', 'artifact'])
         .not('published_revision_id', 'is', null)
         .order('created_at', { ascending: false })
@@ -481,7 +482,10 @@ async function executeLoadForState(seq, sb, me, scope, gradeId, scopeKey, cacheK
         : post.kind === 'notice'
           ? 'ly-thuyet'
           : 'tu-luyen';
-      const secLabels = SECTION_LABEL_MAP[targetSection];
+      const isNoticeOnly = post.kind === 'notice' && !post.contribution_id;
+      const secLabels = isNoticeOnly
+        ? { tag: 'Dặn dò GV', meta: 'Dặn dò lớp' }
+        : SECTION_LABEL_MAP[targetSection];
       const dueStr = post.due_at ? ` · Hạn: ${formatDate(post.due_at)}` : '';
       const formatted = {
         title: post.title,
@@ -585,10 +589,11 @@ async function fetchPublishedContributionsForScope(sb, subjectIds, scope, has05b
   let q = sb
     .from('contributions')
     .select(
-      'id, subject_id, lesson_id, author_id, kind, scope, visibility, school_id, class_id, published_revision_id, created_at, lessons(id, title, subject_id), profiles!contributions_author_id_fkey(display_name), revisions!revisions_contribution_id_fkey(id, title, reviewed_at)'
+      'id, subject_id, lesson_id, author_id, kind, scope, visibility, school_id, class_id, is_class_assignment, published_revision_id, created_at, lessons(id, title, subject_id), profiles!contributions_author_id_fkey(display_name), revisions!revisions_contribution_id_fkey(id, title, reviewed_at)'
     )
     .in('subject_id', subjectIds)
     .eq('state', 'active')
+    .eq('is_class_assignment', false)
     .not('published_revision_id', 'is', null)
     .order('created_at', { ascending: false });
 
@@ -622,40 +627,24 @@ async function fetchPublishedContributionsForScope(sb, subjectIds, scope, has05b
     console.error('[KV_ADAPTER] Lỗi tải danh sách bài đã duyệt:', res.error);
     return [];
   }
-  const rows = Array.isArray(res.data) ? res.data : [];
+  const rows = (Array.isArray(res.data) ? res.data : []).filter((r) => !r?.is_class_assignment);
   if (!rows.length) return rows;
 
-  // Nạp điểm sao trung bình & lượt đánh giá theo từng cặp (môn, loại) đang có bài công khai
-  const pairMap = new Map();
-  for (const row of rows) {
-    const subId = row?.subject_id || row?.lessons?.subject_id;
-    const kind = row?.kind;
-    if (!subId || !kind) continue;
-    if (row.visibility && row.visibility !== 'scope') continue;
-    const key = `${subId}::${kind}`;
-    if (!pairMap.has(key)) pairMap.set(key, { subjectId: subId, kind });
-  }
+  // Nạp điểm sao trung bình & lượt xem bằng 1 lượt RPC gộp (06p), dự phòng cặp (môn, loại) nếu RPC chưa sẵn sàng
+  const scopeIds = rows
+    .filter((row) => row?.id && (!row.visibility || row.visibility === 'scope'))
+    .map((row) => row.id);
 
-  if (pairMap.size > 0) {
-    const pScope = has05b ? scope?.type || 'public' : null;
-    const pScopeId = has05b && scope?.type !== 'public' ? scope?.id || null : null;
-    const cardResults = await Promise.all(
-      Array.from(pairMap.values()).map(({ subjectId, kind }) =>
-        Promise.resolve(
-          sb.rpc('list_subject_contribution_cards', {
-            p_subject: subjectId,
-            p_kind: kind,
-            p_scope: pScope,
-            p_scope_id: pScopeId,
-            p_unassigned_only: false,
-          })
-        ).catch(() => ({ data: null }))
-      )
-    );
+  if (scopeIds.length > 0) {
     const statsById = new Map();
-    for (const r of cardResults) {
-      if (!r?.error && Array.isArray(r?.data)) {
-        for (const card of r.data) {
+    let batchOk = false;
+    try {
+      const batchRes = await sb.rpc('list_scope_contribution_stats', {
+        p_contributions: scopeIds,
+      });
+      if (!batchRes.error && Array.isArray(batchRes.data)) {
+        batchOk = true;
+        for (const card of batchRes.data) {
           if (card?.contribution_id) {
             statsById.set(card.contribution_id, {
               rating_avg: card.rating_avg != null ? Number(card.rating_avg) : null,
@@ -666,7 +655,53 @@ async function fetchPublishedContributionsForScope(sb, subjectIds, scope, has05b
           }
         }
       }
+    } catch {
+      batchOk = false;
     }
+
+    if (!batchOk) {
+      const pairMap = new Map();
+      for (const row of rows) {
+        const subId = row?.subject_id || row?.lessons?.subject_id;
+        const kind = row?.kind;
+        if (!subId || !kind) continue;
+        if (row.visibility && row.visibility !== 'scope') continue;
+        const key = `${subId}::${kind}`;
+        if (!pairMap.has(key)) pairMap.set(key, { subjectId: subId, kind });
+      }
+      if (pairMap.size > 0) {
+        const pScope = has05b ? scope?.type || 'public' : null;
+        const pScopeId = has05b && scope?.type !== 'public' ? scope?.id || null : null;
+        const cardResults = await Promise.all(
+          Array.from(pairMap.values()).map(({ subjectId, kind }) =>
+            Promise.resolve(
+              sb.rpc('list_subject_contribution_cards', {
+                p_subject: subjectId,
+                p_kind: kind,
+                p_scope: pScope,
+                p_scope_id: pScopeId,
+                p_unassigned_only: false,
+              })
+            ).catch(() => ({ data: null }))
+          )
+        );
+        for (const r of cardResults) {
+          if (!r?.error && Array.isArray(r?.data)) {
+            for (const card of r.data) {
+              if (card?.contribution_id) {
+                statsById.set(card.contribution_id, {
+                  rating_avg: card.rating_avg != null ? Number(card.rating_avg) : null,
+                  rating_count: Number(card.rating_count || 0),
+                  my_stars: card.my_stars != null ? Number(card.my_stars) : 0,
+                  view_count: Number(card.view_count || 0),
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+
     if (statsById.size > 0) {
       for (const row of rows) {
         const st = statsById.get(row.id);

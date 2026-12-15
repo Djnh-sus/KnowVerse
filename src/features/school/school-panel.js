@@ -1,6 +1,5 @@
 // src/features/school/school-panel.js — Điều phối màn Quản lý trường.
 import { probeSchema05b } from '../../app/capabilities.js';
-import { renderReviewQueuePanel } from '../review/review-queue.js';
 import { renderReportsPanel } from '../admin/reports-panel.js';
 import { registerManageTab, createManageWorkspace } from '../../ui/manage-shell.js';
 import { createCustomSelect } from '../../ui/select.js';
@@ -15,7 +14,6 @@ const ALL_SCHOOL_TABS = [
   { key: 'classes', label: 'Lớp học', managerOnly: true },
   { key: 'subjects', label: 'Môn học', managerOnly: true },
   { key: 'posts', label: 'Bài đã đăng', managerOnly: false },
-  { key: 'queue', label: 'Duyệt bài', managerOnly: false },
   { key: 'stats', label: 'Thống kê môn', managerOnly: false },
   { key: 'reports', label: 'Báo lỗi', managerOnly: false },
 ];
@@ -30,7 +28,7 @@ async function fetchSchoolTeachers(sb, schoolId) {
   return data || [];
 }
 
-function renderSchoolPanel(container, { me, goBack }) {
+export function renderSchoolPanel(container, { me, goBack }) {
   const sb = window.KV_SB;
   clearEl(container);
   const schoolTeacherEntries = Array.isArray(me?.schoolSubjectEntries) ? me.schoolSubjectEntries : [];
@@ -42,7 +40,7 @@ function renderSchoolPanel(container, { me, goBack }) {
 
   let schools = [];
   let activeSchoolId = null;
-  let activeTab = me.canManageSchool ? 'members' : 'queue';
+  let activeTab = me.canManageSchool ? 'members' : 'posts';
   let subCleanup = null;
   let schoolSelCtrl = null;
 
@@ -78,7 +76,7 @@ function renderSchoolPanel(container, { me, goBack }) {
   };
 
   const renderSubtabs = () => {
-    activeTab = ws.setTabs(getVisibleTabs(), activeTab) || 'queue';
+    activeTab = ws.setTabs(getVisibleTabs(), activeTab) || 'posts';
     ws.setTitle(isFullManagerFor(activeSchoolId) ? 'Quản lý trường' : 'Quản lý môn trường');
   };
 
@@ -91,7 +89,6 @@ function renderSchoolPanel(container, { me, goBack }) {
     }
 
     const fullMgr = isFullManagerFor(activeSchoolId);
-    const activeSchoolObj = schools.find((s) => s.id === activeSchoolId) || null;
     const shared = {
       sb,
       me,
@@ -108,24 +105,6 @@ function renderSchoolPanel(container, { me, goBack }) {
     if (activeTab === 'classes' && fullMgr) return renderSchoolClassesTab(shared);
     if (activeTab === 'subjects' && fullMgr) return renderSchoolSubjectsTab(shared);
     if (activeTab === 'posts') return renderSchoolPostsTab(shared);
-    if (activeTab === 'queue') {
-      let queueCtrl = null;
-      ws.setTopBar({
-        title: activeSchoolObj?.name ? `Duyệt bài · ${activeSchoolObj.name}` : 'Duyệt bài thuộc trường',
-        searchPlaceholder: 'Tìm bài chờ duyệt theo tiêu đề, tác giả hoặc môn...',
-        debounceMs: 120,
-        onSearch: (q) => queueCtrl?.setSearchQuery?.(q),
-      });
-      subCleanup = renderReviewQueuePanel(bodyHost, {
-        me,
-        lockedMode: 'school',
-        fixedSchoolId: activeSchoolId,
-        onController: (ctrl) => {
-          queueCtrl = ctrl;
-        },
-      });
-      return;
-    }
     if (activeTab === 'stats') return renderSchoolStatsTab(shared);
     if (activeTab === 'reports') {
       ws.setTopBar({ title: 'Báo lỗi thuộc trường' });

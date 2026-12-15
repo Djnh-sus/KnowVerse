@@ -1,4 +1,5 @@
 // src/app/content-router.js — Đồng bộ URL sâu (/bai/<id>, /bai/lop-<id>, /de/<id>, /de/ngan-hang-<slug>, /de/on-cau-sai-<slug>) trên cùng phiên, hỗ trợ Back & F5 giữ nguyên ngữ cảnh xuất phát.
+import { isNavPopstateConsumed } from './nav-stack.js';
 
 const ORIGIN_STORAGE_KEY = 'kv_nav_origin_v1';
 const PENDING_DEEP_ROUTE_KEY = 'kv_pending_deep_route_v1';
@@ -52,7 +53,13 @@ export function consumeOriginSnapshot() {
 
 export function buildContentRoutePath(type, idOrMode, subjectName = '') {
   if (type === 'quiz') {
-    if (idOrMode && idOrMode !== 'pool' && idOrMode !== 'wrong') {
+    if (
+      idOrMode &&
+      idOrMode !== 'pool' &&
+      idOrMode !== 'wrong' &&
+      idOrMode !== 'system_bank' &&
+      idOrMode !== 'bank'
+    ) {
       return `/de/${encodeURIComponent(String(idOrMode))}`;
     }
     const slug = slugifySegment(subjectName);
@@ -176,6 +183,14 @@ export function parseInitialRouteInput(rawInput) {
         canonicalPath: `/bai/${encodeURIComponent(contribParam)}`,
       };
     }
+    const classPostParam = (url.searchParams.get('class_post') || '').trim();
+    if (classPostParam) {
+      return {
+        type: 'class_post',
+        id: classPostParam,
+        canonicalPath: `/bai/lop-${encodeURIComponent(classPostParam)}`,
+      };
+    }
     return parseContentRoutePath(url.pathname);
   } catch {
     return parseContentRoutePath(raw);
@@ -185,7 +200,8 @@ export function parseInitialRouteInput(rawInput) {
 function ensurePopstateListener() {
   if (popListenerBound) return;
   popListenerBound = true;
-  window.addEventListener('popstate', () => {
+  window.addEventListener('popstate', (event) => {
+    if (isNavPopstateConsumed(event)) return;
     const top = routeStack[routeStack.length - 1];
     if (!top) return;
     const currentPath = window.location.pathname;
@@ -268,6 +284,19 @@ export function pushContentRoute(path, onPopClose) {
   };
 }
 
+export function replaceActiveContentRoute(nextPath) {
+  if (!nextPath || window.location.protocol === 'file:') return;
+  const top = routeStack[routeStack.length - 1];
+  if (!top || top.released) return;
+  if (top.path === nextPath) return;
+  top.path = nextPath;
+  try {
+    window.history.replaceState({ kvRouteId: top.id, kvRoutePath: nextPath }, '', nextPath);
+  } catch {
+    /* bỏ qua nếu trình duyệt chặn history */
+  }
+}
+
 export function consumeInitialContentRoute() {
   const memRaw = window.__kvInitialRoute || '';
   if (memRaw) {
@@ -316,6 +345,17 @@ export function consumeInitialContentRoute() {
         id: contribParam,
         preferQuiz: false,
         canonicalPath: `/bai/${encodeURIComponent(contribParam)}`,
+      };
+    }
+    const classPostParam = (url.searchParams.get('class_post') || '').trim();
+    if (classPostParam) {
+      url.searchParams.delete('class_post');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+      window.__kvPendingDeepRoute = `/bai/lop-${encodeURIComponent(classPostParam)}`;
+      return {
+        type: 'class_post',
+        id: classPostParam,
+        canonicalPath: `/bai/lop-${encodeURIComponent(classPostParam)}`,
       };
     }
   } catch {

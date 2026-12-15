@@ -1,6 +1,7 @@
 // src/ui/shell/full-page.js — Khung trang toàn màn nền sao bỏ chấm: ẩn nội dung hoàn toàn lúc load 12 chấm, tiêu đề lớn căn giữa trên cùng, rộng 900px (~0.8x).
-import { h, clearEl, svgEl, iconSearch } from '../dom.js';
+import { h, clearEl, svgEl, iconSearch, iconClose } from '../dom.js';
 import { attachScopedLenis } from '../modal.js';
+import { pushNavLayer, removeNavLayer, NAV_PRIORITIES } from '../../app/nav-stack.js';
 import {
   isShellMotionReduced,
   createPageLoaderElement,
@@ -9,16 +10,20 @@ import {
 
 const NARROW_BREAKPOINT_PX = 900;
 const MIN_LOAD_BEAT_MS = 170;
+const SHELL_ROOT_NAV_ID = 'kv-shell-root';
+const DOCK_PAGE_KEYS = new Set(['home', 'classes', 'manage', 'notifications', 'profile']);
 
 let shellRootEl = null;
 let stageHostEl = null;
 let activePageId = null;
 let activeDockKey = null;
 let pageSessionSeq = 0;
+let subNavSeq = 0;
 let viewStack = [];
 let depthListener = null;
 let closeListener = null;
-let keyListenerBound = false;
+let savedHostWindowScrollY = null;
+let isPoppingSubView = false;
 
 /**
  * Kiểm tra viewport hiện tại có thuộc giao diện hẹp (<= 900px) hay không.
@@ -47,7 +52,7 @@ export function iconShellBackChevron() {
 }
 
 /**
- * Tạo nút "Quay về" dạng viên thuốc giống hệt lúc mở môn học.
+ * Tạo nút "Quay về" dạng vuông bo góc đồng bộ với màn Quản lý; tự thu gọn thành icon X trên màn hình <= 640px.
  * @param {{ label?: string, onClick: () => void }} opts
  * @returns {HTMLButtonElement}
  */
@@ -58,40 +63,13 @@ export function createShellBackButton({ label = 'Quay về', onClick }) {
       type: 'button',
       className: 'kv-shell-back-pill',
       'aria-label': label,
+      title: label,
       onClick,
     },
-    h('span', { className: 'kv-shell-back-icon', 'aria-hidden': 'true' }, iconShellBackChevron()),
-    h('span', null, label)
+    h('span', { className: 'kv-shell-back-icon kv-back-icon-chevron', 'aria-hidden': 'true' }, iconShellBackChevron()),
+    h('span', { className: 'kv-shell-back-label' }, label),
+    h('span', { className: 'kv-shell-back-close', 'aria-hidden': 'true' }, iconClose())
   );
-}
-
-/**
- * Kiểm tra có hộp thoại hoặc menu nào đang nằm phía trên vỏ trang toàn màn hay không.
- * @returns {boolean}
- */
-function hasHigherOverlayOpen() {
-  if (document.querySelector('.kv-app-overlay:not([hidden])')) return true;
-  if (document.querySelector('.kv-portal-overlay:not([hidden]):not(.is-closing)')) return true;
-  const menu = document.getElementById('menu');
-  if (menu && !menu.hidden) return true;
-  return false;
-}
-
-/**
- * Gắn sự kiện phím Escape để quay lại mục cha khi đang ở trang con.
- */
-function ensureEscapeListener() {
-  if (keyListenerBound) return;
-  keyListenerBound = true;
-  document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !activePageId) return;
-    if (hasHigherOverlayOpen()) return;
-    if (viewStack.length > 1) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      popShellSubView();
-    }
-  });
 }
 
 /**
@@ -115,16 +93,21 @@ function ensureShellRoot() {
     stageHostEl
   );
   document.body.appendChild(shellRootEl);
-  ensureEscapeListener();
   return shellRootEl;
 }
 
 /**
  * Dọn sạch toàn bộ cleanup và Lenis của một tầng view khi đóng.
  * @param {object} entry
+ * @param {{ keepRootNav?: boolean, skipHistory?: boolean }} [opts]
  */
-function destroyViewEntry(entry) {
+function destroyViewEntry(entry, { keepRootNav = false, skipHistory = false } = {}) {
   if (!entry) return;
+  if (entry.navId && !(keepRootNav && entry.navId === SHELL_ROOT_NAV_ID)) {
+    const navId = entry.navId;
+    entry.navId = null;
+    removeNavLayer(navId, { skipHistory });
+  }
   entry.swipeCleanup?.();
   entry.lenisCtrl?.destroy?.();
   for (const fn of entry.cleanups) {
@@ -143,7 +126,8 @@ function destroyViewEntry(entry) {
  */
 function emitDepthChange() {
   if (typeof depthListener === 'function') {
-    depthListener({ depth: viewStack.length, pageId: activePageId, dockKey: activeDockKey });
+    const hideDock = Boolean(activePageId) && !DOCK_PAGE_KEYS.has(activeDockKey);
+    depthListener({ depth: viewStack.length, pageId: activePageId, dockKey: activeDockKey, hideDock });
   }
 }
 
@@ -154,12 +138,22 @@ function emitDepthChange() {
  */
 function applyEntryScrollSync(entry, targetTop) {
   if (!entry?.scrollEl) return;
-  entry.scrollEl.scrollTop = targetTop;
+  const y = Math.max(0, Number(targetTop) || 0);
   const lenis = entry.lenisCtrl?.instance;
   if (lenis) {
-    lenis.resize?.();
-    lenis.scrollTo?.(targetTop, { immediate: true, force: true });
+    lenis.dimensions?.resize?.();
+    const prevY = entry.scrollEl.scrollTop || 0;
+    lenis.scrollTo?.(y, { immediate: true, force: true });
+    if (Math.abs((entry.scrollEl.scrollTop || 0) - y) > 1) {
+      entry.scrollEl.scrollTop = y;
+    }
+    if (Math.abs((entry.scrollEl.scrollTop || 0) - prevY) > 1) {
+      lenis.preventNextNativeScrollEvent?.();
+    }
+    lenis.reset?.();
+    return;
   }
+  entry.scrollEl.scrollTop = y;
 }
 
 /**
@@ -171,24 +165,35 @@ function restoreEntryScroll(entry) {
   if (!entry?.scrollEl) return 0;
   const targetTop = Math.max(0, Number(entry.savedScrollTop) || 0);
   applyEntryScrollSync(entry, targetTop);
-  entry.lenisCtrl?.instance?.start?.();
-  requestAnimationFrame(() => {
-    if (!entry.scrollEl?.isConnected || entry.layerEl?.hidden) return;
-    if (Math.abs(entry.scrollEl.scrollTop - targetTop) > 1) {
-      applyEntryScrollSync(entry, targetTop);
+  const lenis = entry.lenisCtrl?.instance;
+  if (lenis) {
+    lenis.start?.();
+    if (Math.abs((lenis.targetScroll ?? 0) - (entry.scrollEl.scrollTop || 0)) > 1) {
+      lenis.reset?.();
     }
-  });
+  }
   return targetTop;
 }
 
 /**
- * Tạo bộ điều hợp thanh tìm kiếm/hành động chuẩn (tương thích ws.setTopBar của các tab Cá nhân cũ).
+ * Tạo bộ điều hợp thanh tìm kiếm/hành động chuẩn (tự ghép nút Quay về kế thanh tìm kiếm khi trang con có thanh tìm kiếm).
  * @param {HTMLElement} barSlot
+ * @param {{ backBtn?: HTMLElement|null, headEl?: HTMLElement|null, backHomeSlot?: HTMLElement|null, onLayoutChange?: Function|null }} [opts]
  * @returns {{ setTopBar: Function, destroy: Function }}
  */
-export function createShellTopBarAdapter(barSlot) {
+export function createShellTopBarAdapter(
+  barSlot,
+  { backBtn = null, headEl = null, backHomeSlot = null, onLayoutChange = null } = {}
+) {
   let searchTimer = null;
   let searchInputEl = null;
+
+  const restoreBackButtonHome = () => {
+    if (backBtn && backHomeSlot && backBtn.parentNode !== backHomeSlot) {
+      backHomeSlot.appendChild(backBtn);
+    }
+    headEl?.classList.remove('is-title-only');
+  };
 
   const setTopBar = ({
     searchPlaceholder = '',
@@ -197,10 +202,14 @@ export function createShellTopBarAdapter(barSlot) {
     actions = [],
   } = {}) => {
     clearTimeout(searchTimer);
+    restoreBackButtonHome();
     clearEl(barSlot);
     const hasSearch = typeof onSearch === 'function' && Boolean(searchPlaceholder);
     const actionNodes = (Array.isArray(actions) ? actions : []).filter(Boolean);
-    if (!hasSearch && !actionNodes.length) return;
+    if (!hasSearch && !actionNodes.length) {
+      onLayoutChange?.();
+      return;
+    }
 
     const searchBox = hasSearch
       ? (() => {
@@ -228,9 +237,23 @@ export function createShellTopBarAdapter(barSlot) {
       ? h('div', { className: 'kv-shell-bar-actions' }, actionNodes)
       : null;
 
-    if (searchBox || actionsWrap) {
-      barSlot.appendChild(h('div', { className: 'kv-shell-toolbar' }, searchBox, actionsWrap));
+    const dockBackIntoBar = Boolean(backBtn && hasSearch);
+    if (dockBackIntoBar) {
+      headEl?.classList.add('is-title-only');
     }
+
+    if (searchBox || actionsWrap) {
+      barSlot.appendChild(
+        h(
+          'div',
+          { className: `kv-shell-toolbar${dockBackIntoBar ? ' has-back-btn' : ''}` },
+          searchBox,
+          actionsWrap,
+          dockBackIntoBar ? backBtn : null
+        )
+      );
+    }
+    onLayoutChange?.();
   };
 
   return {
@@ -251,7 +274,7 @@ export function createShellTopBarAdapter(barSlot) {
  * @param {HTMLElement} rootEl
  * @returns {object}
  */
-function createPageModalBridge(onRequestClose, onAddCleanup, rootEl) {
+function createPageModalBridge(onRequestClose, onAddCleanup, rootEl, onSetBeforeClose = null) {
   const handleClose = (arg) => {
     const opts = arg === true ? { immediate: true } : arg && typeof arg === 'object' ? arg : {};
     onRequestClose(opts);
@@ -262,7 +285,9 @@ function createPageModalBridge(onRequestClose, onAddCleanup, rootEl) {
     body: rootEl,
     locked: false,
     onCleanup: onAddCleanup,
-    setBeforeClose() {},
+    setBeforeClose(fn) {
+      onSetBeforeClose?.(typeof fn === 'function' ? fn : null);
+    },
     setCloseLabel() {},
     setHeaderExtra() {},
     setSize() {},
@@ -291,14 +316,17 @@ function buildViewLayer({
   const containerEl = h('div', { className: 'kv-shell-container' });
 
   let headEl = null;
+  let backBtn = null;
+  let backHomeSlot = null;
   if (isSubView && !hideHeader) {
-    const backBtn = createShellBackButton({ label: backLabel, onClick: () => onBack?.() });
+    backBtn = createShellBackButton({ label: backLabel, onClick: () => onBack?.() });
+    backHomeSlot = h('div', { className: 'kv-shell-subhead-right' }, backBtn);
     headEl = h(
       'div',
       { className: 'kv-shell-subhead' },
-      h('div', { className: 'kv-shell-subhead-left' }, backBtn),
+      h('div', { className: 'kv-shell-subhead-left', 'aria-hidden': 'true' }),
       title ? h('h2', { className: 'kv-shell-subtitle' }, title) : h('span'),
-      h('div', { className: 'kv-shell-subhead-right', 'aria-hidden': 'true' })
+      backHomeSlot
     );
     containerEl.append(headEl, barSlot, contentEl);
   } else if (!isSubView && showTitle && title) {
@@ -329,10 +357,30 @@ function buildViewLayer({
     scrollEl
   );
 
-  const wsAdapter = createShellTopBarAdapter(barSlot);
+  const lenisCtrl = attachScopedLenis(scrollEl, containerEl);
+  const syncLenisBounds = () => {
+    requestAnimationFrame(() => {
+      if (!layerEl.isConnected || layerEl.hidden || layerEl.classList.contains('is-obscured')) return;
+      const lenis = lenisCtrl?.instance;
+      if (!lenis) return;
+      if (lenis.isScrolling === 'smooth') {
+        lenis.dimensions?.resize?.();
+      } else {
+        lenis.resize?.();
+      }
+    });
+  };
+
+  const wsAdapter = createShellTopBarAdapter(barSlot, {
+    backBtn,
+    headEl,
+    backHomeSlot,
+    onLayoutChange: syncLenisBounds,
+  });
   cleanups.push(() => wsAdapter.destroy());
 
-  const lenisCtrl = attachScopedLenis(scrollEl, containerEl);
+  window.addEventListener('resize', syncLenisBounds, { passive: true });
+  cleanups.push(() => window.removeEventListener('resize', syncLenisBounds));
 
   return {
     isSubView,
@@ -348,6 +396,8 @@ function buildViewLayer({
     cleanups,
     savedScrollTop: 0,
     swipeCleanup: null,
+    navId: null,
+    beforeClose: null,
   };
 }
 
@@ -458,7 +508,11 @@ async function executeIsolatedLoad(entry, renderTask, { loadLabel = 'Đang tải
 
   entry.loaderStageEl.hidden = true;
   clearEl(entry.loaderStageEl);
+  if ((entry.scrollEl.scrollTop || 0) > 1) {
+    applyEntryScrollSync(entry, 0);
+  }
   entry.scrollEl.classList.remove('is-loading-hidden');
+  entry.lenisCtrl?.instance?.dimensions?.resize?.();
 
   // Chỉ reset đúng các khối top-level sắp reveal (tránh đụng transform của thumb thanh trượt bên trong)
   const revealBlocks = collectRevealBlocks(entry);
@@ -486,7 +540,9 @@ export async function pushShellSubView({
   const mySeq = pageSessionSeq;
   const parentEntry = viewStack[viewStack.length - 1] || null;
   if (parentEntry) {
-    parentEntry.savedScrollTop = parentEntry.scrollEl.scrollTop;
+    parentEntry.savedScrollTop = Math.max(0, parentEntry.scrollEl.scrollTop || 0);
+    parentEntry.lenisCtrl?.instance?.stop?.();
+    parentEntry.layerEl.style.pointerEvents = 'none';
   }
 
   const nextEntry = buildViewLayer({
@@ -494,8 +550,15 @@ export async function pushShellSubView({
     title,
     hideHeader,
     backLabel,
-    onBack: () => popShellSubView(),
+    onBack: () => {
+      if (nextEntry.beforeClose?.() === false) return;
+      popShellSubView();
+    },
   });
+  const setBeforeClose = (fn) => {
+    nextEntry.beforeClose = typeof fn === 'function' ? fn : null;
+  };
+  nextEntry.navId = `kv-shell-sub-${++subNavSeq}`;
 
   const reduced = isShellMotionReduced();
 
@@ -508,8 +571,10 @@ export async function pushShellSubView({
     modal: createPageModalBridge(
       () => popShellSubView(),
       (fn) => typeof fn === 'function' && nextEntry.cleanups.push(fn),
-      nextEntry.layerEl
+      nextEntry.layerEl,
+      setBeforeClose
     ),
+    setBeforeClose,
     onCleanup: (fn) => typeof fn === 'function' && nextEntry.cleanups.push(fn),
     pushSubView: pushShellSubView,
     popSubView: popShellSubView,
@@ -517,15 +582,30 @@ export async function pushShellSubView({
   };
 
   viewStack.push(nextEntry);
+  pushNavLayer({
+    id: nextEntry.navId,
+    priority: NAV_PRIORITIES.SUBVIEW,
+    trackHistory: true,
+    isOpen: () => viewStack.includes(nextEntry),
+    onBack: () => {
+      if (nextEntry.beforeClose?.() === false) return false;
+      popShellSubView();
+      return true;
+    },
+  });
   emitDepthChange();
 
   if (parentEntry) {
     if (!reduced) await blurDimOutLayer(parentEntry.layerEl);
-    if (mySeq !== pageSessionSeq) return;
-    parentEntry.savedScrollTop = parentEntry.scrollEl.scrollTop;
-    parentEntry.lenisCtrl?.instance?.stop?.();
-    parentEntry.layerEl.hidden = true;
+    if (mySeq !== pageSessionSeq || !viewStack.includes(nextEntry)) {
+      parentEntry.layerEl.style.pointerEvents = '';
+      parentEntry.layerEl.style.filter = '';
+      return;
+    }
+    parentEntry.layerEl.classList.add('is-obscured');
+    if ('inert' in parentEntry.layerEl) parentEntry.layerEl.inert = true;
     parentEntry.layerEl.style.opacity = '';
+    parentEntry.layerEl.style.pointerEvents = '';
   }
 
   stageHostEl.appendChild(nextEntry.layerEl);
@@ -540,37 +620,56 @@ export async function pushShellSubView({
  * Quay lại tầng trang cha trước đó và khôi phục đúng vị trí cuộn cũ (thống nhất hiệu ứng mờ -> hiện trên mọi cỡ màn).
  */
 export async function popShellSubView() {
-  if (viewStack.length <= 1) return;
+  if (viewStack.length <= 1 || isPoppingSubView) return;
 
-  const popped = viewStack.pop();
-  const parentEntry = viewStack[viewStack.length - 1];
-  const reduced = isShellMotionReduced();
+  isPoppingSubView = true;
+  const mySeq = pageSessionSeq;
+  try {
+    const popped = viewStack.pop();
+    const parentEntry = viewStack[viewStack.length - 1];
+    const reduced = isShellMotionReduced();
 
-  emitDepthChange();
+    if (popped?.navId) {
+      const navId = popped.navId;
+      popped.navId = null;
+      removeNavLayer(navId);
+    }
+    popped?.lenisCtrl?.instance?.stop?.();
+    if (popped?.layerEl) popped.layerEl.style.pointerEvents = 'none';
 
-  if (!reduced) {
-    await blurDimOutLayer(popped.layerEl);
-  }
-  destroyViewEntry(popped);
+    if (!reduced) {
+      await blurDimOutLayer(popped.layerEl);
+    }
+    destroyViewEntry(popped);
+    if (mySeq !== pageSessionSeq || !parentEntry?.layerEl?.isConnected) return;
 
-  parentEntry.layerEl.hidden = false;
-  parentEntry.layerEl.style.opacity = '';
-  parentEntry.layerEl.style.transform = '';
-  const restoredTop = restoreEntryScroll(parentEntry);
-  if (restoredTop > 0 && window.gsap) {
-    window.gsap.killTweensOf(parentEntry.layerEl);
-    window.gsap.fromTo(
-      parentEntry.layerEl,
-      { opacity: 0 },
-      {
-        opacity: 1,
-        duration: reduced ? 0.11 : 0.2,
-        ease: 'power2.out',
-        clearProps: 'opacity',
-      }
-    );
-  } else {
-    revealTopToBottom(parentEntry.containerEl, { targets: collectRevealBlocks(parentEntry) });
+    parentEntry.layerEl.style.opacity = '0';
+    parentEntry.layerEl.style.transform = '';
+    parentEntry.layerEl.style.filter = '';
+    parentEntry.layerEl.style.pointerEvents = '';
+    parentEntry.layerEl.hidden = false;
+    parentEntry.layerEl.classList.remove('is-obscured');
+    if ('inert' in parentEntry.layerEl) parentEntry.layerEl.inert = false;
+    const restoredTop = restoreEntryScroll(parentEntry);
+    emitDepthChange();
+    if (restoredTop > 0 && window.gsap) {
+      window.gsap.killTweensOf(parentEntry.layerEl);
+      window.gsap.fromTo(
+        parentEntry.layerEl,
+        { opacity: 0 },
+        {
+          opacity: 1,
+          duration: reduced ? 0.11 : 0.2,
+          ease: 'power2.out',
+          clearProps: 'opacity',
+        }
+      );
+    } else {
+      parentEntry.layerEl.style.opacity = '';
+      revealTopToBottom(parentEntry.containerEl, { targets: collectRevealBlocks(parentEntry) });
+    }
+  } finally {
+    isPoppingSubView = false;
   }
 }
 
@@ -592,22 +691,31 @@ export async function openShellPage({
   const root = ensureShellRoot();
   const mySeq = ++pageSessionSeq;
   if (window.gsap) window.gsap.killTweensOf(root);
-  root.style.opacity = '';
   const wasOpen = Boolean(activePageId);
+  const wasClosing = !wasOpen && document.body.classList.contains('kv-shell-open') && !root.hidden;
+  if (!wasClosing) root.style.opacity = '';
 
   if (wasOpen && !isShellMotionReduced() && viewStack.length > 0) {
     const prevTop = viewStack[viewStack.length - 1];
+    prevTop.lenisCtrl?.instance?.stop?.();
+    if (prevTop.layerEl) prevTop.layerEl.style.pointerEvents = 'none';
     await blurDimOutLayer(prevTop.layerEl);
     if (mySeq !== pageSessionSeq) return;
   }
   while (viewStack.length > 0) {
-    destroyViewEntry(viewStack.pop());
+    destroyViewEntry(viewStack.pop(), { keepRootNav: wasOpen });
+  }
+
+  if (!wasOpen && !wasClosing && document.body.classList.contains('lite')) {
+    savedHostWindowScrollY = Math.max(0, window.scrollY || 0);
+    window.LiteMotionFX?.stopPageLenis?.();
   }
 
   activePageId = id;
   activeDockKey = dockKey;
   root.setAttribute('aria-label', title);
   root.dataset.pageId = id;
+  root.dataset.hideDock = DOCK_PAGE_KEYS.has(dockKey) ? '0' : '1';
   root.hidden = false;
   document.body.classList.add('kv-shell-open');
   window.KnowVerse3D?.setOverlayOpen?.(true);
@@ -620,20 +728,42 @@ export async function openShellPage({
       accountMenu.hidden = true;
       accountMenu.style.pointerEvents = '';
       document.getElementById('avatar')?.setAttribute('aria-expanded', 'false');
+      removeNavLayer('kv-portal-menu');
     }
   }
 
   if (!wasOpen && window.gsap && !isShellMotionReduced()) {
-    window.gsap.fromTo(
-      root,
-      { opacity: 0 },
-      { opacity: 1, duration: 0.18, ease: 'power2.out', clearProps: 'opacity' }
-    );
+    if (wasClosing) {
+      window.gsap.to(root, { opacity: 1, duration: 0.16, ease: 'power2.out', clearProps: 'opacity' });
+    } else {
+      window.gsap.fromTo(
+        root,
+        { opacity: 0 },
+        { opacity: 1, duration: 0.18, ease: 'power2.out', clearProps: 'opacity' }
+      );
+    }
+  } else if (wasClosing) {
+    root.style.opacity = '';
   }
 
   const rootEntry = buildViewLayer({ isSubView: false, title, showTitle });
+  const setBeforeClose = (fn) => {
+    rootEntry.beforeClose = typeof fn === 'function' ? fn : null;
+  };
+  rootEntry.navId = SHELL_ROOT_NAV_ID;
   viewStack.push(rootEntry);
   stageHostEl.appendChild(rootEntry.layerEl);
+  pushNavLayer({
+    id: SHELL_ROOT_NAV_ID,
+    priority: NAV_PRIORITIES.PAGE,
+    trackHistory: true,
+    isOpen: () => activePageId === id && viewStack.length >= 1,
+    onBack: () => {
+      if (rootEntry.beforeClose?.() === false) return false;
+      closeShellPage();
+      return true;
+    },
+  });
   emitDepthChange();
 
   const ctx = {
@@ -645,8 +775,10 @@ export async function openShellPage({
     modal: createPageModalBridge(
       (opts) => closeShellPage(opts),
       (fn) => typeof fn === 'function' && rootEntry.cleanups.push(fn),
-      rootEntry.layerEl
+      rootEntry.layerEl,
+      setBeforeClose
     ),
+    setBeforeClose,
     onCleanup: (fn) => typeof fn === 'function' && rootEntry.cleanups.push(fn),
     pushSubView: pushShellSubView,
     popSubView: popShellSubView,
@@ -671,6 +803,33 @@ export function closeShellPage({ immediate = false, silent = false } = {}) {
   activePageId = null;
   activeDockKey = null;
 
+  for (let i = viewStack.length - 1; i >= 0; i -= 1) {
+    const entry = viewStack[i];
+    if (entry?.navId) {
+      const navId = entry.navId;
+      entry.navId = null;
+      removeNavLayer(navId);
+    }
+  }
+  removeNavLayer(SHELL_ROOT_NAV_ID);
+
+  const canRestoreLiteHost = () =>
+    document.body.classList.contains('lite') &&
+    !document.body.classList.contains('kv-modal-open') &&
+    !document.body.classList.contains('scroll-locked');
+
+  const syncHostWindowScroll = () => {
+    const restoreY = typeof savedHostWindowScrollY === 'number' ? savedHostWindowScrollY : null;
+    if (restoreY === null || !canRestoreLiteHost()) return;
+    if (Math.abs((window.scrollY || 0) - restoreY) > 1) {
+      if (window.LiteMotionFX?.scrollPageInstant) {
+        window.LiteMotionFX.scrollPageInstant(restoreY);
+      } else {
+        window.scrollTo({ top: restoreY, left: 0, behavior: 'instant' });
+      }
+    }
+  };
+
   const finalize = () => {
     if (closeSeq !== pageSessionSeq) return;
     while (viewStack.length > 0) {
@@ -679,8 +838,16 @@ export function closeShellPage({ immediate = false, silent = false } = {}) {
     if (shellRootEl) {
       shellRootEl.hidden = true;
       delete shellRootEl.dataset.pageId;
+      delete shellRootEl.dataset.hideDock;
     }
     document.body.classList.remove('kv-shell-open');
+    if (canRestoreLiteHost()) {
+      syncHostWindowScroll();
+      savedHostWindowScrollY = null;
+      window.LiteMotionFX?.startPageLenis?.();
+    } else {
+      savedHostWindowScrollY = null;
+    }
     if (!document.body.classList.contains('kv-modal-open')) {
       window.KnowVerse3D?.setOverlayOpen?.(false);
     }
@@ -695,6 +862,8 @@ export function closeShellPage({ immediate = false, silent = false } = {}) {
     return;
   }
 
+  // Khôi phục sẵn vị trí cuộn nền khi #kvShellPage vẫn còn đục 100% để không giật ở cuối nhịp mờ
+  syncHostWindowScroll();
   window.gsap.killTweensOf(shellRootEl);
   window.gsap.to(shellRootEl, {
     opacity: 0,

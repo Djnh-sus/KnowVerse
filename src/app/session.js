@@ -83,13 +83,184 @@ function clearSession() {
   emitMe(null);
 }
 
+function buildSessionMeObject(authUser, raw) {
+  const uid = authUser.id;
+  const profile = raw?.profile || null;
+  const schoolName = raw?.schoolName ?? profile?.school_name ?? profile?.schools?.name ?? null;
+  const managedSchoolIds = Array.isArray(raw?.managedSchoolIds)
+    ? raw.managedSchoolIds.filter(Boolean)
+    : [];
+  const managedSubjectIds = Array.isArray(raw?.managedSubjectIds)
+    ? raw.managedSubjectIds.filter(Boolean)
+    : [];
+  const schoolSubjectEntries = Array.isArray(raw?.schoolSubjectEntries)
+    ? raw.schoolSubjectEntries.filter((r) => r && r.subject_id)
+    : [];
+
+  const classes = Array.isArray(raw?.classes) ? raw.classes.slice() : [];
+  const seenClassRoleKeys = new Set(
+    classes.map((c) => `${c?.class_id || ''}:${c?.my_role || ''}:${c?.subject_id || ''}`)
+  );
+  const myDisplayName = profile?.display_name || authUser.name || null;
+
+  if (Array.isArray(raw?.homeroomClasses)) {
+    for (const c of raw.homeroomClasses) {
+      if (!c?.id || c.is_archived) continue;
+      const key = `${c.id}:homeroom:`;
+      if (seenClassRoleKeys.has(key)) continue;
+      seenClassRoleKeys.add(key);
+      classes.push({
+        class_id: c.id,
+        school_id: c.school_id,
+        name: c.name,
+        grade_id: c.grade_id,
+        homeroom_name: myDisplayName,
+        is_archived: Boolean(c.is_archived),
+        my_role: 'homeroom',
+        subject_id: null,
+      });
+    }
+  }
+
+  if (Array.isArray(raw?.classSubTeachers)) {
+    for (const row of raw.classSubTeachers) {
+      const c = row?.classes;
+      if (!row?.class_id || !c || c.is_archived) continue;
+      const key = `${row.class_id}:subject_teacher:${row.subject_id || ''}`;
+      if (seenClassRoleKeys.has(key)) continue;
+      seenClassRoleKeys.add(key);
+      classes.push({
+        class_id: row.class_id,
+        school_id: c.school_id,
+        name: c.name,
+        grade_id: c.grade_id,
+        homeroom_name: null,
+        is_archived: Boolean(c.is_archived),
+        my_role: 'subject_teacher',
+        subject_id: row.subject_id || null,
+      });
+    }
+  }
+
+  const studentClasses = classes.filter((c) => c && c.my_role === 'student');
+  const managedClasses = classes.filter(
+    (c) => c && (c.my_role === 'homeroom' || c.my_role === 'subject_teacher')
+  );
+  const roleBadges = Array.isArray(raw?.roleBadges) ? raw.roleBadges : [];
+  const scopes = Array.isArray(raw?.scopes) && raw.scopes.length > 0 ? raw.scopes : null;
+  const pendingReviewCount =
+    typeof raw?.pendingReviewCount === 'number' ? raw.pendingReviewCount : null;
+
+  const schoolSubjectIds = [...new Set(schoolSubjectEntries.map((r) => r.subject_id))];
+  const isAdmin = (profile?.role || authUser.role) === 'admin';
+  const isTeacher = Boolean(profile?.is_teacher);
+  const schoolId = profile?.school_id || null;
+
+  const canAdmin = isAdmin;
+  const isSchoolManager = managedSchoolIds.length > 0;
+  const isSchoolSubjectManager = schoolSubjectEntries.length > 0;
+  // Tách biệt chặt chẽ: Admin Web không tự động mở mục Quản lý trường hay Lớp của tôi nếu không được gán trực tiếp
+  const canManageSchool = isSchoolManager;
+  const canTeachClass = managedClasses.length > 0;
+  const canReview =
+    isAdmin ||
+    managedSubjectIds.length > 0 ||
+    isSchoolSubjectManager ||
+    isSchoolManager ||
+    canTeachClass;
+  const hasManageMenu =
+    canAdmin || isSchoolManager || isSchoolSubjectManager || canTeachClass || canReview;
+
+  return {
+    id: uid,
+    name: profile?.display_name || authUser.name || 'Bạn',
+    email: authUser.email || '',
+    avatarPath: profile?.avatar_path ?? authUser.avatarPath ?? null,
+    bio: profile?.bio ?? null,
+    role: profile?.role || authUser.role || 'user',
+    createdAt: profile?.created_at ?? authUser.createdAt ?? null,
+    provider: authUser.provider || 'email',
+    isAdmin,
+    isTeacher,
+    schoolId,
+    schoolName,
+    managedSchoolIds,
+    managedSubjectIds,
+    schoolSubjectIds,
+    schoolSubjectEntries,
+    classes,
+    studentClasses,
+    managedClasses,
+    roleBadges,
+    scopes,
+    pendingReviewCount,
+    isSchoolManager,
+    isSchoolSubjectManager,
+    canAdmin,
+    canManageSchool,
+    canReview,
+    canTeachClass,
+    hasManageMenu,
+    _fromCache: false,
+  };
+}
+
+async function handleBannedAccount(uid) {
+  removeCachedMe(uid);
+  showToast('Tài khoản của bạn đang bị khóa.', 4500);
+  try {
+    await window.KV_AUTH?.signOut?.();
+  } catch (err) {
+    console.error('[KV_SESSION] signOut banned user error:', err);
+  }
+  return { __banned: true };
+}
+
+async function fetchMeViaBootstrapRpc(sb, authUser) {
+  const { data, error } = await sb.rpc('my_bootstrap_session');
+  if (error) {
+    if (isMissingSchemaError(error)) return null;
+    throw error;
+  }
+  if (!data || typeof data !== 'object') return null;
+
+  setCapability('schema05b', true);
+  if (data.banned || data.profile?.banned_at) {
+    return handleBannedAccount(authUser.id);
+  }
+
+  return buildSessionMeObject(authUser, {
+    profile: data.profile || null,
+    schoolName: data.profile?.school_name || null,
+    managedSchoolIds: Array.isArray(data.managed_school_ids) ? data.managed_school_ids : [],
+    managedSubjectIds: Array.isArray(data.managed_subject_ids) ? data.managed_subject_ids : [],
+    schoolSubjectEntries: Array.isArray(data.school_subject_entries) ? data.school_subject_entries : [],
+    classes: Array.isArray(data.classes) ? data.classes : [],
+    homeroomClasses: Array.isArray(data.homeroom_classes) ? data.homeroom_classes : [],
+    classSubTeachers: Array.isArray(data.class_subject_teachers) ? data.class_subject_teachers : [],
+    roleBadges: Array.isArray(data.role_badges) ? data.role_badges : [],
+    scopes: Array.isArray(data.scopes) ? data.scopes : null,
+    pendingReviewCount: typeof data.pending_review_count === 'number' ? data.pending_review_count : 0,
+  });
+}
+
 async function fetchMeFromSupabase(authUser) {
   const sb = window.KV_SB;
   if (!sb || !authUser?.id) return null;
 
   const uid = authUser.id;
 
-  // Chạy song song toàn bộ truy vấn trong 1 chặng mạng duy nhất
+  // Ưu tiên 1 chặng mạng duy nhất qua my_bootstrap_session(), tự fallback về luồng cũ nếu DB chưa có hàm
+  try {
+    const fastMe = await fetchMeViaBootstrapRpc(sb, authUser);
+    if (fastMe) return fastMe;
+  } catch (err) {
+    if (!isMissingSchemaError(err)) {
+      console.warn('[KV_SESSION] Bootstrap RPC lỗi, chuyển sang luồng dự phòng:', err);
+    }
+  }
+
+  // Luồng dự phòng cho DB cũ: chạy song song trong 1 lượt Promise.all
   const [
     profileFullRes,
     schoolManagersRes,
@@ -143,14 +314,7 @@ async function fetchMeFromSupabase(authUser) {
   }
 
   if (profile?.banned_at) {
-    removeCachedMe(uid);
-    showToast('Tài khoản của bạn đang bị khóa.', 4500);
-    try {
-      await window.KV_AUTH?.signOut?.();
-    } catch (err) {
-      console.error('[KV_SESSION] signOut banned user error:', err);
-    }
-    return { __banned: true };
+    return handleBannedAccount(uid);
   }
 
   if (!schoolName && profile?.school_id) {
@@ -158,119 +322,29 @@ async function fetchMeFromSupabase(authUser) {
     schoolName = sData?.name || null;
   }
 
-  const managedSchoolIds = Array.isArray(schoolManagersRes.data)
-    ? schoolManagersRes.data.map((r) => r.school_id).filter(Boolean)
-    : [];
-  const managedSubjectIds = Array.isArray(subjectManagersRes.data)
-    ? subjectManagersRes.data.map((r) => r.subject_id).filter(Boolean)
-    : [];
-  const schoolSubjectEntries = Array.isArray(schoolSubjectsRes.data)
-    ? schoolSubjectsRes.data.filter((r) => r && r.subject_id)
-    : [];
-  const classes = Array.isArray(classesRes.data) ? classesRes.data.slice() : [];
-  const seenClassRoleKeys = new Set(
-    classes.map((c) => `${c?.class_id || ''}:${c?.my_role || ''}:${c?.subject_id || ''}`)
-  );
-  const myDisplayName = profile?.display_name || authUser.name || null;
-
-  if (!homeroomClassesRes?.error && Array.isArray(homeroomClassesRes.data)) {
-    for (const c of homeroomClassesRes.data) {
-      if (!c?.id || c.is_archived) continue;
-      const key = `${c.id}:homeroom:`;
-      if (seenClassRoleKeys.has(key)) continue;
-      seenClassRoleKeys.add(key);
-      classes.push({
-        class_id: c.id,
-        school_id: c.school_id,
-        name: c.name,
-        grade_id: c.grade_id,
-        homeroom_name: myDisplayName,
-        is_archived: Boolean(c.is_archived),
-        my_role: 'homeroom',
-        subject_id: null,
-      });
-    }
-  }
-
-  if (!classSubTeachersRes?.error && Array.isArray(classSubTeachersRes.data)) {
-    for (const row of classSubTeachersRes.data) {
-      const c = row?.classes;
-      if (!row?.class_id || !c || c.is_archived) continue;
-      const key = `${row.class_id}:subject_teacher:${row.subject_id || ''}`;
-      if (seenClassRoleKeys.has(key)) continue;
-      seenClassRoleKeys.add(key);
-      classes.push({
-        class_id: row.class_id,
-        school_id: c.school_id,
-        name: c.name,
-        grade_id: c.grade_id,
-        homeroom_name: null,
-        is_archived: Boolean(c.is_archived),
-        my_role: 'subject_teacher',
-        subject_id: row.subject_id || null,
-      });
-    }
-  }
-
-  const studentClasses = classes.filter((c) => c && c.my_role === 'student');
-  const managedClasses = classes.filter(
-    (c) => c && (c.my_role === 'homeroom' || c.my_role === 'subject_teacher')
-  );
-
-  let roleBadges = [];
-  if (!badgesRes?.error && Array.isArray(badgesRes?.data) && badgesRes.data[0]?.badges) {
-    roleBadges = Array.isArray(badgesRes.data[0].badges) ? badgesRes.data[0].badges : [];
-  }
-
-  const schoolSubjectIds = [...new Set(schoolSubjectEntries.map((r) => r.subject_id))];
-  const isAdmin = (profile?.role || authUser.role) === 'admin';
-  const isTeacher = Boolean(profile?.is_teacher);
-  const schoolId = profile?.school_id || null;
-
-  const canAdmin = isAdmin;
-  const isSchoolManager = managedSchoolIds.length > 0;
-  const isSchoolSubjectManager = schoolSubjectEntries.length > 0;
-  // Tách biệt chặt chẽ: Admin Web không tự động mở mục Quản lý trường hay Lớp của tôi nếu không được gán trực tiếp
-  const canManageSchool = isSchoolManager;
-  const canTeachClass = managedClasses.length > 0;
-  const canReview =
-    isAdmin ||
-    managedSubjectIds.length > 0 ||
-    isSchoolSubjectManager ||
-    isSchoolManager ||
-    canTeachClass;
-  const hasManageMenu =
-    canAdmin || isSchoolManager || isSchoolSubjectManager || canTeachClass || canReview;
-
-  return {
-    id: uid,
-    name: profile?.display_name || authUser.name || 'Bạn',
-    email: authUser.email || '',
-    avatarPath: profile?.avatar_path ?? authUser.avatarPath ?? null,
-    bio: profile?.bio ?? null,
-    role: profile?.role || authUser.role || 'user',
-    createdAt: profile?.created_at ?? authUser.createdAt ?? null,
-    provider: authUser.provider || 'email',
-    isAdmin,
-    isTeacher,
-    schoolId,
+  return buildSessionMeObject(authUser, {
+    profile,
     schoolName,
-    managedSchoolIds,
-    managedSubjectIds,
-    schoolSubjectIds,
-    schoolSubjectEntries,
-    classes,
-    studentClasses,
-    managedClasses,
-    roleBadges,
-    isSchoolManager,
-    isSchoolSubjectManager,
-    canAdmin,
-    canManageSchool,
-    canReview,
-    canTeachClass,
-    hasManageMenu,
-  };
+    managedSchoolIds: Array.isArray(schoolManagersRes.data)
+      ? schoolManagersRes.data.map((r) => r.school_id)
+      : [],
+    managedSubjectIds: Array.isArray(subjectManagersRes.data)
+      ? subjectManagersRes.data.map((r) => r.subject_id)
+      : [],
+    schoolSubjectEntries: Array.isArray(schoolSubjectsRes.data) ? schoolSubjectsRes.data : [],
+    classes: Array.isArray(classesRes.data) ? classesRes.data : [],
+    homeroomClasses: !homeroomClassesRes?.error && Array.isArray(homeroomClassesRes.data)
+      ? homeroomClassesRes.data
+      : [],
+    classSubTeachers: !classSubTeachersRes?.error && Array.isArray(classSubTeachersRes.data)
+      ? classSubTeachersRes.data
+      : [],
+    roleBadges: !badgesRes?.error && Array.isArray(badgesRes?.data) && Array.isArray(badgesRes.data[0]?.badges)
+      ? badgesRes.data[0].badges
+      : [],
+    scopes: null,
+    pendingReviewCount: null,
+  });
 }
 
 async function loadSession(authUser, { preferCache = true } = {}) {
@@ -289,6 +363,7 @@ async function loadSession(authUser, { preferCache = true } = {}) {
         ...cached,
         email: authUser.email || cached.email || '',
         provider: authUser.provider || cached.provider || 'email',
+        _fromCache: true,
       });
     }
   }

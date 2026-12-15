@@ -6,6 +6,9 @@
     "api/send-mail.js": {
       "maxDuration": 30
     },
+    "api/push.js": {
+      "maxDuration": 20
+    },
     "api/email-review.js": {
       "maxDuration": 15
     }

@@ -342,3 +342,39 @@ export function cancelHostSwap(host) {
   if (!host) return;
   hostSwapSeq.set(host, (hostSwapSeq.get(host) || 0) + 1);
 }
+
+/**
+ * Tạo ô tìm kiếm thống nhất kèm icon kính lúp (dùng lại khung .kv-shell-search-box).
+ * @param {{ placeholder?: string, value?: string, ariaLabel?: string, className?: string, style?: object, onInput?: (val: string, ev: Event) => void }} [opts]
+ * @returns {{ element: HTMLElement, input: HTMLInputElement }}
+ */
+export function createSearchInputBox({
+  placeholder = 'Tìm kiếm...',
+  value = '',
+  ariaLabel = '',
+  className = '',
+  style = null,
+  onInput = null,
+} = {}) {
+  const input = h('input', {
+    type: 'search',
+    className: 'kv-app-input kv-shell-search-input',
+    placeholder,
+    value,
+    autocomplete: 'off',
+    'aria-label': ariaLabel || placeholder,
+    onInput: onInput ? (ev) => onInput(input.value, ev) : null,
+  });
+
+  const element = h(
+    'div',
+    {
+      className: ['kv-shell-search-box', 'is-inline', className].filter(Boolean).join(' '),
+      style,
+    },
+    h('span', { className: 'kv-shell-search-icon', 'aria-hidden': 'true' }, iconSearch()),
+    input
+  );
+
+  return { element, input };
+}

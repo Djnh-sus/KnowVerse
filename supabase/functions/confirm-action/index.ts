@@ -38,6 +38,11 @@ export async function handle(req: Request): Promise<Response> {
     const user = who.user;
     if (!user.email) return json(400, { error: 'no_email' });
 
+    const hasPwRes = await admin.rpc('_has_password', { p_user: user.id });
+    if (!hasPwRes.error && hasPwRes.data === false) {
+      return json(409, { error: 'password_not_set' });
+    }
+
     let password: unknown;
     try {
       ({ password } = await req.json());

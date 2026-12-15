@@ -1,6 +1,5 @@
 // src/features/classroom/classes-panel.js — Điều phối màn "Lớp của tôi" (Cấp 4 & Cấp 5).
 import { probeSchema05b, isMissingSchemaError } from '../../app/capabilities.js';
-import { renderReviewQueuePanel } from '../review/review-queue.js';
 import { renderReportsPanel } from '../admin/reports-panel.js';
 import { openClassPostModal } from './class-post-modal.js';
 import { registerManageTab, createManageWorkspace } from '../../ui/manage-shell.js';
@@ -50,10 +49,9 @@ function groupManagedClasses(rows) {
 
 function buildTabsForClass(cls) {
   return [
-    { key: 'posts', label: 'Bài tập & Thông báo' },
+    { key: 'posts', label: 'Bài tập' },
     { key: 'subjects', label: cls.isHomeroom ? 'Môn của lớp' : 'Môn phụ trách' },
     { key: 'class_contribs', label: 'Bài đăng lớp' },
-    { key: 'queue', label: 'Duyệt bài' },
     { key: 'roster', label: 'Danh sách học sinh' },
     { key: 'stats', label: 'Thống kê lớp' },
     { key: 'reports', label: 'Báo lỗi' },
@@ -94,7 +92,7 @@ function renderClassMetaChips(metaLine, activeClass, subjectNameCache) {
   }
 }
 
-function renderClassesPanel(container, { me, goBack }) {
+export function renderClassesPanel(container, { me, goBack }) {
   const sb = window.KV_SB;
   clearEl(container);
   if (!sb || !me) {
@@ -224,24 +222,6 @@ function renderClassesPanel(container, { me, goBack }) {
       });
     }
     if (activeTab === 'class_contribs') return renderClassContribsTab(shared);
-    if (activeTab === 'queue') {
-      let queueCtrl = null;
-      ws.setTopBar({
-        title: `Duyệt bài · Lớp ${activeClass.name}`,
-        searchPlaceholder: 'Tìm bài chờ duyệt trong lớp theo tiêu đề, môn hoặc tác giả...',
-        debounceMs: 120,
-        onSearch: (q) => queueCtrl?.setSearchQuery?.(q),
-      });
-      subCleanup = renderReviewQueuePanel(bodyHost, {
-        me,
-        lockedMode: 'class',
-        fixedClassId: activeClass.class_id,
-        onController: (ctrl) => {
-          queueCtrl = ctrl;
-        },
-      });
-      return;
-    }
     if (activeTab === 'roster') return renderClassRosterTab(shared);
     if (activeTab === 'stats') return renderClassStatsTab(shared);
     if (activeTab === 'reports') {

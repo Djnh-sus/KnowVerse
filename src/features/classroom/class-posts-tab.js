@@ -1,13 +1,14 @@
-// src/features/classroom/class-posts-tab.js — Tab "Bài tập & Thông báo" và "Bài đăng lớp".
+// src/features/classroom/class-posts-tab.js — Tab "Bài tập" và "Bài đăng lớp".
 import { isMissingSchemaError } from '../../app/capabilities.js';
 import { translateError } from '../../app/errors.js';
 import {
-  openClassPostReader,
   openContributionReader,
   openPublicProfileCard,
 } from '../content/reader-view.js';
 import { openQuizRunner } from '../content/quiz-runner.js';
+import { callWithPasswordConfirm } from '../editor/confirm-action.js';
 import { openClassPostModal } from './class-post-modal.js';
+import { openClassPostManageView } from './class-post-manage-shell.js';
 import { createMiniAvatar } from '../../ui/list-rows.js';
 import { h, clearEl, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
 import { openConfirmDialog } from '../../ui/modal.js';
@@ -34,7 +35,7 @@ function isDueSoonOrOverdue(iso) {
 async function fetchClassPosts(sb, classId) {
   let res = await sb
     .from('class_posts')
-    .select('id, class_id, subject_id, author_id, kind, section, title, body, due_at, contribution_id, state, created_at')
+    .select('id, class_id, subject_id, author_id, kind, section, title, body, due_at, max_attempts, last_reminded_at, contribution_id, state, created_at')
     .eq('class_id', classId)
     .eq('state', 'active')
     .order('created_at', { ascending: false })
@@ -42,7 +43,7 @@ async function fetchClassPosts(sb, classId) {
   if (res.error && isMissingSchemaError(res.error)) {
     res = await sb
       .from('class_posts')
-      .select('id, class_id, subject_id, author_id, kind, title, body, due_at, contribution_id, state, created_at')
+      .select('id, class_id, subject_id, author_id, kind, section, title, body, due_at, contribution_id, state, created_at')
       .eq('class_id', classId)
       .eq('state', 'active')
       .order('created_at', { ascending: false })
@@ -51,7 +52,7 @@ async function fetchClassPosts(sb, classId) {
   return res;
 }
 
-function buildClassPostCard(post, { sb, me, activeClass, grouped, subMap, onReload }) {
+function buildClassPostCard(post, { me, activeClass, grouped, subMap, onReload }) {
   const subName = subMap.get(post.subject_id) || 'Môn học';
   const secKey = post.section || (post.kind === 'notice' ? 'ly-thuyet' : 'tu-luyen');
   const secLabel = SECTION_VI[secKey] || (post.kind === 'assignment' ? 'Tự luyện' : 'Lý thuyết');
@@ -67,7 +68,7 @@ function buildClassPostCard(post, { sb, me, activeClass, grouped, subMap, onRelo
     { className: 'kv-app-card kv-app-stack' },
     h(
       'div',
-      { className: `kv-q-head ${canModify ? 'is-multi-action' : 'is-single-action'}` },
+      { className: 'kv-q-head is-single-action' },
       h(
         'div',
         { style: { minWidth: 0, flex: '1 1 0' } },
@@ -83,69 +84,27 @@ function buildClassPostCard(post, { sb, me, activeClass, grouped, subMap, onRelo
                 { className: urgent ? 'kv-review-pill is-bad' : 'kv-chip' },
                 `Hạn nộp: ${formatDateTime(post.due_at)}`
               )
-            : null
+            : null,
+          post.max_attempts ? h('span', { className: 'kv-chip' }, `Tối đa ${post.max_attempts} lượt`) : null
         )
       ),
       h(
-        'div',
-        { className: 'kv-pill-row' },
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'kv-app-btn is-primary is-sm',
-            onClick: () => openClassPostReader(post, subName),
-          },
-          'Mở xem'
-        ),
-        canModify
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'kv-app-btn is-ghost is-sm',
-                onClick: () =>
-                  openClassPostModal({
-                    classId: activeClass.class_id,
-                    subjectId: post.subject_id,
-                    subjectName: subName,
-                    lockSubject: true,
-                    post,
-                    managedClasses: grouped,
-                    onSaved: onReload,
-                  }),
-              },
-              'Sửa'
-            )
-          : null,
-        canModify
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'kv-app-btn is-danger is-sm',
-                onClick: () => {
-                  openConfirmDialog({
-                    title: 'Xóa bài giao lớp?',
-                    message: `Xóa "${post.title}" khỏi lớp ${activeClass.name}?`,
-                    confirmText: 'Xóa',
-                    danger: true,
-                    onConfirm: async () => {
-                      const { error } = await sb.rpc('delete_class_post', { p_post: post.id });
-                      if (error) {
-                        showToast(translateError(error));
-                        return false;
-                      }
-                      showToast('Đã xóa bài giao lớp.');
-                      onReload();
-                      return true;
-                    },
-                  });
-                },
-              },
-              'Xóa'
-            )
-          : null
+        'button',
+        {
+          type: 'button',
+          className: 'kv-app-btn is-primary is-sm',
+          onClick: () =>
+            openClassPostManageView({
+              post,
+              activeClass,
+              grouped,
+              subjectName: subName,
+              canModify,
+              onChanged: onReload,
+              onDeleted: onReload,
+            }),
+        },
+        'Quản lý'
       )
     )
   );
@@ -194,8 +153,8 @@ export async function renderClassPostsTab(ctx) {
     });
 
   ws.setTopBar({
-    title: `Bài tập & Thông báo · Lớp ${activeClass.name}`,
-    searchPlaceholder: 'Tìm bài giao, mục học hoặc môn học...',
+    title: `Bài tập · Lớp ${activeClass.name}`,
+    searchPlaceholder: 'Tìm bài tập, mục học hoặc môn học...',
     debounceMs: 120,
     onSearch: (q) => {
       postsQuery = q || '';
@@ -204,7 +163,7 @@ export async function renderClassPostsTab(ctx) {
   });
 
   clearEl(bodyHost);
-  bodyHost.appendChild(renderStateBox('loading', 'Đang tải bài tập & thông báo lớp...'));
+  bodyHost.appendChild(renderStateBox('loading', 'Đang tải danh sách bài tập lớp...'));
 
   const [subjects, postsRes] = await Promise.all([
     fetchClassSubjects(activeClass),
@@ -369,9 +328,12 @@ function buildClassContribRow(contrib, { sb, activeClass, subMap, onReload }) {
               confirmText: 'Xóa',
               danger: true,
               onConfirm: async () => {
-                const { error: dErr } = await sb.rpc('delete_contribution', { p_contribution: contrib.id });
-                if (dErr) {
-                  showToast(translateError(dErr));
+                const res = await callWithPasswordConfirm(() =>
+                  sb.rpc('delete_contribution', { p_contribution: contrib.id })
+                );
+                if (res?.cancelled) return false;
+                if (res?.error) {
+                  showToast(translateError(res.error));
                   return false;
                 }
                 showToast('Đã xóa bài đăng.');
@@ -434,17 +396,34 @@ export async function renderClassContribsTab(ctx) {
   clearEl(bodyHost);
   bodyHost.appendChild(renderStateBox('loading', 'Đang tải bài đóng góp trong lớp...'));
 
-  const [subjects, contribRes] = await Promise.all([
-    fetchClassSubjects(activeClass),
-    sb
+  const fetchClassContribs = async () => {
+    let res = await sb
       .from('contributions')
       .select(
-        'id, author_id, subject_id, lesson_id, kind, state, scope, published_revision_id, created_at, lessons(subject_id, title), profiles!contributions_author_id_fkey(display_name, avatar_path), revisions!revisions_contribution_id_fkey(id, title, rev_no)'
+        'id, author_id, subject_id, lesson_id, kind, state, scope, is_class_assignment, published_revision_id, created_at, lessons(subject_id, title), profiles!contributions_author_id_fkey(display_name, avatar_path), revisions!revisions_contribution_id_fkey(id, title, rev_no)'
       )
       .eq('class_id', activeClass.class_id)
       .neq('state', 'deleted')
+      .eq('is_class_assignment', false)
       .order('created_at', { ascending: false })
-      .range(0, 79),
+      .range(0, 79);
+    if (res.error && isMissingSchemaError(res.error)) {
+      res = await sb
+        .from('contributions')
+        .select(
+          'id, author_id, subject_id, lesson_id, kind, state, scope, published_revision_id, created_at, lessons(subject_id, title), profiles!contributions_author_id_fkey(display_name, avatar_path), revisions!revisions_contribution_id_fkey(id, title, rev_no)'
+        )
+        .eq('class_id', activeClass.class_id)
+        .neq('state', 'deleted')
+        .order('created_at', { ascending: false })
+        .range(0, 79);
+    }
+    return res;
+  };
+
+  const [subjects, contribRes] = await Promise.all([
+    fetchClassSubjects(activeClass),
+    fetchClassContribs(),
   ]);
 
   if (contribRes.error) {

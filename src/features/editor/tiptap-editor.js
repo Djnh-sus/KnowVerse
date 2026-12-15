@@ -18,14 +18,20 @@ async function loadTipTapDeps() {
       import('@tiptap/starter-kit'),
       import('@tiptap/extension-underline'),
       import('@tiptap/extension-link'),
+      import('@tiptap/extension-table'),
       import('katex'),
       import('katex/dist/katex.min.css'),
-    ]).then(([core, starterKit, underline, link, katexMod]) => ({
+    ]).then(([core, starterKit, underline, link, tableMod, katexMod]) => ({
       Editor: core.Editor,
       Node: core.Node,
+      Mark: core.Mark,
       StarterKit: starterKit.default || starterKit.StarterKit,
       Underline: underline.default || underline.Underline,
       Link: link.default || link.Link,
+      Table: tableMod.Table,
+      TableRow: tableMod.TableRow,
+      TableHeader: tableMod.TableHeader,
+      TableCell: tableMod.TableCell,
       katex: katexMod.default || katexMod,
     }));
   }
@@ -54,14 +60,15 @@ export function parseInlineMathText(text) {
   const str = String(text || '');
   if (!str) return [];
   const out = [];
-  const regex = /\$([^$\n]+?)\$/g;
+  const regex =
+    /\$\$((?:(?!\$\$)[\s\S]){1,1500}?)\$\$|\$([^$\n]{1,1500}?)\$|\\\(((?:(?!\\\))[^\n]){1,1500}?)\\\)|\\\[((?:(?!\\\])[\s\S]){1,1500}?)\\\]/g;
   let lastIdx = 0;
   let match;
   while ((match = regex.exec(str)) !== null) {
     if (match.index > lastIdx) {
       out.push({ type: 'text', text: str.slice(lastIdx, match.index) });
     }
-    const latex = match[1].trim();
+    const latex = (match[1] || match[2] || match[3] || match[4] || '').trim();
     if (latex) {
       out.push({ type: 'mathInline', attrs: { latex } });
     }
@@ -89,7 +96,9 @@ export function docToInlineText(doc) {
       parts.push('\n');
     } else if (Array.isArray(node.content)) {
       node.content.forEach(walk);
-      if (['paragraph', 'heading', 'listItem', 'blockquote'].includes(node.type)) {
+      if (['tableCell', 'tableHeader'].includes(node.type)) {
+        parts.push(' ');
+      } else if (['paragraph', 'heading', 'listItem', 'blockquote', 'tableRow'].includes(node.type)) {
         parts.push('\n');
       }
     }
@@ -98,7 +107,45 @@ export function docToInlineText(doc) {
   return parts.join('').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-function buildCustomNodes(Node, katex) {
+function buildCustomNodes(Node, Mark, katex) {
+  const Subscript = Mark.create({
+    name: 'subscript',
+    excludes: 'superscript',
+    parseHTML() {
+      return [{ tag: 'sub' }];
+    },
+    renderHTML({ HTMLAttributes }) {
+      return ['sub', HTMLAttributes, 0];
+    },
+    addCommands() {
+      return {
+        toggleSubscript:
+          () =>
+          ({ commands }) =>
+            commands.toggleMark(this.name),
+      };
+    },
+  });
+
+  const Superscript = Mark.create({
+    name: 'superscript',
+    excludes: 'subscript',
+    parseHTML() {
+      return [{ tag: 'sup' }];
+    },
+    renderHTML({ HTMLAttributes }) {
+      return ['sup', HTMLAttributes, 0];
+    },
+    addCommands() {
+      return {
+        toggleSuperscript:
+          () =>
+          ({ commands }) =>
+            commands.toggleMark(this.name),
+      };
+    },
+  });
+
   const MathInline = Node.create({
     name: 'mathInline',
     group: 'inline',
@@ -206,7 +253,7 @@ function buildCustomNodes(Node, katex) {
     },
   });
 
-  return { MathInline, MathBlock, ContentImage };
+  return { Subscript, Superscript, MathInline, MathBlock, ContentImage };
 }
 
 function openMathPrompt(displayMode = false, katex = null) {
@@ -305,18 +352,20 @@ export async function mountRichEditor(hostEl, { initialDoc = null, onUpdate = nu
   const loadingMsg = h('p', { className: 'kv-app-meta' }, 'Đang khởi tạo trình soạn thảo...');
   hostEl.appendChild(loadingMsg);
 
-  const { Editor, Node, StarterKit, Underline, Link, katex } = await loadTipTapDeps();
-  const { MathInline, MathBlock, ContentImage } = buildCustomNodes(Node, katex);
+  const { Editor, Node, Mark, StarterKit, Underline, Link, Table, TableRow, TableHeader, TableCell, katex } =
+    await loadTipTapDeps();
+  const { Subscript, Superscript, MathInline, MathBlock, ContentImage } = buildCustomNodes(Node, Mark, katex);
 
   clearEl(hostEl);
 
   const shell = h('div', { className: 'kv-editor-shell' });
   const toolbar = h('div', { className: 'kv-editor-toolbar' });
+  const tableBar = h('div', { className: 'kv-tiptap-table-bar', hidden: true });
   const editorWrap = h('div', { className: 'kv-tiptap-wrap' });
   const mdArea = h('textarea', {
     className: 'kv-app-textarea',
     rows: 14,
-    placeholder: 'Soạn bằng Markdown (## Tiêu đề, **đậm**, *nghiêng*, $công thức$, $$khối công thức$$)...',
+    placeholder: 'Soạn bằng Markdown (## Tiêu đề, **đậm**, *nghiêng*, ~sub~, ^sup^, | bảng |, $công thức$)...',
     style: {
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
       fontSize: '13.5px',
@@ -338,7 +387,7 @@ export async function mountRichEditor(hostEl, { initialDoc = null, onUpdate = nu
         fontSize: '12px',
       },
     },
-    'Hỗ trợ ##/### tiêu đề, **đậm**, *nghiêng*, ++gạch chân++, `mã`, danh sách, trích dẫn, $LaTeX$, $$khối LaTeX$$ và ảnh tải lên.'
+    'Hỗ trợ ##/### tiêu đề, **đậm**, *nghiêng*, ++gạch chân++, ~chỉ số dưới~, ^chỉ số trên^, `mã`, bảng | ... |, danh sách, trích dẫn, $LaTeX$, $$khối LaTeX$$ và ảnh tải lên.'
   );
   const markdownWrap = h('div', { hidden: true }, mdArea, mdHint);
   const previewWrap = h('div', { className: 'kv-app-card', hidden: true });
@@ -348,7 +397,7 @@ export async function mountRichEditor(hostEl, { initialDoc = null, onUpdate = nu
     hidden: true,
   });
 
-  shell.append(toolbar, editorWrap, markdownWrap, previewWrap, fileInput);
+  shell.append(toolbar, tableBar, editorWrap, markdownWrap, previewWrap, fileInput);
   hostEl.appendChild(shell);
 
   let viewMode = 'visual'; // 'visual' | 'markdown' | 'preview'
@@ -363,12 +412,18 @@ export async function mountRichEditor(hostEl, { initialDoc = null, onUpdate = nu
         heading: { levels: [2, 3] },
       }),
       Underline,
+      Subscript,
+      Superscript,
       Link.configure({
         openOnClick: false,
         autolink: false,
         protocols: ['http', 'https'],
         HTMLAttributes: { rel: 'noopener noreferrer', target: '_blank' },
       }),
+      Table.configure({ resizable: false }),
+      TableRow,
+      TableHeader,
+      TableCell,
       MathInline,
       MathBlock,
       ContentImage,
@@ -434,6 +489,42 @@ export async function mountRichEditor(hostEl, { initialDoc = null, onUpdate = nu
     return btn;
   };
 
+  const tableActionButtons = [];
+  const addTableBtn = (label, title, action, opts = {}) => {
+    const btn = h(
+      'button',
+      {
+        type: 'button',
+        className: `kv-tb-btn${opts.danger ? ' is-danger' : ''}`,
+        title,
+        onClick: (e) => {
+          e.preventDefault();
+          action();
+          syncActiveButtons();
+        },
+      },
+      label
+    );
+    tableActionButtons.push({ btn, canRunFn: opts.canRunFn || null });
+    tableBar.appendChild(btn);
+    return btn;
+  };
+
+  tableBar.appendChild(h('span', { className: 'kv-tiptap-table-bar-lbl' }, 'Bảng:'));
+  addTableBtn('Thêm hàng', 'Thêm 1 hàng bên dưới', () => editor.chain().focus().addRowAfter().run());
+  addTableBtn('Xóa hàng', 'Xóa hàng hiện tại', () => editor.chain().focus().deleteRow().run());
+  addTableBtn('Thêm cột', 'Thêm 1 cột bên phải', () => editor.chain().focus().addColumnAfter().run());
+  addTableBtn('Xóa cột', 'Xóa cột hiện tại', () => editor.chain().focus().deleteColumn().run());
+  addTableBtn('Gộp ô', 'Gộp các ô đang chọn', () => editor.chain().focus().mergeCells().run(), {
+    canRunFn: () => editor.can().mergeCells(),
+  });
+  addTableBtn('Tách ô', 'Tách ô đã gộp', () => editor.chain().focus().splitCell().run(), {
+    canRunFn: () => editor.can().splitCell(),
+  });
+  addTableBtn('Xóa bảng', 'Xóa toàn bộ bảng này', () => editor.chain().focus().deleteTable().run(), {
+    danger: true,
+  });
+
   function syncActiveButtons() {
     for (const item of tbButtons) {
       if (typeof item.isActiveFn === 'function') {
@@ -444,6 +535,15 @@ export async function mountRichEditor(hostEl, { initialDoc = null, onUpdate = nu
     for (const b of formatButtons) {
       b.disabled = disableFmt;
       b.style.opacity = disableFmt ? '0.42' : '';
+    }
+    const inTable = !disableFmt && editor.isActive('table');
+    tableBar.hidden = !inTable;
+    if (inTable) {
+      for (const item of tableActionButtons) {
+        if (typeof item.canRunFn === 'function') {
+          item.btn.disabled = !item.canRunFn();
+        }
+      }
     }
   }
 
@@ -477,7 +577,10 @@ export async function mountRichEditor(hostEl, { initialDoc = null, onUpdate = nu
   addBtn('B', 'In đậm', () => editor.chain().focus().toggleBold().run(), () => editor.isActive('bold'));
   addBtn('I', 'In nghiêng', () => editor.chain().focus().toggleItalic().run(), () => editor.isActive('italic'));
   addBtn('U', 'Gạch chân', () => editor.chain().focus().toggleUnderline().run(), () => editor.isActive('underline'));
+  addBtn('x₂', 'Chỉ số dưới', () => editor.chain().focus().toggleSubscript().run(), () => editor.isActive('subscript'));
+  addBtn('x²', 'Chỉ số trên', () => editor.chain().focus().toggleSuperscript().run(), () => editor.isActive('superscript'));
   addBtn('`code`', 'Mã nội dòng', () => editor.chain().focus().toggleCode().run(), () => editor.isActive('code'));
+  addBtn('+ Bảng', 'Chèn bảng 3×3', () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(), () => editor.isActive('table'));
   addBtn('• DS', 'Danh sách chấm', () => editor.chain().focus().toggleBulletList().run(), () => editor.isActive('bulletList'));
   addBtn('1. DS', 'Danh sách số', () => editor.chain().focus().toggleOrderedList().run(), () => editor.isActive('orderedList'));
   addBtn('❝', 'Trích dẫn', () => editor.chain().focus().toggleBlockquote().run(), () => editor.isActive('blockquote'));

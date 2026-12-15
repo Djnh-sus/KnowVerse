@@ -197,7 +197,7 @@ function mountOnboardingBody(body, handle, complete) {
     stepView.style.display = 'flex';
     footHost.replaceChildren(
       buildOnboardingFooter({
-        backLabel: 'Quay lại',
+        backLabel: 'Quay về',
         onBack: showChoiceStep,
         skipLabel: 'Vào Cộng đồng →',
         onSkip: () => finishAndClose(false),

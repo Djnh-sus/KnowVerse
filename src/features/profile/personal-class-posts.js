@@ -1,5 +1,5 @@
 // src/features/profile/personal-class-posts.js — Tab "Bài của lớp" dành cho học sinh tham gia lớp.
-import { openClassPostReader } from '../content/reader-view.js';
+import { openClassPostDirect } from '../content/reader-view.js';
 import { createCustomSelect } from '../../ui/select.js';
 import { h, clearEl, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
 
@@ -24,10 +24,13 @@ export function dedupeMyStudentClasses(me) {
 }
 
 function buildClassPostCard(post, subMap) {
-  const subName = subMap.get(post.subject_id) || 'Môn học';
+  const subName = post.subjects?.name || subMap.get(post.subject_id) || 'Môn học';
   const isUrgent = post.due_at && new Date(post.due_at).getTime() - Date.now() <= 24 * 60 * 60 * 1000;
-  const secLabel =
-    post.section === 'ly-thuyet'
+  const isNoticeOnly = post.kind === 'notice' && !post.contribution_id;
+  const isQuizPost = post.section === 'tu-luyen' && Boolean(post.contribution_id) && post.kind !== 'notice';
+  const secLabel = isNoticeOnly
+    ? 'Dặn dò'
+    : post.section === 'ly-thuyet'
       ? 'Lý thuyết'
       : post.section === 'tai-len'
         ? 'Tóm tắt'
@@ -45,7 +48,7 @@ function buildClassPostCard(post, subMap) {
       { className: 'kv-q-head is-single-action' },
       h(
         'div',
-        { style: { minWidth: 0, flex: '1 1 0' } },
+        { style: { minWidth: 0 } },
         h('h4', { className: 'kv-app-card-title', style: { marginBottom: '4px' } }, post.title),
         h(
           'div',
@@ -66,9 +69,9 @@ function buildClassPostCard(post, subMap) {
         {
           type: 'button',
           className: 'kv-app-btn is-primary is-sm',
-          onClick: () => openClassPostReader(post, subName),
+          onClick: () => openClassPostDirect(post, subName),
         },
-        'Mở xem'
+        isQuizPost ? 'Làm bài' : 'Mở xem'
       )
     )
   );
@@ -79,8 +82,8 @@ function renderClassPostList(listHost, { posts, subMap, query, selectedCls }) {
   const q = query.trim().toLowerCase();
   const filtered = q
     ? posts.filter((p) => {
-        const subName = subMap.get(p.subject_id) || '';
-        const kindLbl = p.kind === 'assignment' ? 'bài tập' : 'thông báo';
+        const subName = p.subjects?.name || subMap.get(p.subject_id) || '';
+        const kindLbl = p.kind === 'assignment' ? 'bài tập' : 'thông báo dặn dò';
         return `${p.title || ''} ${subName} ${kindLbl}`.toLowerCase().includes(q);
       })
     : posts;
@@ -124,15 +127,18 @@ export async function renderClassPostsTab({ sb, host, ws, myClasses, setTabClean
     }
     host.appendChild(renderStateBox('loading', `Đang tải bài của lớp ${selectedCls.name}...`));
 
+    let subQuery = sb.from('subjects').select('id, name').eq('grade_id', selectedCls.grade_id);
+    if (selectedCls.school_id) {
+      subQuery = subQuery.or(`school_id.eq.${selectedCls.school_id},school_id.is.null`);
+    } else {
+      subQuery = subQuery.is('school_id', null);
+    }
+
     const [subRes, postRes] = await Promise.all([
-      sb
-        .from('subjects')
-        .select('id, name')
-        .eq('grade_id', selectedCls.grade_id)
-        .eq('school_id', selectedCls.school_id),
+      subQuery,
       sb
         .from('class_posts')
-        .select('id, class_id, subject_id, author_id, kind, section, title, body, due_at, contribution_id, state, created_at')
+        .select('id, class_id, subject_id, author_id, kind, section, title, body, due_at, max_attempts, contribution_id, state, created_at, subjects(name)')
         .eq('class_id', selectedCls.class_id)
         .eq('state', 'active')
         .order('created_at', { ascending: false })
@@ -165,6 +171,7 @@ export async function renderClassPostsTab({ sb, host, ws, myClasses, setTabClean
       })),
       onChange: (val) => {
         selectedCls = myClasses.find((c) => c.class_id === val) || myClasses[0];
+        ws.setTopBar({ title: `Bài của lớp ${selectedCls.name}` });
         loadClassFeed();
       },
     });

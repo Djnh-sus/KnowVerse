@@ -1,8 +1,10 @@
 // src/ui/select.js — Bộ Custom Dropdown kính tối, Nút chọn khối (Check Pill) & Thanh tab nền trắng trượt (Sliding Segmented Bar).
 import { h, clearEl, svgEl, iconSearch } from './dom.js';
 import { prefersReducedMotion } from './modal.js';
+import { pushNavLayer, removeNavLayer, NAV_PRIORITIES } from '../app/nav-stack.js';
 
 let openDropdownCloser = null;
+const SELECT_NAV_ID = 'kv-select-dropdown';
 
 function iconChevronDown() {
   return svgEl(
@@ -241,13 +243,6 @@ export function createCustomSelect({
 
   const onDocKeyDown = (e) => {
     if (!isOpen) return;
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      closeMenu();
-      trigger.focus({ preventScroll: true });
-      return;
-    }
     const filtered = getFilteredOptions().filter((o) => !o.disabled);
     if (!filtered.length) return;
     if (e.key === 'ArrowDown') {
@@ -304,6 +299,16 @@ export function createCustomSelect({
     document.addEventListener('keydown', onDocKeyDown, true);
     window.addEventListener('resize', onViewportChange);
     window.addEventListener('scroll', onViewportChange, true);
+    pushNavLayer({
+      id: SELECT_NAV_ID,
+      priority: NAV_PRIORITIES.POPOVER,
+      trackHistory: false,
+      isOpen: () => isOpen && trigger.isConnected,
+      onBack: () => {
+        closeMenu();
+        trigger.focus({ preventScroll: true });
+      },
+    });
 
     requestAnimationFrame(() => {
       const selEl = listEl.querySelector('.kv-cselect-opt.is-selected');
@@ -324,7 +329,10 @@ export function createCustomSelect({
   function closeMenu(immediate = false) {
     if (!isOpen) return;
     isOpen = false;
-    if (openDropdownCloser === closeMenu) openDropdownCloser = null;
+    if (openDropdownCloser === closeMenu) {
+      openDropdownCloser = null;
+      removeNavLayer(SELECT_NAV_ID);
+    }
     trigger.classList.remove('is-open');
     trigger.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', onDocPointerDown, true);
@@ -768,16 +776,6 @@ export function createMultiSelectDropdown({
     closeMenu();
   };
 
-  const onDocKeyDown = (e) => {
-    if (!isOpen) return;
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      closeMenu();
-      trigger.focus({ preventScroll: true });
-    }
-  };
-
   const onViewportChange = (e) => {
     if (!isOpen) return;
     if (e && e.target && menu.contains(e.target)) return;
@@ -802,9 +800,18 @@ export function createMultiSelectDropdown({
     positionMenu();
 
     document.addEventListener('pointerdown', onDocPointerDown, true);
-    document.addEventListener('keydown', onDocKeyDown, true);
     window.addEventListener('resize', onViewportChange, { passive: true });
     window.addEventListener('scroll', onViewportChange, true);
+    pushNavLayer({
+      id: SELECT_NAV_ID,
+      priority: NAV_PRIORITIES.POPOVER,
+      trackHistory: false,
+      isOpen: () => isOpen && trigger.isConnected,
+      onBack: () => {
+        closeMenu();
+        trigger.focus({ preventScroll: true });
+      },
+    });
 
     if (window.gsap && !prefersReducedMotion()) {
       window.gsap.killTweensOf(menu);
@@ -820,11 +827,13 @@ export function createMultiSelectDropdown({
   function closeMenu(immediate = false) {
     if (!isOpen) return;
     isOpen = false;
-    if (openDropdownCloser === closeMenu) openDropdownCloser = null;
+    if (openDropdownCloser === closeMenu) {
+      openDropdownCloser = null;
+      removeNavLayer(SELECT_NAV_ID);
+    }
     trigger.classList.remove('is-open');
     trigger.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', onDocPointerDown, true);
-    document.removeEventListener('keydown', onDocKeyDown, true);
     window.removeEventListener('resize', onViewportChange);
     window.removeEventListener('scroll', onViewportChange, true);
 
@@ -1112,8 +1121,7 @@ export function createSubjectGradePicker({
   function buildSubjectOptions() {
     return groups.map((g) => ({
       value: g.key,
-      label: `${g.fullName}${g.isCustom ? ' (Môn riêng)' : ''}`,
-      sub: g.fullName !== g.name ? `Tên tắt 3D: ${g.name}` : '',
+      label: g.fullName,
       swatch: typeof resolveSwatch === 'function' ? resolveSwatch(g.sample) : null,
     }));
   }

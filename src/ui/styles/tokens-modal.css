@@ -490,7 +490,7 @@ body:has(.kv-app-overlay.is-page:not([hidden])) #back {
   }
   .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar .kv-app-head-extra {
     width: auto;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 6px;
   }
   .kv-app-panel.is-artifact-page > .kv-page-bar {
@@ -546,6 +546,20 @@ body:has(.kv-app-overlay.is-page:not([hidden])) #back {
   }
   .kv-manage-stage {
     padding: 10px;
+  }
+}
+
+@media (max-width: 520px) {
+  .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar .kv-app-head-right {
+    flex: 1 0 100%;
+    width: 100%;
+    margin-left: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 }
 

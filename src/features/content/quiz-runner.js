@@ -1,17 +1,28 @@
 // src/features/content/quiz-runner.js — Bộ chạy Quiz 3 dạng (mcq / tf / short), chọn & đếm ngược thời gian, chấm điểm & lưu save_attempt.
 import { getMe } from '../../app/session.js';
-import { translateError } from '../../app/errors.js';
+import { extractErrorCode, translateError } from '../../app/errors.js';
 import { isMissingSchemaError } from '../../app/capabilities.js';
 import { buildContentRoutePath } from '../../app/content-router.js';
 import { renderDoc, renderOptionContent } from '../editor/doc.js';
+import { selectDiverseQuestions } from '../upload/question-fingerprint.js';
 import { buildSegmentedControl } from '../editor/editor-helpers.js';
+import {
+  QUIZ_TYPE_ORDER,
+  countQuestionsByType,
+  normalizeTypeQuotas,
+  sumTypeQuotas,
+  formatTypeQuotaSummary,
+  openQuizTypeQuotaModal,
+} from '../editor/quiz-type-quota-modal.js';
 import {
   buildSubjectAccentVars,
   createContributionRatingWidget,
   createShareActionButton,
   openReportContributionDialog,
 } from './reader-view.js';
-import { h, clearEl, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
+import { createQuizAntiCheatMonitor } from './quiz-anti-cheat.js';
+import { computeQuizSubmitSummary, openQuizSubmitConfirmDialog } from './quiz-submit-confirm.js';
+import { h, clearEl, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
 import { openOverlay, attachScopedLenis } from '../../ui/modal.js';
 import { showToast } from '../../ui/toast.js';
 
@@ -48,30 +59,73 @@ function formatSec(sec) {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
-export function prepareRunQuestions(rawQuestions, { count = null, shuffleQuestions = true } = {}) {
+export function prepareRunQuestions(
+  rawQuestions,
+  {
+    count = null,
+    typeQuotas = null,
+    shuffleQuestions = true,
+    shuffleOptions = undefined,
+    dedupe = false,
+    preferNewest = false,
+  } = {}
+) {
   const list = Array.isArray(rawQuestions) ? rawQuestions : [];
   if (!list.length) return [];
 
-  const parsedCount = Number(count);
-  const safeCount = Number.isFinite(parsedCount) && parsedCount > 0
-    ? Math.max(1, Math.min(list.length, Math.floor(parsedCount)))
-    : list.length;
+  const shouldShuffleQ = Boolean(shuffleQuestions);
+  const shouldShuffleOpt = typeof shuffleOptions === 'boolean' ? shuffleOptions : shouldShuffleQ;
+  const availCounts = countQuestionsByType(list);
+  const normQuotas = normalizeTypeQuotas(typeQuotas, availCounts);
 
-  const shouldShuffle = Boolean(shuffleQuestions);
-  const ordered = shouldShuffle ? shuffleArray(list) : [...list];
-  const selected = ordered.slice(0, safeCount);
+  const pickFromPool = (poolItems, takeCount) => {
+    const safeTake = Math.max(1, Math.min(poolItems.length, Math.floor(Number(takeCount) || poolItems.length)));
+    if (dedupe) {
+      const ordered = shouldShuffleQ && !preferNewest ? shuffleArray(poolItems) : [...poolItems];
+      const diverse = selectDiverseQuestions(ordered, { limit: safeTake, preferNewest: Boolean(preferNewest) });
+      return shouldShuffleQ && preferNewest ? shuffleArray(diverse) : diverse;
+    }
+    const ordered = shouldShuffleQ ? shuffleArray(poolItems) : [...poolItems];
+    return ordered.slice(0, safeTake);
+  };
+
+  let selected = [];
+  if (normQuotas) {
+    const buckets = { mcq: [], tf: [], short: [] };
+    for (const q of list) {
+      const t = q?.qtype === 'tf' || q?.qtype === 'short' ? q.qtype : 'mcq';
+      buckets[t].push(q);
+    }
+    for (const qtype of QUIZ_TYPE_ORDER) {
+      const take = normQuotas[qtype] || 0;
+      if (take <= 0 || !buckets[qtype].length) continue;
+      selected.push(...pickFromPool(buckets[qtype], take));
+    }
+  } else {
+    const parsedCount = Number(count);
+    const safeCount =
+      Number.isFinite(parsedCount) && parsedCount > 0
+        ? Math.max(1, Math.min(list.length, Math.floor(parsedCount)))
+        : list.length;
+    selected = pickFromPool(list, safeCount);
+  }
 
   return selected.map((q) => {
     if (q.qtype === 'mcq' && Array.isArray(q.options)) {
       const indexed = q.options.map((opt, origIdx) => ({ opt, origIdx }));
-      const displayOpts = !shouldShuffle || q.no_shuffle ? indexed : shuffleArray(indexed);
-      return { ...q, displayOpts };
+      const displayOpts = !shouldShuffleOpt || q.no_shuffle ? indexed : shuffleArray(indexed);
+      return { ...q, displayOpts, displayTfOpts: null };
     }
-    return { ...q, displayOpts: null };
+    if (q.qtype === 'tf' && Array.isArray(q.options)) {
+      const indexed = q.options.slice(0, 4).map((opt, origIdx) => ({ opt, origIdx }));
+      const displayTfOpts = !shouldShuffleOpt || q.no_shuffle ? indexed : shuffleArray(indexed);
+      return { ...q, displayOpts: null, displayTfOpts };
+    }
+    return { ...q, displayOpts: null, displayTfOpts: null };
   });
 }
 
-function gradeSingleQuestion(q, userResp) {
+export function gradeSingleQuestion(q, userResp) {
   if (q.qtype === 'mcq') {
     const correctIdx = Number(q.answer?.index);
     const chosenOrig = userResp && typeof userResp.origIndex === 'number' ? userResp.origIndex : null;
@@ -147,6 +201,19 @@ async function fetchSubjectPoolQuestions(sb, subjectId, lessons) {
 
 async function fetchSubjectWrongQuestions(sb, subjectId, lessons) {
   if (subjectId) {
+    const resV2 = await sb.rpc('my_wrong_subject_questions_v2', {
+      p_subject: subjectId,
+      p_filter_mode: 'all',
+      p_lesson_ids: null,
+      p_lesson_from: null,
+      p_lesson_to: null,
+      p_exam_period: null,
+    });
+    if (!resV2.error) {
+      return { questions: Array.isArray(resV2.data) ? resV2.data : [], lessonId: null };
+    }
+    if (!isMissingSchemaError(resV2.error)) throw resV2.error;
+
     const res = await sb.rpc('my_wrong_subject_questions', { p_subject: subjectId });
     if (!res.error) {
       return { questions: Array.isArray(res.data) ? res.data : [], lessonId: null };
@@ -173,10 +240,16 @@ export function openQuizRunner(options = {}) {
     lessonTitle = '',
     lessonId = null,
     lessons = [], // dùng khi mở ngân hàng / câu sai cấp môn
-    source = 'set', // 'set' | 'pool'
-    mode = 'set', // 'set' | 'pool' | 'wrong'
+    source = 'set', // 'set' | 'pool' | 'system_bank'
+    mode = 'set', // 'set' | 'pool' | 'wrong' | 'system_bank'
     contributionId = null,
     revisionId = null,
+    classPostMeta = null, // { postId, dueAt, maxAttempts, body, authorName }
+    preloadedQuestions = null,
+    skipSetup = false,
+    initialSessionCfg = null,
+    onRetryHub = null,
+    onAttemptSaved = null,
     myStars = 0,
     onRated = null,
   } = options;
@@ -186,8 +259,10 @@ export function openQuizRunner(options = {}) {
 
   let timerId = 0;
   let lenisCtrl = null;
+  let antiCheatCtrl = null;
   let latestContribMeta = null;
   let latestMyStars = Number(myStars) || 0;
+  let lastAttemptCtx = null;
 
   const stopTimer = () => {
     if (timerId) {
@@ -196,12 +271,25 @@ export function openQuizRunner(options = {}) {
     }
   };
 
+  const stopAntiCheat = () => {
+    if (antiCheatCtrl) {
+      antiCheatCtrl.destroy();
+      antiCheatCtrl = null;
+    }
+  };
+
+  const resolvedRoutePath = onRetryHub
+    ? null
+    : classPostMeta?.postId
+      ? buildContentRoutePath('class_post', classPostMeta.postId)
+      : buildContentRoutePath('quiz', contributionId || mode, subjectName);
+
   openOverlay({
     title,
     subtitle: [subjectName, lessonTitle].filter(Boolean).join(' · '),
     size: 'page',
     subjectPill: subjectName,
-    routePath: buildContentRoutePath('quiz', contributionId || mode, subjectName),
+    routePath: resolvedRoutePath,
     accentVars: buildSubjectAccentVars(subjectName),
     renderBody(body, modal) {
       const stage = h('div', { className: 'kv-manage-stage kv-quiz-stage' });
@@ -215,6 +303,7 @@ export function openQuizRunner(options = {}) {
 
       modal.onCleanup(() => {
         stopTimer();
+        stopAntiCheat();
         lenisCtrl?.destroy?.();
       });
 
@@ -233,7 +322,10 @@ export function openQuizRunner(options = {}) {
           let rawQuestions = [];
           let presetTimeSec = 0;
           let presetQuestionCount = null;
+          let presetTypeQuotas = null;
           let presetShuffle = null;
+          let presetShuffleOptions = null;
+          let priorClassPostAttempts = 0;
           let resolvedLessonId = targetLessonId || lessonId;
           let resolvedSubjectId = subjectId || null;
 
@@ -259,17 +351,23 @@ export function openQuizRunner(options = {}) {
           const mountQuizShareBtn = (meta) => {
             if (mode !== 'set' || !contributionId || !meta) return;
             latestContribMeta = meta;
-            const shareBtn = createShareActionButton({
-              contributionId,
-              kind: 'quiz',
-              visibility: meta.visibility || 'scope',
-              scope: meta.scope || 'public',
-              state: meta.state || 'active',
-              hasPublished: Boolean(meta.published_revision_id),
-              accessCode: meta.access_code || null,
-              authorId: meta.author_id || null,
-              me: getMe(),
-            });
+            const shareBtn = classPostMeta?.postId
+              ? createShareActionButton({
+                  classPostId: classPostMeta.postId,
+                  scope: 'class',
+                  me: getMe(),
+                })
+              : createShareActionButton({
+                  contributionId,
+                  kind: 'quiz',
+                  visibility: meta.visibility || 'scope',
+                  scope: meta.scope || 'public',
+                  state: meta.state || 'active',
+                  hasPublished: Boolean(meta.published_revision_id),
+                  accessCode: meta.access_code || null,
+                  authorId: meta.author_id || null,
+                  me: getMe(),
+                });
             if (shareBtn) modal.setHeaderExtra(shareBtn);
           };
 
@@ -285,7 +383,9 @@ export function openQuizRunner(options = {}) {
             }
           }
 
-          if (mode === 'set' && resolvedRevisionId) {
+          if (Array.isArray(preloadedQuestions) && preloadedQuestions.length > 0) {
+            rawQuestions = preloadedQuestions;
+          } else if (mode === 'set' && resolvedRevisionId) {
             const [revRes, qRes, lazyMeta] = await Promise.all([
               sb.from('revisions').select('id, title, body').eq('id', resolvedRevisionId).maybeSingle(),
               sb
@@ -311,8 +411,28 @@ export function openQuizRunner(options = {}) {
             if (Number.isInteger(rawSessionCnt) && rawSessionCnt > 0) {
               presetQuestionCount = rawSessionCnt;
             }
+            if (revRes.data?.body?.type_quotas && typeof revRes.data.body.type_quotas === 'object') {
+              presetTypeQuotas = revRes.data.body.type_quotas;
+            }
             if (typeof revRes.data?.body?.shuffle_questions === 'boolean') {
               presetShuffle = revRes.data.body.shuffle_questions;
+            }
+            if (typeof revRes.data?.body?.shuffle_options === 'boolean') {
+              presetShuffleOptions = revRes.data.body.shuffle_options;
+            }
+          } else if (mode === 'system_bank') {
+            if (resolvedSubjectId) {
+              const { data, error } = await sb.rpc('system_bank_draw_questions', {
+                p_subject: resolvedSubjectId,
+                p_filter_mode: 'all',
+                p_lesson_ids: null,
+                p_lesson_from: null,
+                p_lesson_to: null,
+                p_exam_period: null,
+                p_include_covering_ranges: false,
+              });
+              if (error) throw error;
+              rawQuestions = Array.isArray(data) ? data : [];
             }
           } else if (mode === 'pool') {
             if (resolvedLessonId) {
@@ -350,10 +470,55 @@ export function openQuizRunner(options = {}) {
             return;
           }
 
+          if (classPostMeta?.postId) {
+            const meUid = getMe()?.id || null;
+            if (meUid) {
+              const [{ count: directCount }, legacyRes] = await Promise.all([
+                sb
+                  .from('quiz_attempts')
+                  .select('id', { count: 'exact', head: true })
+                  .eq('user_id', meUid)
+                  .eq('class_post_id', classPostMeta.postId),
+                contributionId && classPostMeta.createdAt
+                  ? sb
+                      .from('quiz_attempts')
+                      .select('id', { count: 'exact', head: true })
+                      .eq('user_id', meUid)
+                      .is('class_post_id', null)
+                      .eq('contribution_id', contributionId)
+                      .gte('submitted_at', classPostMeta.createdAt)
+                  : Promise.resolve({ count: 0 }),
+              ]);
+              priorClassPostAttempts = Number(directCount || 0) + Number(legacyRes?.count || 0);
+            }
+          }
+
+          if (skipSetup && Array.isArray(preloadedQuestions) && preloadedQuestions.length > 0) {
+            const directCfg = {
+              timeLimitSec: Number(initialSessionCfg?.timeLimitSec) || 0,
+              count: initialSessionCfg?.count ?? rawQuestions.length,
+              typeQuotas: initialSessionCfg?.typeQuotas || null,
+              shuffleQuestions: initialSessionCfg?.shuffleQuestions !== false,
+              shuffleOptions: initialSessionCfg?.shuffleOptions !== false,
+              priorClassPostAttempts,
+            };
+            await swapLoadingToContent(host, () => {
+              startAttempt(rawQuestions, directCfg, resolvedLessonId, resolvedRevisionId, resolvedSubjectId);
+            });
+            return;
+          }
+
           await swapLoadingToContent(host, () => {
             showStartSetup(
               rawQuestions,
-              { presetTimeSec, presetQuestionCount, presetShuffle },
+              {
+                presetTimeSec,
+                presetQuestionCount,
+                presetTypeQuotas,
+                presetShuffle,
+                presetShuffleOptions,
+                priorClassPostAttempts,
+              },
               resolvedLessonId,
               resolvedRevisionId,
               resolvedSubjectId
@@ -367,21 +532,47 @@ export function openQuizRunner(options = {}) {
 
       function showStartSetup(rawQuestions, authorPresets, resolvedLessonId, resolvedRevisionId, resolvedSubjectId) {
         stopTimer();
+        stopAntiCheat();
         topStrip.hidden = true;
         clearEl(host);
 
         const presetTimeSec = Number(authorPresets?.presetTimeSec) > 0 ? Number(authorPresets.presetTimeSec) : 0;
         const totalQuestions = rawQuestions.length;
-        const lockedCount =
-          Number.isInteger(authorPresets?.presetQuestionCount) && authorPresets.presetQuestionCount > 0
+        const availCounts = countQuestionsByType(rawQuestions);
+        const lockedQuotas =
+          availCounts.typesCount >= 2 ? normalizeTypeQuotas(authorPresets?.presetTypeQuotas, availCounts) : null;
+        const lockedCount = lockedQuotas
+          ? sumTypeQuotas(lockedQuotas)
+          : Number.isInteger(authorPresets?.presetQuestionCount) && authorPresets.presetQuestionCount > 0
             ? Math.max(1, Math.min(totalQuestions, authorPresets.presetQuestionCount))
             : null;
         const hasAuthorShuffleLock = typeof authorPresets?.presetShuffle === 'boolean';
+        const hasAuthorShuffleOptLock = typeof authorPresets?.presetShuffleOptions === 'boolean';
+
+        const dueAt = classPostMeta?.dueAt || null;
+        const maxAttempts =
+          Number.isInteger(Number(classPostMeta?.maxAttempts)) && Number(classPostMeta.maxAttempts) > 0
+            ? Number(classPostMeta.maxAttempts)
+            : null;
+        const usedAttempts = Number(authorPresets?.priorClassPostAttempts || 0);
+        const isExpired = Boolean(dueAt && Date.now() > new Date(dueAt).getTime());
+        const isAttemptCapReached = Boolean(maxAttempts && usedAttempts >= maxAttempts);
+        const blockedReason = isExpired
+          ? 'Bài tập đã quá hạn nộp.'
+          : isAttemptCapReached
+            ? `Bạn đã hoàn thành đủ ${usedAttempts}/${maxAttempts} lượt làm bài.`
+            : '';
 
         let chosenTimeSec = presetTimeSec > 0 ? presetTimeSec : 0;
         let countMode = 'all';
         let customCount = totalQuestions;
+        let customTypeQuotas = null;
         let shuffleQuestions = hasAuthorShuffleLock ? authorPresets.presetShuffle : true;
+        let shuffleOptions = hasAuthorShuffleOptLock
+          ? authorPresets.presetShuffleOptions
+          : hasAuthorShuffleLock
+            ? authorPresets.presetShuffle
+            : true;
 
         const summaryDescEl = h('p', { className: 'kv-app-desc', style: { margin: '4px 0 0' } }, '');
         const countWarnEl = h(
@@ -394,29 +585,82 @@ export function openQuizRunner(options = {}) {
           ''
         );
 
-        const getEffectiveCount = () =>
-          lockedCount !== null
+        const getEffectiveTypeQuotas = () => {
+          if (lockedQuotas) return lockedQuotas;
+          if (countMode === 'custom' && availCounts.typesCount >= 2) {
+            return normalizeTypeQuotas(customTypeQuotas, availCounts);
+          }
+          return null;
+        };
+
+        const getEffectiveCount = () => {
+          const effQ = getEffectiveTypeQuotas();
+          if (effQ) return sumTypeQuotas(effQ);
+          return lockedCount !== null
             ? lockedCount
             : countMode === 'all'
               ? totalQuestions
               : Math.max(1, Math.min(totalQuestions, Math.floor(Number(customCount) || 1)));
+        };
 
         const syncSummaryCopy = () => {
           const k = getEffectiveCount();
-          const orderNote = shuffleQuestions ? 'Xáo trộn câu & đáp án: Bật' : 'Giữ nguyên thứ tự câu gốc';
-          summaryDescEl.textContent = `Lượt làm này gồm ${k}/${totalQuestions} câu hỏi · ${orderNote}.`;
+          const effQ = getEffectiveTypeQuotas();
+          const quotaTxt = effQ ? ` (${formatTypeQuotaSummary(effQ)})` : '';
+          const orderNote = shuffleQuestions ? 'Xáo câu: Bật' : 'Giữ thứ tự câu';
+          const optNote = shuffleOptions ? 'Xáo phương án: Bật' : 'Giữ thứ tự phương án';
+          summaryDescEl.textContent = `${k}/${totalQuestions} câu${quotaTxt} · ${orderNote} · ${optNote}.`;
         };
 
-        // 1. Số câu mỗi lượt làm: nếu người đăng cố định -> khóa read-only; nếu để Tùy chỉnh -> người làm tự chọn Toàn bộ vs Tùy chỉnh
+        // 1. Số câu mỗi lượt làm
         let countRowEl = null;
         if (lockedCount !== null) {
+          const lockedQuotaTxt = lockedQuotas ? ` (${formatTypeQuotaSummary(lockedQuotas)})` : '';
           countRowEl = h(
             'div',
             { className: 'kv-up-setting-row' },
             h('span', { className: 'kv-up-setting-label' }, 'Số câu mỗi lượt làm'),
-            h('span', { className: 'kv-chip' }, `Quy định: ${lockedCount}/${totalQuestions} câu`)
+            h('span', { className: 'kv-chip' }, `Quy định: ${lockedCount}/${totalQuestions} câu${lockedQuotaTxt}`)
           );
         } else {
+          const quotaBtn = h(
+            'button',
+            {
+              type: 'button',
+              className: 'kv-app-btn is-ghost is-sm kv-quiz-quota-btn',
+              hidden: availCounts.typesCount < 2,
+              onClick: () => {
+                openQuizTypeQuotaModal({
+                  availCounts,
+                  initialQuotas: customTypeQuotas,
+                  onApply: (nextQ) => {
+                    customTypeQuotas = normalizeTypeQuotas(nextQ, availCounts);
+                    if (customTypeQuotas) {
+                      customCount = sumTypeQuotas(customTypeQuotas);
+                      countInput.value = String(customCount);
+                      countWarnEl.hidden = true;
+                    }
+                    syncQuotaBtnLabel();
+                    syncSummaryCopy();
+                  },
+                });
+              },
+            },
+            'Phân bổ dạng câu'
+          );
+
+          const syncQuotaBtnLabel = () => {
+            if (availCounts.typesCount < 2) {
+              quotaBtn.hidden = true;
+              return;
+            }
+            quotaBtn.hidden = false;
+            const label = customTypeQuotas ? formatTypeQuotaSummary(customTypeQuotas) : '';
+            quotaBtn.textContent = label ? `Dạng câu: ${label}` : 'Phân bổ dạng câu';
+            quotaBtn.classList.toggle('is-primary', Boolean(label));
+            quotaBtn.classList.toggle('is-ghost', !Boolean(label));
+          };
+
           const countInput = h('input', {
             type: 'text',
             className: 'kv-app-input kv-quiz-count-input',
@@ -426,6 +670,8 @@ export function openQuizRunner(options = {}) {
             value: String(customCount),
             'aria-label': 'Số câu muốn làm mỗi lượt',
             onInput: () => {
+              customTypeQuotas = null;
+              syncQuotaBtnLabel();
               const digitsOnly = countInput.value.replace(/\D+/g, '');
               if (digitsOnly !== countInput.value) {
                 countInput.value = digitsOnly;
@@ -467,7 +713,8 @@ export function openQuizRunner(options = {}) {
             'div',
             { className: 'kv-quiz-count-inline', hidden: true },
             countInput,
-            h('span', { className: 'kv-app-meta', style: { margin: 0, whiteSpace: 'nowrap' } }, `/ ${totalQuestions} câu`)
+            h('span', { className: 'kv-app-meta', style: { margin: 0, whiteSpace: 'nowrap' } }, `/ ${totalQuestions} câu`),
+            quotaBtn
           );
 
           const countModeSeg = buildSegmentedControl({
@@ -482,11 +729,12 @@ export function openQuizRunner(options = {}) {
               countMode = val === 'custom' ? 'custom' : 'all';
               customCountBox.hidden = countMode !== 'custom';
               if (countMode === 'custom') {
-                if (customCount >= totalQuestions && totalQuestions > 1) {
+                if (customCount >= totalQuestions && totalQuestions > 1 && !customTypeQuotas) {
                   customCount = Math.min(20, Math.max(1, Math.floor(totalQuestions / 2)));
                 }
                 countInput.value = String(customCount);
                 countWarnEl.hidden = true;
+                syncQuotaBtnLabel();
                 requestAnimationFrame(() => countInput.focus());
               } else {
                 countWarnEl.hidden = true;
@@ -516,7 +764,7 @@ export function openQuizRunner(options = {}) {
             'div',
             { className: 'kv-up-setting-row' },
             h('span', { className: 'kv-up-setting-label' }, 'Xáo trộn câu hỏi'),
-            h('span', { className: 'kv-chip' }, `Quy định: ${shuffleQuestions ? 'Bật xáo câu' : 'Giữ nguyên thứ tự'}`)
+            h('span', { className: 'kv-chip' }, `Quy định: ${shuffleQuestions ? 'Bật xáo câu' : 'Giữ thứ tự gốc'}`)
           );
         } else {
           const shuffleSeg = buildSegmentedControl({
@@ -536,7 +784,38 @@ export function openQuizRunner(options = {}) {
             'div',
             { className: 'kv-up-setting-row' },
             h('span', { className: 'kv-up-setting-label' }, 'Xáo trộn câu hỏi'),
-            h('div', { className: 'kv-up-setting-ctrl', style: { minWidth: '170px', flex: '0 1 200px' } }, shuffleSeg.element)
+            h('div', { className: 'kv-up-setting-ctrl is-w-sm' }, shuffleSeg.element)
+          );
+        }
+
+        // 2b. Bật / tắt xáo trộn phương án (A/B/C/D và a/b/c/d)
+        let shuffleOptRowEl = null;
+        if (hasAuthorShuffleOptLock) {
+          shuffleOptRowEl = h(
+            'div',
+            { className: 'kv-up-setting-row' },
+            h('span', { className: 'kv-up-setting-label' }, 'Xáo trộn phương án'),
+            h('span', { className: 'kv-chip' }, `Quy định: ${shuffleOptions ? 'Bật xáo phương án' : 'Giữ nguyên phương án'}`)
+          );
+        } else {
+          const shuffleOptSeg = buildSegmentedControl({
+            items: [
+              { value: 'on', label: 'Bật' },
+              { value: 'off', label: 'Tắt' },
+            ],
+            value: shuffleOptions ? 'on' : 'off',
+            fullWidth: true,
+            ariaLabel: 'Xáo trộn phương án A/B/C/D và a/b/c/d',
+            onChange: (val) => {
+              shuffleOptions = val === 'on';
+              syncSummaryCopy();
+            },
+          });
+          shuffleOptRowEl = h(
+            'div',
+            { className: 'kv-up-setting-row' },
+            h('span', { className: 'kv-up-setting-label' }, 'Xáo trộn phương án'),
+            h('div', { className: 'kv-up-setting-ctrl is-w-sm' }, shuffleOptSeg.element)
           );
         }
 
@@ -574,32 +853,83 @@ export function openQuizRunner(options = {}) {
           {
             type: 'button',
             className: 'kv-app-btn is-primary',
+            disabled: Boolean(blockedReason),
             style: { marginTop: '16px', minWidth: '200px' },
             onClick: () => {
+              if (blockedReason) return;
+              if (dueAt && Date.now() > new Date(dueAt).getTime()) {
+                startBtn.disabled = true;
+                startBtn.textContent = 'Không thể làm tiếp';
+                showToast('Bài tập đã quá hạn nộp.');
+                return;
+              }
               const finalCount = getEffectiveCount();
+              const finalTypeQuotas = getEffectiveTypeQuotas();
               startAttempt(
                 rawQuestions,
-                { timeLimitSec: chosenTimeSec, count: finalCount, shuffleQuestions },
+                {
+                  timeLimitSec: chosenTimeSec,
+                  count: finalCount,
+                  typeQuotas: finalTypeQuotas,
+                  shuffleQuestions,
+                  shuffleOptions,
+                  priorClassPostAttempts: usedAttempts,
+                },
                 resolvedLessonId,
                 resolvedRevisionId,
                 resolvedSubjectId
               );
             },
           },
-          'Bắt đầu làm bài'
+          blockedReason ? 'Không thể làm tiếp' : 'Bắt đầu làm bài'
         );
+
+        let classInfoBanner = null;
+        if (classPostMeta) {
+          const chips = [];
+          if (dueAt) {
+            chips.push(h('span', { className: `kv-chip${isExpired ? ' is-warn' : ''}` }, `Hạn nộp: ${formatDateTime(dueAt)}`));
+          }
+          if (maxAttempts) {
+            chips.push(h('span', { className: 'kv-chip' }, `Số lượt: ${usedAttempts}/${maxAttempts}`));
+          }
+          const noteBox =
+            classPostMeta.body && typeof classPostMeta.body === 'object'
+              ? (() => {
+                  const nb = h('div', { className: 'kv-doc-body', style: { marginTop: '6px', textAlign: 'left' } });
+                  renderDoc(classPostMeta.body, nb);
+                  return nb.textContent.trim() ? nb : null;
+                })()
+              : null;
+          if (chips.length || noteBox || blockedReason) {
+            classInfoBanner = h(
+              'div',
+              { className: blockedReason ? 'kv-banner-err' : 'kv-app-card', style: { width: '100%', maxWidth: '640px', marginTop: '10px', textAlign: 'left' } },
+              chips.length ? h('div', { className: 'kv-pill-row' }, ...chips) : null,
+              noteBox,
+              blockedReason ? h('p', { className: 'kv-app-desc', style: { margin: '6px 0 0', fontWeight: 620 } }, blockedReason) : null
+            );
+          }
+        }
 
         const setupRows = h(
           'div',
           { className: 'kv-quiz-setup-card' },
           countRowEl,
           shuffleRowEl,
+          shuffleOptRowEl,
           h(
             'div',
             { className: 'kv-up-setting-row' },
             h('span', { className: 'kv-up-setting-label' }, 'Thời gian làm bài'),
             timePickerWrap
           )
+        );
+
+        const observeNoticeEl = h(
+          'p',
+          { className: 'kv-app-meta', style: { margin: '10px 0 0', maxWidth: '580px', textAlign: 'center' } },
+          'Phiên làm bài ghi nhận thời gian trả lời và lượt rời màn hình để giáo viên tham khảo. Rời màn hình do thông báo vẫn tiếp tục làm bình thường.'
         );
 
         syncSummaryCopy();
@@ -610,7 +940,9 @@ export function openQuizRunner(options = {}) {
             { className: 'kv-empty-stage kv-manage-empty-fill' },
             h('p', { className: 'kv-app-card-title', style: { fontSize: '18px' } }, title),
             summaryDescEl,
+            classInfoBanner,
             setupRows,
+            observeNoticeEl,
             startBtn
           )
         );
@@ -619,20 +951,76 @@ export function openQuizRunner(options = {}) {
 
       function startAttempt(rawQuestions, sessionCfg, resolvedLessonId, resolvedRevisionId, resolvedSubjectId) {
         stopTimer();
+        stopAntiCheat();
+        lastAttemptCtx = { rawQuestions, sessionCfg, resolvedLessonId, resolvedRevisionId, resolvedSubjectId };
         const timeLimitSec = typeof sessionCfg === 'number' ? sessionCfg : Number(sessionCfg?.timeLimitSec) || 0;
         const requestedCount = typeof sessionCfg === 'object' ? sessionCfg?.count : rawQuestions.length;
+        const requestedQuotas = typeof sessionCfg === 'object' ? sessionCfg?.typeQuotas || null : null;
         const shuffleQuestions = typeof sessionCfg === 'object' ? sessionCfg?.shuffleQuestions !== false : true;
-        const questions = prepareRunQuestions(rawQuestions, { count: requestedCount, shuffleQuestions });
+        const shuffleOptions = typeof sessionCfg === 'object' ? sessionCfg?.shuffleOptions !== false : shuffleQuestions;
+        const shouldDedupe = mode === 'system_bank' || mode === 'pool' || mode === 'wrong';
+        const questions = prepareRunQuestions(rawQuestions, {
+          count: requestedCount,
+          typeQuotas: requestedQuotas,
+          shuffleQuestions,
+          shuffleOptions,
+          dedupe: shouldDedupe,
+          preferNewest: mode === 'wrong',
+        });
         const responses = new Map();
         const startedAt = Date.now();
         let remainingSec = timeLimitSec > 0 ? timeLimitSec : 0;
         let submitting = false;
+        let activeQuestionIdx = 0;
+        let submitConfirmHandle = null;
+
+        const closeSubmitConfirmIfOpen = () => {
+          if (!submitConfirmHandle) return;
+          const hdl = submitConfirmHandle;
+          submitConfirmHandle = null;
+          hdl.close(true);
+        };
+        modal.onCleanup(closeSubmitConfirmIfOpen);
+
+        const jumpToQuestionCard = (targetIdx) => {
+          const cardEl = host.querySelector(`.kv-q-card[data-q-index="${targetIdx}"]`);
+          if (!cardEl) return;
+          activeQuestionIdx = targetIdx;
+          cardEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          cardEl.classList.remove('is-jump-highlight');
+          void cardEl.offsetWidth;
+          cardEl.classList.add('is-jump-highlight');
+          window.setTimeout(() => cardEl.classList.remove('is-jump-highlight'), 1600);
+        };
+
+        const requestManualSubmit = () => {
+          if (submitting) return;
+          closeSubmitConfirmIfOpen();
+          const summary = computeQuizSubmitSummary(questions, responses);
+          submitConfirmHandle = openQuizSubmitConfirmDialog({
+            summary,
+            remainingSec,
+            timeLimitSec,
+            onJumpToQuestion: (qIdx) => {
+              submitConfirmHandle = null;
+              jumpToQuestionCard(qIdx);
+            },
+            onDismiss: () => {
+              submitConfirmHandle = null;
+            },
+            onConfirm: () => {
+              submitConfirmHandle = null;
+              finishAttempt(false);
+            },
+          });
+        };
 
         // Thanh trạng thái cố định phía trên danh sách câu hỏi
         clearEl(topStrip);
         topStrip.hidden = false;
 
         const progressEl = h('span', { className: 'kv-quiz-progress' }, `Đã trả lời: 0/${questions.length}`);
+        const tabWarnBadge = h('span', { className: 'kv-review-pill is-warn', hidden: true }, '');
         const timerBadge = h(
           'span',
           { className: 'kv-quiz-timer' },
@@ -643,12 +1031,24 @@ export function openQuizRunner(options = {}) {
           {
             type: 'button',
             className: 'kv-app-btn is-primary is-sm',
-            onClick: () => finishAttempt(false),
+            onClick: () => requestManualSubmit(),
           },
           'Nộp bài'
         );
 
-        topStrip.append(progressEl, h('div', { className: 'kv-quiz-top-right' }, timerBadge, submitBtn));
+        topStrip.append(progressEl, h('div', { className: 'kv-quiz-top-right' }, tabWarnBadge, timerBadge, submitBtn));
+
+        const tabWarnBanner = h('div', { className: 'kv-banner-warn', hidden: true, style: { marginBottom: '12px' } }, '');
+        antiCheatCtrl = createQuizAntiCheatMonitor({
+          getQuestionIndex: () => activeQuestionIdx,
+          onLeave: ({ count }) => {
+            tabWarnBadge.textContent = `Rời màn hình: ${count}`;
+            tabWarnBadge.hidden = false;
+            tabWarnBanner.textContent = `Đã ghi nhận ${count} lần rời màn hình làm bài. Bạn vẫn có thể tiếp tục.`;
+            tabWarnBanner.hidden = false;
+            showToast(`Bạn vừa rời màn hình làm bài (${count} lần).`, 3600);
+          },
+        });
 
         const updateAnsweredCount = () => {
           let answered = 0;
@@ -669,7 +1069,8 @@ export function openQuizRunner(options = {}) {
             timerBadge.classList.toggle('is-urgent', remainingSec <= 60);
             if (remainingSec <= 0) {
               stopTimer();
-              showToast('Hết giờ làm bài. Hệ thống đang nộp bài của bạn.');
+              closeSubmitConfirmIfOpen();
+              showToast('Đã hết giờ, đang tự động nộp bài.');
               finishAttempt(true);
             }
           }, 1000);
@@ -679,7 +1080,7 @@ export function openQuizRunner(options = {}) {
         const list = h('div', { className: 'kv-app-stack' });
 
         questions.forEach((q, idx) => {
-          const card = h('section', { className: 'kv-app-card kv-q-card' });
+          const card = h('section', { className: 'kv-app-card kv-q-card', dataset: { qIndex: String(idx) } });
           const qTypeLabel =
             q.qtype === 'mcq' ? 'Trắc nghiệm' : q.qtype === 'tf' ? 'Đúng / Sai (4 ý)' : 'Trả lời ngắn';
 
@@ -697,7 +1098,14 @@ export function openQuizRunner(options = {}) {
               {
                 type: 'button',
                 className: 'kv-link-btn kv-q-report-btn',
-                onClick: () => openReportContributionDialog({ questionId: q.id, title: `Câu ${idx + 1} (${title})` }),
+                onClick: () => {
+                  const isSystemQ = q.question_source === 'system_bank' || source === 'system_bank';
+                  openReportContributionDialog(
+                    isSystemQ
+                      ? { systemQuestionId: q.id, title: `Câu ${idx + 1} (${title})` }
+                      : { questionId: q.id, title: `Câu ${idx + 1} (${title})` }
+                  );
+                },
               },
               'Báo lỗi câu'
             )
@@ -720,6 +1128,10 @@ export function openQuizRunner(options = {}) {
                   type: 'button',
                   className: 'kv-q-opt-btn',
                   onClick: () => {
+                    activeQuestionIdx = idx;
+                    if (!responses.has(q.id)) {
+                      antiCheatCtrl?.recordAnswer?.(idx, 'mcq');
+                    }
                     responses.set(q.id, { origIndex: item.origIdx, dispIndex: optIdx });
                     optBtns.forEach((b, j) => b.classList.toggle('is-selected', j === optIdx));
                     updateAnsweredCount();
@@ -734,21 +1146,30 @@ export function openQuizRunner(options = {}) {
             card.appendChild(optGroup);
           } else if (q.qtype === 'tf' && Array.isArray(q.options)) {
             const tfState = [null, null, null, null];
+            let tfCompletedOnce = false;
+            const tfItems = Array.isArray(q.displayTfOpts)
+              ? q.displayTfOpts
+              : q.options.slice(0, 4).map((opt, origIdx) => ({ opt, origIdx }));
             const tfWrap = h('div', { className: 'kv-q-tf-list' });
 
-            q.options.slice(0, 4).forEach((optVal, subIdx) => {
-              const subLetter = String.fromCharCode(97 + subIdx);
+            tfItems.forEach((tfItem, dispIdx) => {
+              const subLetter = String.fromCharCode(97 + dispIdx);
               const stmtEl = h('div', { className: 'kv-q-tf-stmt' });
-              renderOptionContent(optVal, stmtEl);
+              renderOptionContent(tfItem.opt, stmtEl);
 
               const btnTrue = h('button', { type: 'button', className: 'kv-tf-btn' }, 'Đúng');
               const btnFalse = h('button', { type: 'button', className: 'kv-tf-btn' }, 'Sai');
 
               const pickVal = (val) => {
-                tfState[subIdx] = val;
+                activeQuestionIdx = idx;
+                tfState[tfItem.origIdx] = val;
                 responses.set(q.id, { values: [...tfState] });
                 btnTrue.classList.toggle('is-selected', val === true);
                 btnFalse.classList.toggle('is-selected', val === false);
+                if (!tfCompletedOnce && tfState.every((v) => typeof v === 'boolean')) {
+                  tfCompletedOnce = true;
+                  antiCheatCtrl?.recordAnswer?.(idx, 'tf');
+                }
                 updateAnsweredCount();
               };
 
@@ -768,13 +1189,21 @@ export function openQuizRunner(options = {}) {
 
             card.appendChild(tfWrap);
           } else {
+            let shortRecordedOnce = false;
             const inp = h('input', {
               type: 'text',
               className: 'kv-app-input',
               placeholder: 'Nhập đáp án của bạn...',
               onInput: () => {
+                activeQuestionIdx = idx;
                 responses.set(q.id, { text: inp.value });
                 updateAnsweredCount();
+              },
+              onBlur: () => {
+                if (!shortRecordedOnce && inp.value.trim()) {
+                  shortRecordedOnce = true;
+                  antiCheatCtrl?.recordAnswer?.(idx, 'short');
+                }
               },
             });
             card.appendChild(h('div', { style: { marginTop: '10px' } }, inp));
@@ -783,13 +1212,18 @@ export function openQuizRunner(options = {}) {
           list.appendChild(card);
         });
 
-        host.appendChild(list);
+        host.append(tabWarnBanner, list);
         rebuildLenis();
 
         async function finishAttempt(autoSubmitted) {
           if (submitting) return;
+          closeSubmitConfirmIfOpen();
           submitting = true;
           stopTimer();
+          const antiCheatSummary = antiCheatCtrl
+            ? antiCheatCtrl.getSummary()
+            : { count: 0, events: [], fastCount: 0, fastEvents: [] };
+          stopAntiCheat();
           submitBtn.disabled = true;
 
           const durationSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
@@ -807,42 +1241,94 @@ export function openQuizRunner(options = {}) {
 
           const targetLid = resolvedLessonId || questions[0]?.__lessonId || null;
           const targetSid = resolvedSubjectId || null;
-          if (targetLid || targetSid) {
+          const attemptSource =
+            source === 'system_bank' ? 'system_bank' : source === 'set' ? 'set' : 'pool';
+          let saveErr = null;
+          if (targetLid || targetSid || attemptSource === 'system_bank') {
             const pAttempt = {
               lesson_id: targetLid,
               subject_id: targetSid,
-              source: source === 'set' ? 'set' : 'pool',
-              contribution_id: source === 'set' ? contributionId : null,
-              revision_id: source === 'set' ? (resolvedRevisionId || revisionId) : null,
+              source: attemptSource,
+              contribution_id: attemptSource === 'set' ? contributionId : null,
+              revision_id: attemptSource === 'set' ? (resolvedRevisionId || revisionId) : null,
+              class_post_id: classPostMeta?.postId || null,
               score,
               time_limit_sec: timeLimitSec > 0 ? timeLimitSec : null,
               duration_sec: durationSec,
+              tab_switch_count: antiCheatSummary.count,
+              tab_switch_events: antiCheatSummary.events,
+              fast_answer_count: antiCheatSummary.fastCount || 0,
+              fast_answer_events: antiCheatSummary.fastEvents || [],
             };
-            const pAnswers = gradedItems.map((item) => ({
-              question_id: item.q.id,
-              response: item.dbResponse,
-              is_correct: item.is_correct,
-              points: item.points,
-            }));
+            const pAnswers = gradedItems.map((item) => {
+              const qSource =
+                item.q.question_source ||
+                (attemptSource === 'system_bank' ? 'system_bank' : 'contribution');
+              const isSystemQ = qSource === 'system_bank';
+              return {
+                question_id: isSystemQ ? null : item.q.id,
+                system_question_id: isSystemQ ? item.q.id : null,
+                question_source: qSource,
+                response: item.dbResponse,
+                is_correct: item.is_correct,
+                points: item.points,
+              };
+            });
 
-            const { error: saveErr } = await sb.rpc('save_attempt', {
+            const rpcRes = await sb.rpc('save_attempt', {
               p_attempt: pAttempt,
               p_answers: pAnswers,
             });
+            saveErr = rpcRes.error || null;
             if (saveErr) {
               console.error('[KV_QUIZ] Không lưu được lượt làm:', saveErr);
+              showToast(translateError(saveErr, 'Không lưu được kết quả bài làm.'));
             } else {
               window.KnowVersePortal?.refreshAccountOverlay?.();
+              onAttemptSaved?.();
             }
           }
 
-          renderResultScreen(gradedItems, score, fullCorrect, durationSec, autoSubmitted, resolvedLessonId);
+          renderResultScreen(gradedItems, score, fullCorrect, durationSec, autoSubmitted, resolvedLessonId, {
+            saveErr,
+            priorClassPostAttempts: Number(sessionCfg?.priorClassPostAttempts || 0),
+          });
         }
       }
 
-      function renderResultScreen(gradedItems, score, fullCorrect, durationSec, autoSubmitted, resolvedLessonId) {
+      function renderResultScreen(
+        gradedItems,
+        score,
+        fullCorrect,
+        durationSec,
+        autoSubmitted,
+        resolvedLessonId,
+        resultMeta = {}
+      ) {
         topStrip.hidden = true;
         clearEl(host);
+
+        const saveErr = resultMeta?.saveErr || null;
+        const priorAttempts = Number(resultMeta?.priorClassPostAttempts || 0);
+        const dueAt = classPostMeta?.dueAt || null;
+        const maxAttempts =
+          Number.isInteger(Number(classPostMeta?.maxAttempts)) && Number(classPostMeta.maxAttempts) > 0
+            ? Number(classPostMeta.maxAttempts)
+            : null;
+        const saveErrCode = extractErrorCode(saveErr);
+        const isExpiredNow = Boolean(dueAt && Date.now() > new Date(dueAt).getTime());
+        const nextUsedAttempts = !saveErr
+          ? priorAttempts + 1
+          : saveErrCode === 'max_attempts_reached' && maxAttempts
+            ? maxAttempts
+            : priorAttempts;
+        const isCapReachedNow = Boolean(maxAttempts && nextUsedAttempts >= maxAttempts);
+        const canRetry = !(isExpiredNow || isCapReachedNow);
+        const retryBlockedNote = isExpiredNow
+          ? 'Bài tập đã quá hạn nộp nên không thể làm thêm lượt mới.'
+          : isCapReachedNow
+            ? `Bạn đã dùng đủ ${nextUsedAttempts}/${maxAttempts} lượt làm bài cho phép.`
+            : '';
 
         const ratingBar =
           mode === 'set' &&
@@ -861,6 +1347,97 @@ export function openQuizRunner(options = {}) {
                 },
               })
             : null;
+
+        const saveWarnEl = saveErr
+          ? h(
+              'div',
+              { className: 'kv-banner-err', style: { marginTop: '12px' } },
+              `Chưa lưu được kết quả lên máy chủ: ${translateError(saveErr, 'Hãy thử kiểm tra lại sau.')}`
+            )
+          : null;
+
+        const attemptStatusEl =
+          classPostMeta && (maxAttempts || isExpiredNow)
+            ? h(
+                'div',
+                { className: 'kv-pill-row', style: { marginTop: '10px' } },
+                maxAttempts
+                  ? h(
+                      'span',
+                      { className: `kv-chip${isCapReachedNow ? ' is-warn' : ''}` },
+                      `Số lượt đã dùng: ${Math.min(nextUsedAttempts, maxAttempts)}/${maxAttempts}`
+                    )
+                  : null,
+                isExpiredNow ? h('span', { className: 'kv-chip is-warn' }, 'Đã quá hạn nộp') : null
+              )
+            : null;
+
+        const footerEl = canRetry
+          ? typeof onRetryHub === 'function'
+            ? h(
+                'div',
+                { className: 'kv-app-actions-end', style: { marginTop: '14px' } },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'kv-app-btn is-ghost',
+                    onClick: () => {
+                      modal.close();
+                      onRetryHub();
+                    },
+                  },
+                  'Chọn lọc & làm lượt mới'
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'kv-app-btn is-primary',
+                    onClick: () => {
+                      if (skipSetup && lastAttemptCtx) {
+                        startAttempt(
+                          lastAttemptCtx.rawQuestions,
+                          lastAttemptCtx.sessionCfg,
+                          lastAttemptCtx.resolvedLessonId,
+                          lastAttemptCtx.resolvedRevisionId,
+                          lastAttemptCtx.resolvedSubjectId
+                        );
+                      } else {
+                        loadQuestions(resolvedLessonId);
+                      }
+                    },
+                  },
+                  'Làm lại ngay'
+                )
+              )
+            : h(
+                'div',
+                { className: 'kv-app-actions-end', style: { marginTop: '14px' } },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'kv-app-btn is-primary',
+                    onClick: () => loadQuestions(resolvedLessonId),
+                  },
+                  'Làm lại đề này'
+                )
+              )
+          : h(
+              'div',
+              { className: 'kv-app-actions-end', style: { marginTop: '14px', alignItems: 'center', gap: '10px' } },
+              h('span', { className: 'kv-app-meta', style: { margin: 0 } }, retryBlockedNote),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  className: 'kv-app-btn is-ghost',
+                  onClick: () => modal.close(),
+                },
+                'Đóng'
+              )
+            );
 
         const summaryCard = h(
           'div',
@@ -887,20 +1464,10 @@ export function openQuizRunner(options = {}) {
               h('span', { className: 'kv-stat-lbl' }, autoSubmitted ? 'Hết giờ' : 'Thời gian làm')
             )
           ),
+          saveWarnEl,
+          attemptStatusEl,
           ratingBar,
-          h(
-            'div',
-            { className: 'kv-app-actions-end', style: { marginTop: '14px' } },
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'kv-app-btn is-primary',
-                onClick: () => loadQuestions(resolvedLessonId),
-              },
-              'Làm lại đề này'
-            )
-          )
+          footerEl
         );
 
         const reviewList = h('div', { className: 'kv-app-stack', style: { marginTop: '12px' } });
@@ -950,18 +1517,21 @@ export function openQuizRunner(options = {}) {
           } else if (q.qtype === 'tf' && Array.isArray(q.options)) {
             const expVals = Array.isArray(q.answer?.values) ? q.answer.values : [];
             const usrVals = Array.isArray(dbResponse?.values) ? dbResponse.values : [];
+            const tfItems = Array.isArray(q.displayTfOpts)
+              ? q.displayTfOpts
+              : q.options.slice(0, 4).map((opt, origIdx) => ({ opt, origIdx }));
             const tfReview = h('div', { className: 'kv-q-tf-list' });
-            q.options.slice(0, 4).forEach((optVal, subIdx) => {
+            tfItems.forEach((tfItem, dispIdx) => {
               const stmtEl = h('div', { className: 'kv-q-tf-stmt' });
-              renderOptionContent(optVal, stmtEl);
-              const exp = Boolean(expVals[subIdx]);
-              const usr = usrVals[subIdx];
+              renderOptionContent(tfItem.opt, stmtEl);
+              const exp = Boolean(expVals[tfItem.origIdx]);
+              const usr = usrVals[tfItem.origIdx];
               const subOk = usr === exp;
               tfReview.appendChild(
                 h(
                   'div',
                   { className: 'kv-q-tf-row' },
-                  h('span', { className: 'kv-q-opt-letter' }, `${String.fromCharCode(97 + subIdx)})`),
+                  h('span', { className: 'kv-q-opt-letter' }, `${String.fromCharCode(97 + dispIdx)})`),
                   stmtEl,
                   h(
                     'span',

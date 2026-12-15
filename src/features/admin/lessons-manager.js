@@ -48,7 +48,7 @@ function createLessonRow({ sb, les, idx, editable, schoolMode, onReload }) {
         h('span', { className: 'kv-chip', style: { flexShrink: 0 } }, `#${les.sort ?? idx + 1}`),
         h('span', { className: 'kv-compact-title' }, les.title)
       ),
-      h('span', { className: 'kv-chip', title: 'Bài học dùng chung hệ thống — không thể sửa hoặc xóa tại trường' }, 'Hệ thống')
+      h('span', { className: 'kv-chip', title: 'Bài học dùng chung hệ thống, không thể sửa hoặc xóa tại trường' }, 'Hệ thống')
     );
   }
 
@@ -300,17 +300,19 @@ export function renderLessonsManager(
   });
 
   container.append(
-    subjectSelect
-      ? h('div', { className: 'kv-app-field' }, h('span', { className: 'kv-app-label' }, 'Chọn môn học'), subjectSelect.element)
-      : null,
-    h(
-      'div',
-      { className: 'kv-assign-card-head' },
-      h('div', { className: 'kv-assign-card-info' }, countLabel, subtitleEl),
-      toggleAddBtn
-    ),
-    addDrawer,
-    listWrap
+    ...[
+      subjectSelect
+        ? h('div', { className: 'kv-app-field' }, h('span', { className: 'kv-app-label' }, 'Chọn môn học'), subjectSelect.element)
+        : null,
+      h(
+        'div',
+        { className: 'kv-assign-card-head' },
+        h('div', { className: 'kv-assign-card-info' }, countLabel, subtitleEl),
+        toggleAddBtn
+      ),
+      addDrawer,
+      listWrap,
+    ].filter(Boolean)
   );
 
   async function loadLessons() {

@@ -17,6 +17,7 @@
         var sp = new URLSearchParams(location.search);
         var rawCode = (sp.get('code') || '').trim();
         var rawContrib = (sp.get('contribution') || '').trim();
+        var rawClassPost = (sp.get('class_post') || '').trim();
         var isShareCode = /^[A-Za-z0-9]{6,12}$/.test(rawCode);
         var initialDeep = null;
         if (/^\/(bai|de)\/[^/]+/.test(location.pathname)) {
@@ -32,6 +33,11 @@
           sp.delete('contribution');
           var nextSearch2 = sp.toString();
           history.replaceState(null, '', location.pathname + (nextSearch2 ? '?' + nextSearch2 : '') + location.hash);
+        } else if (rawClassPost) {
+          initialDeep = '/?class_post=' + encodeURIComponent(rawClassPost);
+          sp.delete('class_post');
+          var nextSearch3 = sp.toString();
+          history.replaceState(null, '', location.pathname + (nextSearch3 ? '?' + nextSearch3 : '') + location.hash);
         }
         if (initialDeep) {
           window.__kvInitialRoute = initialDeep;

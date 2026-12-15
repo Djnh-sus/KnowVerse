@@ -5,6 +5,7 @@ import { probeSchema05b } from '../../app/capabilities.js';
 import { translateError } from '../../app/errors.js';
 import { buildShareUrl, copyTextToClipboard } from '../../app/content-router.js';
 import { triggerMailOutbox } from '../../app/mail-trigger.js';
+import { triggerPushOutbox } from '../../app/push-client.js';
 import { invalidateDataCache, loadForCurrentState } from '../../app/study-data-adapter.js';
 import { sanitizeDoc, renderDoc, renderArtifact } from './doc.js';
 import {
@@ -29,8 +30,10 @@ import {
   shouldRecommendAiScan,
   computeQuizDiagnostics,
   isQuestionMissingAnswer,
+  wrapQuestionsForAi,
 } from '../upload/structure-scanner.js';
 import { cleanHtmlToMarkdown } from '../upload/html-cleaner.js';
+import { parseAnswerKeyInput, mergeAnswerKeyIntoQuestions } from '../upload/answer-key-parser.js';
 import {
   canUseTeacherAssignment,
   mountTeacherAssignPanel,
@@ -39,6 +42,7 @@ import {
   toDatetimeLocalValue,
   TEACHER_SECTION_CHOICES,
 } from './teacher-assign-panel.js';
+import { openQuestionBankPicker } from './question-bank-picker.js';
 import { resolveSubjectSwatch } from '../admin/subject-style-picker.js';
 import {
   createCustomSelect,
@@ -46,7 +50,14 @@ import {
   createSlidingTabs,
 } from '../../ui/select.js';
 import { h, clearEl, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
-import { openOverlay, attachScopedLenis } from '../../ui/modal.js';
+import { attachScopedLenis, openConfirmDialog } from '../../ui/modal.js';
+import {
+  getActiveShellPageId,
+  openShellPage,
+  pushShellSubView,
+  closeShellPage,
+  createShellBackButton,
+} from '../../ui/shell/full-page.js';
 import { showToast } from '../../ui/toast.js';
 import {
   SECTION_KIND_TABS,
@@ -73,6 +84,58 @@ import {
 import { openRevisionEditor } from './revision-editor-modal.js';
 
 export { renderQuotaStrip, openRevisionEditor };
+
+function cloneQuestionsSnapshot(questions) {
+  try {
+    return JSON.parse(JSON.stringify(Array.isArray(questions) ? questions : []));
+  } catch {
+    return Array.isArray(questions) ? questions.map((q) => ({ ...q })) : [];
+  }
+}
+
+function normalizeMathTypeWarnings(raw) {
+  if (!raw) return { count: 0, items: [] };
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return { count: Math.trunc(raw), items: [] };
+  }
+  if (!Array.isArray(raw)) return { count: 0, items: [] };
+  const items = [];
+  const seen = new Set();
+  for (const entry of raw) {
+    if (!entry) continue;
+    const text =
+      typeof entry === 'string'
+        ? entry.trim()
+        : String(entry.message || entry.reason || entry.label || '').trim();
+    if (text && !seen.has(text)) {
+      seen.add(text);
+      items.push(text);
+    }
+  }
+  return { count: raw.length, items };
+}
+
+function extractImportDiagnostics(primary, secondary = null) {
+  const skippedPrimary = Number(primary?.skippedEssayCount ?? primary?.diagnostics?.skippedEssayCount ?? 0) || 0;
+  const skippedSecondary = Number(secondary?.skippedEssayCount ?? secondary?.diagnostics?.skippedEssayCount ?? 0) || 0;
+  const skippedEssayCount = Math.max(0, Math.trunc(skippedSecondary > 0 ? skippedSecondary : skippedPrimary));
+
+  const mtA = normalizeMathTypeWarnings(primary?.mathtypeWarnings ?? primary?.diagnostics?.mathtypeWarnings);
+  const mtB = normalizeMathTypeWarnings(secondary?.mathtypeWarnings ?? secondary?.diagnostics?.mathtypeWarnings);
+  const combinedItems = [];
+  const seen = new Set();
+  for (const item of [...mtA.items, ...mtB.items]) {
+    if (!seen.has(item)) {
+      seen.add(item);
+      combinedItems.push(item);
+    }
+  }
+  const mtCount = Math.max(mtA.count, mtB.count, combinedItems.length);
+  return {
+    skippedEssayCount,
+    mathtypeWarnings: mtCount > 0 ? (combinedItems.length ? combinedItems : mtCount) : [],
+  };
+}
 
 function renderStep1Picker({
   me,
@@ -138,7 +201,7 @@ function renderStep1Picker({
   const formatSeg = buildSegmentedControl({
     items: [
       { value: 'summary', label: 'Tóm tắt & Công thức' },
-      { value: 'artifact', label: 'File HTML tương tác' },
+      { value: 'artifact', label: 'Tệp HTML tương tác' },
     ],
     value: artifactSubChoice ? 'artifact' : 'summary',
     ariaLabel: 'Định dạng mục Tóm tắt',
@@ -245,7 +308,23 @@ function renderStep2Composer({
       : null;
 
   let kindChipEl = null;
+  let inlineKindToggle = null;
   let inlineLesSel = null;
+  const syncContextKindControl = () => {
+    const showArtifactToggle =
+      (state.selectedKind === 'summary' || state.selectedKind === 'artifact') &&
+      !(state.isClassAssignment && state.attachMode === 'notice');
+    if (inlineKindToggle) {
+      inlineKindToggle.element.hidden = !showArtifactToggle;
+      if (showArtifactToggle) {
+        inlineKindToggle.setValue(state.selectedKind === 'artifact' ? 'artifact' : 'summary');
+      }
+    }
+    if (kindChipEl) {
+      kindChipEl.hidden = showArtifactToggle;
+      kindChipEl.textContent = getKindViLabel(state.selectedKind);
+    }
+  };
   const syncModalHeaderTitle = () => {
     const curLes = getCurrentLessonObj();
     modal.setTitle(
@@ -258,7 +337,7 @@ function renderStep2Composer({
         .filter(Boolean)
         .join(' · ')
     );
-    if (kindChipEl) kindChipEl.textContent = getKindViLabel(state.selectedKind);
+    syncContextKindControl();
   };
   const syncLessonSelectForScope = () => {
     lesList = computeScopedLessons();
@@ -274,7 +353,6 @@ function renderStep2Composer({
   syncModalHeaderTitle();
 
   // Thanh ngữ cảnh trên cùng
-  let inlineKindToggle = null;
   const contextBar = h('div', {
     className: 'kv-inline-form',
     style: { justifyContent: 'space-between', alignItems: 'center' },
@@ -334,60 +412,80 @@ function renderStep2Composer({
   const toolsBox = h('div', { className: 'kv-up-tools-box' });
   const gridRow = h('div', { className: 'kv-up-grid' }, leftBox, toolsBox);
 
-  if (ctx.allowArtifactToggle || state.selectedKind === 'summary' || state.selectedKind === 'artifact') {
-    inlineKindToggle = buildSegmentedControl({
-      items: [
-        { value: 'summary', label: 'Tóm tắt' },
-        { value: 'artifact', label: 'HTML' },
-      ],
-      value: state.selectedKind === 'artifact' ? 'artifact' : 'summary',
-      ariaLabel: 'Chọn Tóm tắt hoặc HTML',
-      onChange: (val) => {
-        if (val === state.selectedKind) return;
-        if (state.selectedKind === 'artifact') {
-          state.artifactRawCache = rawTextarea.value;
-          state.currentHtml = state.artifactRawCache;
-          state.rawText = state.summaryRawCache;
-        } else {
-          state.summaryRawCache = rawTextarea.value;
-          state.rawText = state.artifactRawCache;
-        }
-        state.selectedKind = val;
-        rawTextarea.value = state.rawText;
-        resetDraftIdentityIfMetaChanged();
-        syncModalHeaderTitle();
-        syncKindUI();
-      },
-    });
-    contextBar.append(contextLeft, inlineKindToggle.element);
-  } else {
-    kindChipEl = h('span', { className: 'kv-chip' }, getKindViLabel(state.selectedKind));
-    contextBar.append(contextLeft, kindChipEl);
-  }
+  inlineKindToggle = buildSegmentedControl({
+    items: [
+      { value: 'summary', label: 'Tóm tắt' },
+      { value: 'artifact', label: 'HTML' },
+    ],
+    value: state.selectedKind === 'artifact' ? 'artifact' : 'summary',
+    ariaLabel: 'Chọn Tóm tắt hoặc HTML',
+    onChange: (val) => {
+      if (val === state.selectedKind) return;
+      cancelActiveAiRun({ showNotice: true });
+      if (state.selectedKind === 'artifact') {
+        state.artifactRawCache = rawTextarea.value;
+        state.currentHtml = state.artifactRawCache;
+        state.rawText = state.summaryRawCache;
+      } else if (state.selectedKind === 'summary') {
+        state.summaryRawCache = rawTextarea.value;
+        state.rawText = state.artifactRawCache;
+      } else {
+        state.rawText = val === 'artifact' ? state.artifactRawCache : state.summaryRawCache;
+      }
+      state.selectedKind = val;
+      rawTextarea.value = state.rawText;
+      resetDraftIdentityIfMetaChanged();
+      syncModalHeaderTitle();
+      syncKindUI();
+    },
+  });
+  kindChipEl = h('span', { className: 'kv-chip' }, getKindViLabel(state.selectedKind));
+  contextBar.append(contextLeft, h('div', { className: 'kv-pill-row' }, inlineKindToggle.element, kindChipEl));
+  syncContextKindControl();
 
-  // 3. Tải file & ảnh
+  // 3. Tải tệp & ảnh (và tệp đáp án riêng khi soạn Tự luyện)
   const fileInput = h('input', { type: 'file', accept: '.md,.txt,.html,.htm,.docx,.json', hidden: true });
+  const answerFileInput = h('input', {
+    type: 'file',
+    accept: '.docx,.xlsx,.html,.htm,.txt,.md,.json',
+    hidden: true,
+  });
   const imgInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
   const uploadBar = h(
     'button',
     { type: 'button', className: 'kv-up-upload-bar', onClick: () => fileInput.click() },
-    'Tải file lên (.md, .txt, .docx, .html, .json)'
+    'Tải tệp lên (.md, .txt, .docx, .html, .json)'
   );
+  const answerUploadBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-up-answer-bar',
+      hidden: state.selectedKind !== 'quiz',
+      onClick: () => answerFileInput.click(),
+    },
+    state.externalAnswerKeyFileName
+      ? `Đáp án: ${state.externalAnswerKeyFileName} (Đổi tệp)`
+      : 'Nhập tệp đáp án riêng'
+  );
+  const uploadRow = h('div', { className: 'kv-up-upload-row' }, uploadBar, answerUploadBtn);
 
   // 4. 3 hàng cài đặt: AI format / Phạm vi / Chế độ hiển thị
   const aiLabelSpan = h('span', null, '');
   let activeAiAbortCtrl = null;
+  let aiRunSeq = 0;
   const setActiveAbort = (ctrl) => {
     activeAiAbortCtrl = ctrl;
     setAbortCtrl(ctrl);
   };
+  let cancelActiveAiRun = () => {};
 
   const aiQuickBtn = h(
     'button',
     {
       type: 'button',
       className: 'kv-ai-mode-btn',
-      title: 'Quét nhanh: Web quét 0ms + AI gắn mã cấu trúc siêu gọn (giữ nguyên chữ gốc)',
+      title: 'Quét nhanh: tách câu trực tiếp và nhờ AI đánh dấu cấu trúc, giữ nguyên chữ gốc',
       onClick: () => handleChooseAiMode('scan'),
     },
     'Quét nhanh'
@@ -397,7 +495,7 @@ function renderStep2Composer({
     {
       type: 'button',
       className: 'kv-ai-mode-btn',
-      title: 'Quét sâu: AI biên tập chuẩn hóa cấu trúc & công thức LaTeX theo lô song song',
+      title: 'Quét sâu: nhờ AI chuẩn hóa cấu trúc và công thức toán học theo từng phần',
       onClick: () => handleChooseAiMode('format'),
     },
     'Quét sâu'
@@ -425,8 +523,8 @@ function renderStep2Composer({
   );
   const aiSeg = buildSegmentedControl({
     items: [
-      { value: 'on', label: 'ON' },
-      { value: 'off', label: 'OFF' },
+      { value: 'on', label: 'Bật' },
+      { value: 'off', label: 'Tắt' },
     ],
     value: state.aiEnabled ? 'on' : 'off',
     ariaLabel: 'Bật tắt AI hỗ trợ',
@@ -436,7 +534,7 @@ function renderStep2Composer({
         state.aiPickerOpen = true;
       } else {
         state.aiPickerOpen = false;
-        activeAiAbortCtrl?.abort();
+        cancelActiveAiRun();
       }
       updateRawCharInfo();
     },
@@ -492,10 +590,59 @@ function renderStep2Composer({
   };
   refreshAiLabel();
 
-  const aiProgressWrap = h('div', { className: 'kv-app-stack', hidden: true, style: { marginTop: '6px' } });
-  const aiProgressLbl = h('span', { className: 'kv-app-meta', style: { margin: 0 } }, '');
-  const aiProgressFill = h('div', { className: 'kv-progress-fill', style: { width: '0%' } });
-  aiProgressWrap.append(aiProgressLbl, h('div', { className: 'kv-progress-track' }, aiProgressFill));
+  const aiProgressWrap = h('div', { className: 'kv-app-stack kv-ai-progress-wrap', hidden: true });
+  const aiProgressLbl = h('span', { className: 'kv-app-meta kv-ai-progress-lbl' }, '');
+  const aiProgressCount = h('span', { className: 'kv-app-meta kv-ai-progress-count' }, '');
+  const aiProgressTrack = h('div', {
+    className: 'kv-ai-seg-track',
+    role: 'progressbar',
+    'aria-valuemin': '0',
+    'aria-valuemax': '1',
+    'aria-valuenow': '0',
+  });
+  aiProgressWrap.append(h('div', { className: 'kv-ai-progress-head' }, aiProgressLbl, aiProgressCount), aiProgressTrack);
+
+  let aiProgressSegs = [];
+  let aiProgressDoneCount = 0;
+  const resetAiProgress = () => {
+    aiProgressWrap.hidden = true;
+    aiProgressLbl.textContent = '';
+    aiProgressCount.textContent = '';
+    aiProgressTrack.replaceChildren();
+    aiProgressSegs = [];
+    aiProgressDoneCount = 0;
+  };
+  const updateAiProgress = (label, cur, total, meta = null) => {
+    const safeTotal = Math.max(1, Number(meta?.total || total || 1));
+    if (aiProgressSegs.length !== safeTotal) {
+      aiProgressTrack.replaceChildren();
+      aiProgressSegs = [];
+      aiProgressDoneCount = 0;
+      for (let idx = 0; idx < safeTotal; idx += 1) {
+        const seg = h('span', { className: 'kv-ai-seg is-pending', 'aria-hidden': 'true' });
+        aiProgressSegs.push(seg);
+        aiProgressTrack.appendChild(seg);
+      }
+      aiProgressTrack.setAttribute('aria-valuemax', String(safeTotal));
+    }
+    const segIdx = Number.isInteger(meta?.index)
+      ? Math.max(0, Math.min(safeTotal - 1, meta.index))
+      : Math.max(0, Math.min(safeTotal - 1, Number(cur || 1) - 1));
+    const status = meta?.status === 'done' || meta?.status === 'error' ? meta.status : 'active';
+    const seg = aiProgressSegs[segIdx];
+    if (seg) {
+      const wasDone = seg.classList.contains('is-done');
+      seg.classList.remove('is-pending', 'is-active', 'is-done', 'is-error');
+      seg.classList.add(`is-${status}`);
+      if (status === 'done' && !wasDone) aiProgressDoneCount += 1;
+    }
+    if (status === 'active' || !aiProgressLbl.textContent) {
+      aiProgressLbl.textContent = label;
+    }
+    aiProgressCount.textContent = safeTotal > 1 ? `${aiProgressDoneCount}/${safeTotal}` : '';
+    aiProgressTrack.setAttribute('aria-valuenow', String(aiProgressDoneCount));
+    aiProgressTrack.setAttribute('aria-label', aiProgressLbl.textContent || 'Tiến độ xử lý AI');
+  };
 
   const aiSettingWrap = h(
     'div',
@@ -536,14 +683,22 @@ function renderStep2Composer({
   function syncTeacherComposerUI() {
     const isAssign = Boolean(state.isClassAssignment);
     const isAttach = isAssign && state.attachMode === 'attach';
+    const isNotice = isAssign && state.attachMode === 'notice';
+    uploadRow.hidden = isAttach;
     uploadBar.hidden = isAttach;
+    answerUploadBtn.hidden = isAttach || state.selectedKind !== 'quiz';
     gridRow.hidden = isAttach;
     if (previewHeadRow) previewHeadRow.hidden = isAttach;
-    if (quizSettingsSlot) quizSettingsSlot.hidden = isAttach || state.selectedKind !== 'quiz';
+    if (quizSettingsSlot) quizSettingsSlot.hidden = isAttach || isNotice || state.selectedKind !== 'quiz';
     previewHost.hidden = isAttach;
     if (isAttach) {
       valBannerHost.hidden = true;
       scanDiagHost.hidden = true;
+      answerMergeHost.hidden = true;
+      importNoticeHost.hidden = true;
+    } else {
+      syncAnswerMergeBanner();
+      syncImportNoticeBanner();
     }
     if (previewFooterRow) {
       previewFooterRow.style.paddingTop = isAttach ? '0' : '8px';
@@ -565,6 +720,7 @@ function renderStep2Composer({
         state,
         cleanups,
         onModeChanged: (isAssign) => {
+          cancelActiveAiRun({ showNotice: true });
           syncTeacherComposerUI();
           if (isAssign) {
             state.selectedScope = 'class';
@@ -575,20 +731,65 @@ function renderStep2Composer({
           syncVisButtons();
         },
         onSectionChanged: (secVal) => {
+          cancelActiveAiRun({ showNotice: true });
           const secCfg = TEACHER_SECTION_CHOICES.find((s) => s.value === secVal);
-          if (secCfg && state.attachMode === 'create' && !state.editClassPost?.id) {
-            state.selectedKind = secCfg.defaultKind;
-            syncModalHeaderTitle();
-            syncKindUI();
-            rebuildPreviewContent(false);
+          if (secCfg && !state.editClassPost?.id) {
+            if (state.attachMode === 'create') {
+              state.selectedKind = secCfg.defaultKind;
+              resetDraftIdentityIfMetaChanged();
+              syncKindUI();
+            } else if (state.attachMode === 'notice' && state.selectedKind !== 'knowledge') {
+              state.selectedKind = 'knowledge';
+              syncKindUI();
+            }
           }
+          syncTeacherComposerUI();
         },
-        onAttachModeChanged: () => {
+        onAttachModeChanged: (nextMode) => {
+          cancelActiveAiRun({ showNotice: true });
+          if (state.isClassAssignment && !state.editClassPost?.id) {
+            if (nextMode === 'notice') {
+              state.attachedContributionId = null;
+              if (state.selectedKind !== 'knowledge') {
+                state.selectedKind = 'knowledge';
+                syncKindUI();
+              }
+            } else if (nextMode === 'create') {
+              const secCfg = TEACHER_SECTION_CHOICES.find((s) => s.value === state.assignSection);
+              if (secCfg && state.selectedKind !== secCfg.defaultKind) {
+                state.selectedKind = secCfg.defaultKind;
+                resetDraftIdentityIfMetaChanged();
+                syncKindUI();
+              }
+            }
+          }
           syncTeacherComposerUI();
           syncVisButtons();
         },
+        onOpenQuestionBank: () => {
+          cancelActiveAiRun({ showNotice: true });
+          openQuestionBankPicker({
+            sb,
+            subjectId: state.selectedSubject?.id || null,
+            subjectName: state.selectedSubject?.name || '',
+            onConfirm: (picked) => {
+              if (!Array.isArray(picked) || !picked.length) return;
+              cancelActiveAiRun();
+              state.selectedKind = 'quiz';
+              state.currentQuestions = [...state.currentQuestions, ...picked];
+              state.dirty = true;
+              resetDraftIdentityIfMetaChanged();
+              syncKindUI();
+              rebuildPreviewContent(true);
+              quizSettingsCtrl?.setQuestionPool?.(state.currentQuestions);
+              showToast(`Đã thêm ${picked.length} câu từ ngân hàng đề.`);
+            },
+          });
+        },
       })
     : null;
+  const answerMergeHost = h('div', { className: 'kv-app-stack', hidden: true });
+  const importNoticeHost = h('div', { className: 'kv-app-stack', hidden: true });
   const valBannerHost = h('div', { className: 'kv-app-stack', hidden: true });
   const scanDiagHost = h('div', { className: 'kv-up-setting-row', hidden: true });
   const previewHost = h('div', { className: 'kv-app-stack' });
@@ -611,6 +812,10 @@ function renderStep2Composer({
       className: 'kv-app-btn is-ghost is-sm',
       hidden: state.selectedKind === 'quiz' || state.selectedKind === 'artifact',
       onClick: () => {
+        if (state.aiRunning) {
+          showToast('AI đang xử lý nội dung. Đợi xong hoặc tắt AI trước khi mở soạn nâng cao.');
+          return;
+        }
         const payloadDoc =
           state.selectedKind === 'quiz'
             ? computeEffectiveDraft().body
@@ -672,6 +877,8 @@ function renderStep2Composer({
     { className: 'kv-up-preview-card' },
     previewHeadRow,
     quizSettingsSlot,
+    answerMergeHost,
+    importNoticeHost,
     scanDiagHost,
     valBannerHost,
     previewHost,
@@ -766,8 +973,8 @@ function renderStep2Composer({
     const isOn = canUseAi && state.aiEnabled;
     aiSeg.updateItems(
       [
-        { value: 'on', label: 'ON', disabled: !canUseAi },
-        { value: 'off', label: 'OFF', disabled: false },
+        { value: 'on', label: 'Bật', disabled: !canUseAi },
+        { value: 'off', label: 'Tắt', disabled: false },
       ],
       isOn ? 'on' : 'off'
     );
@@ -776,15 +983,44 @@ function renderStep2Composer({
     aiModePicker.hidden = !showPicker;
     aiQuickBtn.disabled = Boolean(state.aiRunning);
     aiDeepBtn.disabled = Boolean(state.aiRunning);
-    aiQuickBtn.classList.toggle('is-active', state.aiLastMode === 'scan');
-    aiDeepBtn.classList.toggle('is-active', state.aiLastMode === 'format');
+    const highlightedMode = state.aiMode === 'format' ? 'format' : 'scan';
+    aiQuickBtn.classList.toggle('is-active', highlightedMode === 'scan');
+    aiDeepBtn.classList.toggle('is-active', highlightedMode === 'format');
 
     const showChip = isOn && !showPicker && !state.aiRunning && Boolean(state.aiLastMode);
     aiStatusChip.hidden = !showChip;
     if (showChip) {
       aiStatusChip.textContent = state.aiLastMode === 'format' ? 'Đã quét sâu · Đổi' : 'Đã quét nhanh · Đổi';
     }
+    const busy = Boolean(state.aiRunning);
+    openAdvancedBtn.disabled = busy;
+    if (saveDraftBtn) saveDraftBtn.disabled = busy || Boolean(state.saving);
+    submitBtn.disabled = busy || Boolean(state.saving);
+    copyLinkBtn.disabled = busy || Boolean(state.saving);
   }
+
+  cancelActiveAiRun = ({ showNotice = false } = {}) => {
+    const wasRunning = Boolean(state.aiRunning);
+    aiRunSeq += 1;
+    if (activeAiAbortCtrl) {
+      const prev = activeAiAbortCtrl;
+      activeAiAbortCtrl = null;
+      setAbortCtrl(null);
+      try {
+        prev.abort();
+      } catch {
+        // Bỏ qua
+      }
+    }
+    if (wasRunning) {
+      state.aiRunning = false;
+      resetAiProgress();
+      syncAiRowState();
+      refreshValidationAndButtons();
+      if (showNotice) showToast('Đã dừng quá trình AI đang chạy vì nội dung vừa thay đổi.');
+    }
+  };
+  cleanups.push(() => cancelActiveAiRun());
 
   function updateRawCharInfo() {
     const len = rawTextarea.value.length;
@@ -825,7 +1061,9 @@ function renderStep2Composer({
             content: [{ type: 'paragraph', content: [{ type: 'text', text: state.currentTitle.trim() || 'Bộ đề' }] }],
             ...(state.currentTimeLimitSec > 0 ? { time_limit_sec: state.currentTimeLimitSec } : {}),
             ...(fixedSessionCount ? { session_question_count: fixedSessionCount } : {}),
+            ...(fixedSessionCount && state.currentTypeQuotas ? { type_quotas: state.currentTypeQuotas } : {}),
             shuffle_questions: Boolean(state.currentShuffleQuestions),
+            shuffle_options: Boolean(state.currentShuffleOptions),
           }
         : state.selectedKind === 'artifact'
           ? { html: state.currentHtml || state.rawText }
@@ -863,8 +1101,228 @@ function renderStep2Composer({
       previewStatusBadge.textContent = 'Sẵn sàng gửi';
     }
 
-    submitBtn.disabled = false;
+    const busy = Boolean(state.aiRunning || state.saving);
+    submitBtn.disabled = busy;
+    if (saveDraftBtn) saveDraftBtn.disabled = busy;
+    copyLinkBtn.disabled = busy;
+    openAdvancedBtn.disabled = Boolean(state.aiRunning);
     return res;
+  }
+
+  function applyLoadedAnswerKeyToQuestions(baseQuestions, { takeSnapshot = false } = {}) {
+    if (!state.externalAnswerKey || !Array.isArray(baseQuestions) || !baseQuestions.length) {
+      state.answerMergeStats = null;
+      return baseQuestions;
+    }
+    if (takeSnapshot) {
+      state.answerMergeSnapshot = cloneQuestionsSnapshot(baseQuestions);
+    }
+    const merged = mergeAnswerKeyIntoQuestions(baseQuestions, state.externalAnswerKey);
+    const nextQuestions = Array.isArray(merged?.questions) ? merged.questions : baseQuestions;
+    const missingAfter =
+      typeof merged?.missingAfterCount === 'number'
+        ? merged.missingAfterCount
+        : computeQuizDiagnostics(nextQuestions).missingAnswerCount;
+    state.answerMergeStats = {
+      matchedCount: Number(merged?.matchedCount || 0),
+      overwrittenCount: Number(merged?.overwrittenCount || 0),
+      missingAfterCount: missingAfter,
+      explainsAddedCount: Number(merged?.explainsAddedCount || 0),
+      fileName: state.externalAnswerKeyFileName,
+      warnings: Array.isArray(state.externalAnswerKeyResult?.warnings) ? state.externalAnswerKeyResult.warnings : [],
+    };
+    return nextQuestions;
+  }
+
+  function clearExternalAnswerKey({ restoreSnapshot = false } = {}) {
+    const hadSnapshot = Boolean(restoreSnapshot && Array.isArray(state.answerMergeSnapshot));
+    if (hadSnapshot) {
+      state.currentQuestions = cloneQuestionsSnapshot(state.answerMergeSnapshot);
+    }
+    state.externalAnswerKeyResult = null;
+    state.externalAnswerKeyFileName = '';
+    state.externalAnswerKey = null;
+    state.externalExplainKey = null;
+    state.answerMergeSnapshot = null;
+    state.answerMergeStats = null;
+    answerUploadBtn.textContent = 'Nhập tệp đáp án riêng';
+    syncAnswerMergeBanner();
+    if (hadSnapshot) {
+      state.dirty = true;
+      rebuildPreviewContent(true);
+      showToast('Đã hoàn tác ghép đáp án riêng.');
+    } else {
+      showToast('Đã gỡ tệp đáp án riêng.');
+    }
+  }
+
+  function switchExternalAnswerCode(nextCode) {
+    const parsed = state.externalAnswerKeyResult;
+    if (!parsed || !parsed.byCode || !parsed.byCode[nextCode]) return;
+    parsed.selectedCode = nextCode;
+    parsed.activeKey = parsed.byCode[nextCode];
+    state.externalAnswerKey = parsed.activeKey;
+    state.externalExplainKey = parsed.activeKey;
+
+    if (state.currentQuestions.length > 0) {
+      const base = Array.isArray(state.answerMergeSnapshot)
+        ? cloneQuestionsSnapshot(state.answerMergeSnapshot)
+        : cloneQuestionsSnapshot(state.currentQuestions);
+      if (!Array.isArray(state.answerMergeSnapshot)) {
+        state.answerMergeSnapshot = cloneQuestionsSnapshot(base);
+      }
+      state.currentQuestions = applyLoadedAnswerKeyToQuestions(base, { takeSnapshot: false });
+      state.dirty = true;
+      rebuildPreviewContent(true);
+    }
+    syncAnswerMergeBanner();
+    showToast(`Đã chuyển sang đáp án Mã đề ${nextCode}.`);
+  }
+
+  function syncAnswerMergeBanner() {
+    clearEl(answerMergeHost);
+    if (
+      state.selectedKind !== 'quiz' ||
+      (state.isClassAssignment && state.attachMode === 'attach') ||
+      !state.externalAnswerKeyResult
+    ) {
+      answerMergeHost.hidden = true;
+      return;
+    }
+
+    const parsed = state.externalAnswerKeyResult;
+    const stats = state.answerMergeStats;
+    const codes = Array.isArray(parsed.codes) ? parsed.codes : [];
+    const selectedCode = parsed.selectedCode || null;
+    const fileName = state.externalAnswerKeyFileName || 'tệp đáp án';
+    const keyCount = Number(parsed.activeKey?.count ?? parsed.activeKey?.answers?.size ?? 0);
+
+    let summaryText = '';
+    if (stats) {
+      const chunks = [`Đã ghép ${stats.matchedCount} câu`];
+      if (stats.explainsAddedCount > 0) chunks.push(`+${stats.explainsAddedCount} lời giải`);
+      chunks.push(
+        stats.missingAfterCount > 0 ? `còn ${stats.missingAfterCount} câu thiếu đáp án` : 'đủ đáp án'
+      );
+      summaryText = `Tệp đáp án "${fileName}"${selectedCode ? ` (Mã đề ${selectedCode})` : ''}: ${chunks.join(' · ')}.`;
+    } else {
+      summaryText = `Đã nạp tệp đáp án "${fileName}" (${keyCount} mục${selectedCode ? ` · Mã đề ${selectedCode}` : ''}) — sẽ tự ghép khi nạp đề hoặc quét AI.`;
+    }
+
+    const undoBtn = h(
+      'button',
+      {
+        type: 'button',
+        className: 'kv-app-btn is-ghost is-sm',
+        onClick: () => clearExternalAnswerKey({ restoreSnapshot: Boolean(state.answerMergeSnapshot) }),
+      },
+      state.answerMergeSnapshot ? 'Hoàn tác' : 'Gỡ tệp đáp án'
+    );
+
+    const banner = h(
+      'div',
+      {
+        className: `kv-answer-merge-banner ${stats && stats.missingAfterCount === 0 ? 'is-complete' : 'is-partial'}`,
+      },
+      h(
+        'div',
+        { className: 'kv-answer-merge-head' },
+        h('span', { className: 'kv-answer-merge-text' }, summaryText),
+        h('div', { className: 'kv-pill-row' }, undoBtn)
+      )
+    );
+
+    if (codes.length > 1) {
+      const codeRow = h(
+        'div',
+        { className: 'kv-answer-code-row' },
+        h('span', { className: 'kv-app-meta', style: { margin: 0 } }, 'Chọn mã đề:')
+      );
+      for (const code of codes) {
+        const active = code === selectedCode;
+        codeRow.appendChild(
+          h(
+            'button',
+            {
+              type: 'button',
+              className: `kv-code-chip${active ? ' is-active' : ''}`,
+              'aria-pressed': String(active),
+              onClick: () => {
+                if (!active) switchExternalAnswerCode(code);
+              },
+            },
+            `Mã đề ${code}`
+          )
+        );
+      }
+      banner.appendChild(codeRow);
+    }
+
+    const warns = Array.isArray(parsed.warnings) ? parsed.warnings.filter(Boolean) : [];
+    if (warns.length > 0) {
+      const warnWrap = h('div', { className: 'kv-answer-merge-warns' });
+      warns.slice(0, 2).forEach((w) => {
+        warnWrap.appendChild(h('span', { className: 'kv-app-meta', style: { margin: 0 } }, `• ${w}`));
+      });
+      banner.appendChild(warnWrap);
+    }
+
+    answerMergeHost.hidden = false;
+    answerMergeHost.appendChild(banner);
+  }
+
+  function syncImportNoticeBanner() {
+    clearEl(importNoticeHost);
+    if (state.isClassAssignment && state.attachMode === 'attach') {
+      importNoticeHost.hidden = true;
+      return;
+    }
+    const diag = state.importDiagnostics || { skippedEssayCount: 0, mathtypeWarnings: [] };
+    const skippedEssayCount = Number(diag.skippedEssayCount) || 0;
+    const mt = normalizeMathTypeWarnings(diag.mathtypeWarnings);
+    if (skippedEssayCount <= 0 && mt.count <= 0) {
+      importNoticeHost.hidden = true;
+      return;
+    }
+
+    const box = h('div', { className: 'kv-banner-warn kv-app-stack' });
+    if (skippedEssayCount > 0 && state.selectedKind === 'quiz') {
+      box.appendChild(
+        h(
+          'span',
+          null,
+          `• Đã bỏ qua ${skippedEssayCount} câu tự luận trong tệp (chỉ nhận trắc nghiệm, Đúng/Sai và trả lời ngắn).`
+        )
+      );
+    }
+    if (mt.count > 0) {
+      box.appendChild(
+        h(
+          'span',
+          null,
+          `• Có ${mt.count} công thức MathType chưa giải mã trọn vẹn — kiểm tra lại các chỗ có mốc [Công thức cần kiểm tra] hoặc chạy Quét sâu AI.`
+        )
+      );
+      mt.items.slice(0, 3).forEach((msg) => {
+        box.appendChild(h('span', { className: 'kv-app-meta', style: { margin: '0 0 0 12px' } }, `– ${msg}`));
+      });
+      if (mt.items.length > 3) {
+        box.appendChild(
+          h(
+            'span',
+            { className: 'kv-app-meta', style: { margin: '0 0 0 12px' } },
+            `… và ${mt.items.length - 3} công thức khác cần rà lại.`
+          )
+        );
+      }
+    }
+
+    if (!box.childNodes.length) {
+      importNoticeHost.hidden = true;
+      return;
+    }
+    importNoticeHost.hidden = false;
+    importNoticeHost.appendChild(box);
   }
 
   function syncScanDiagStrip() {
@@ -895,12 +1353,27 @@ function renderStep2Composer({
       h('span', { className: 'kv-app-meta', style: { margin: 0 } }, `Nhận diện: ${parts.join(' · ')}`)
     );
 
+    const actionsRow = h('div', { className: 'kv-pill-row' });
+    if (diag.missingAnswerCount > 0) {
+      actionsRow.appendChild(
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'kv-app-btn is-ghost is-sm',
+            onClick: () => answerFileInput.click(),
+          },
+          state.externalAnswerKeyFileName ? 'Đổi tệp đáp án riêng' : 'Nhập tệp đáp án riêng'
+        )
+      );
+    }
+
     if (needsRepair && hasAiInputSource()) {
       const btnLabel =
         diag.missingAnswerCount > 0 && state.uploadedRawItemsByKey.size > 0
-          ? `AI kiểm & sửa ${diag.missingAnswerCount} câu lỗi`
+          ? `AI kiểm và sửa ${diag.missingAnswerCount} câu thiếu đáp án`
           : 'Quét nhanh bằng AI';
-      scanDiagHost.appendChild(
+      actionsRow.appendChild(
         h(
           'button',
           {
@@ -915,6 +1388,9 @@ function renderStep2Composer({
         )
       );
     }
+    if (actionsRow.childNodes.length > 0) {
+      scanDiagHost.appendChild(actionsRow);
+    }
   }
 
   function ensureQuizSettingsMounted() {
@@ -925,18 +1401,22 @@ function renderStep2Composer({
       quizSettingsCtrl = mountQuizAuthorSettings(quizSettingsSlot, {
         timeLimitSec: state.currentTimeLimitSec,
         sessionQuestionCount: state.currentSessionQuestionCount,
+        typeQuotas: state.currentTypeQuotas,
         shuffleQuestions: state.currentShuffleQuestions,
-        totalQuestions: state.currentQuestions.length,
+        shuffleOptions: state.currentShuffleOptions,
+        questions: state.currentQuestions,
         onChange: (cfg) => {
           state.currentTimeLimitSec = cfg.timeLimitSec;
           state.currentSessionQuestionCount = cfg.sessionQuestionCount;
+          state.currentTypeQuotas = cfg.typeQuotas;
           state.currentShuffleQuestions = cfg.shuffleQuestions;
+          state.currentShuffleOptions = cfg.shuffleOptions;
           state.dirty = true;
           refreshValidationAndButtons();
         },
       });
     } else {
-      quizSettingsCtrl.setTotalQuestions(state.currentQuestions.length);
+      quizSettingsCtrl.setQuestionPool(state.currentQuestions);
     }
   }
 
@@ -980,17 +1460,21 @@ function renderStep2Composer({
           onChange: (qs) => {
             state.currentQuestions = qs;
             state.dirty = true;
-            quizSettingsCtrl?.setTotalQuestions(qs.length);
+            quizSettingsCtrl?.setQuestionPool?.(qs);
             syncScanDiagStrip();
             refreshValidationAndButtons();
           },
         });
       }
+      syncAnswerMergeBanner();
+      syncImportNoticeBanner();
       syncScanDiagStrip();
       refreshValidationAndButtons();
       return;
     }
 
+    answerMergeHost.hidden = true;
+    syncImportNoticeBanner();
     scanDiagHost.hidden = true;
     quizSettingsSlot.hidden = true;
     const docToRender = state.currentDoc || (state.rawText.trim() ? markdownToDoc(state.rawText) : null);
@@ -1011,10 +1495,13 @@ function renderStep2Composer({
       state.selectedKind === 'quiz'
         ? 'Nhập hoặc dán nội dung bộ đề...'
         : state.selectedKind === 'artifact'
-          ? 'Dán mã HTML tương tác hoặc bấm Tải file lên bên dưới...'
+          ? 'Dán mã HTML tương tác hoặc bấm Tải tệp lên bên dưới...'
           : 'Nhập nội dung bài viết...';
     fileInput.accept = state.selectedKind === 'artifact' ? '.html,.htm,text/html' : '.md,.txt,.html,.htm,.docx,.json';
+    answerUploadBtn.hidden =
+      state.selectedKind !== 'quiz' || (state.isClassAssignment && state.attachMode === 'attach');
     openAdvancedBtn.hidden = state.selectedKind === 'quiz' || state.selectedKind === 'artifact';
+    syncModalHeaderTitle();
     syncAiRowState();
     renderComposerTools(toolsBox, {
       selectedKind: state.selectedKind,
@@ -1035,6 +1522,7 @@ function renderStep2Composer({
 
   let inputDebounce = 0;
   rawTextarea.addEventListener('input', () => {
+    if (state.aiRunning) cancelActiveAiRun({ showNotice: true });
     state.rawText = rawTextarea.value;
     if (state.selectedKind === 'artifact') state.artifactRawCache = state.rawText;
     else if (state.selectedKind === 'summary') state.summaryRawCache = state.rawText;
@@ -1050,12 +1538,21 @@ function renderStep2Composer({
         return;
       }
 
-      // Tự động nhận diện nếu người dùng dán thẳng JSON vào khung soạn thảo
+      // Tự động nhận diện nếu người dùng dán thẳng dữ liệu bộ đề / bài viết có cấu trúc
       const jsonHit = detectAndParseJsonInput(state.rawText, state.selectedKind);
       if (jsonHit.matched) {
-        if (jsonHit.mode === 'direct_quiz' && (state.selectedKind === 'quiz' || !lockedFromContext)) {
+        if (
+          jsonHit.mode === 'direct_quiz' &&
+          (state.selectedKind === 'quiz' || !lockedFromContext) &&
+          !(state.isClassAssignment && state.attachMode === 'notice')
+        ) {
+          cancelActiveAiRun();
           state.selectedKind = 'quiz';
-          state.currentQuestions = jsonHit.questions || [];
+          state.importDiagnostics = extractImportDiagnostics(jsonHit);
+          const pastedQs = jsonHit.questions || [];
+          state.currentQuestions = state.externalAnswerKey
+            ? applyLoadedAnswerKeyToQuestions(pastedQs, { takeSnapshot: true })
+            : pastedQs;
           state.uploadedRawSource = state.rawText;
           state.uploadedRawItemsByKey.clear();
           (jsonHit.rawItems || []).forEach((rawItem, idx) => {
@@ -1067,13 +1564,18 @@ function renderStep2Composer({
             titleInput.value = state.currentTitle;
           }
           const diag = computeQuizDiagnostics(state.currentQuestions);
+          state.aiLastMode = null;
           state.aiRanForCurrentText = diag.missingAnswerCount === 0;
+          resetDraftIdentityIfMetaChanged();
+          if (state.isClassAssignment && !state.editClassPost?.id && state.attachMode === 'create') {
+            teacherCtrl?.setSection?.('tu-luyen');
+          }
           syncKindUI();
           if (state.aiEnabled && diag.missingAnswerCount > 0) {
-            showToast(`Phát hiện ${diag.missingAnswerCount} câu cần sửa trong JSON — đang chạy AI kiểm tra...`, 3000);
+            showToast(`Phát hiện ${diag.missingAnswerCount} câu thiếu đáp án, đang chạy AI kiểm tra...`, 3000);
             runTargetedAiRepair();
           } else {
-            showToast(`Đã nhận diện ${state.currentQuestions.length} câu hỏi từ JSON vừa dán.`);
+            showToast(`Đã nhận diện ${state.currentQuestions.length} câu hỏi từ dữ liệu vừa dán.`);
           }
           return;
         }
@@ -1085,17 +1587,34 @@ function renderStep2Composer({
           }
           state.aiRanForCurrentText = true;
           rebuildPreviewContent(false);
-          showToast('Đã nhận diện nội dung KnowVerse JSON vừa dán.');
+          showToast('Đã nhận diện nội dung bài viết vừa dán.');
           return;
         }
       }
 
       if (state.selectedKind === 'quiz') {
-        state.currentQuestions = state.rawText.trim() ? parseRawQuizLocally(state.rawText) : [];
+        if (state.rawText.trim()) {
+          const detailed = parseRawQuizDetailed(state.rawText);
+          state.importDiagnostics = extractImportDiagnostics(
+            { mathtypeWarnings: state.importDiagnostics?.mathtypeWarnings },
+            detailed
+          );
+          state.currentQuestions = state.externalAnswerKey
+            ? applyLoadedAnswerKeyToQuestions(detailed.questions, { takeSnapshot: true })
+            : detailed.questions;
+        } else {
+          state.currentQuestions = [];
+          state.importDiagnostics = { skippedEssayCount: 0, mathtypeWarnings: [] };
+          state.answerMergeStats = null;
+          state.answerMergeSnapshot = null;
+        }
         rebuildPreviewContent(false);
       } else {
         const cleanedMd = state.rawText.trim() ? cleanHtmlToMarkdown(state.rawText, { inline: false }) : '';
         state.currentDoc = cleanedMd ? markdownToDoc(cleanedMd) : null;
+        if (!state.rawText.trim()) {
+          state.importDiagnostics = { skippedEssayCount: 0, mathtypeWarnings: [] };
+        }
         rebuildPreviewContent(false);
       }
     }, state.selectedKind === 'artifact' ? 360 : 180);
@@ -1117,6 +1636,7 @@ function renderStep2Composer({
 
   async function handleImportedFile(file) {
     if (!file) return;
+    cancelActiveAiRun({ showNotice: true });
     try {
       const out = await extractFromFile(file, state.selectedKind);
       uploadBar.textContent = `Đã chọn: ${file.name} (Bấm để đổi tệp khác)`;
@@ -1128,7 +1648,7 @@ function renderStep2Composer({
       if (out.mode === 'artifact') {
         if (state.selectedKind !== 'artifact') state.summaryRawCache = rawTextarea.value;
         state.selectedKind = 'artifact';
-        inlineKindToggle?.setValue?.('artifact');
+        state.importDiagnostics = { skippedEssayCount: 0, mathtypeWarnings: [] };
         state.rawText = out.html;
         state.artifactRawCache = out.html;
         rawTextarea.value = out.html;
@@ -1136,7 +1656,6 @@ function renderStep2Composer({
         state.aiRanForCurrentText = true;
         state.dirty = true;
         resetDraftIdentityIfMetaChanged();
-        syncModalHeaderTitle();
         syncKindUI();
         showToast('Đã nạp tệp HTML tương tác vào khung xem trước.');
         return;
@@ -1144,19 +1663,31 @@ function renderStep2Composer({
 
       if (out.mode === 'direct_doc') {
         state.currentDoc = out.doc;
+        state.importDiagnostics = extractImportDiagnostics(out);
         state.aiRanForCurrentText = true;
+        state.dirty = true;
         rebuildPreviewContent(false);
-        showToast('Đã nạp nội dung KnowVerse JSON vào khung xem trước.');
+        showToast('Đã nạp nội dung bài viết vào khung xem trước.');
         return;
       }
 
       if (out.mode === 'direct_quiz') {
-        if (ctx.teacherResourceMode || (lockedFromContext && state.selectedKind !== 'quiz')) {
-          showToast('Tệp JSON này chứa câu hỏi Tự luyện, hãy mở ở mục Tự luyện để nạp.');
+        if (
+          ctx.teacherResourceMode ||
+          (lockedFromContext && state.selectedKind !== 'quiz') ||
+          (state.isClassAssignment && state.attachMode === 'notice')
+        ) {
+          showToast('Tệp này chứa câu hỏi Tự luyện, hãy mở ở mục Tự luyện để nạp.');
           return;
         }
         state.selectedKind = 'quiz';
-        state.currentQuestions = out.questions || [];
+        state.rawText = '';
+        rawTextarea.value = '';
+        state.importDiagnostics = extractImportDiagnostics(out);
+        const importedQs = out.questions || [];
+        state.currentQuestions = state.externalAnswerKey
+          ? applyLoadedAnswerKeyToQuestions(importedQs, { takeSnapshot: true })
+          : importedQs;
         state.uploadedRawSource = out.rawText || '';
         state.uploadedRawItemsByKey.clear();
         (out.rawItems || []).forEach((rawItem, idx) => {
@@ -1166,17 +1697,22 @@ function renderStep2Composer({
         const diag = computeQuizDiagnostics(state.currentQuestions);
         state.aiLastMode = null;
         state.aiRanForCurrentText = diag.missingAnswerCount === 0;
+        state.dirty = true;
         if (state.aiEnabled) state.aiPickerOpen = diag.missingAnswerCount > 0;
+        resetDraftIdentityIfMetaChanged();
+        if (state.isClassAssignment && !state.editClassPost?.id && state.attachMode === 'create') {
+          teacherCtrl?.setSection?.('tu-luyen');
+        }
         syncKindUI();
         if (diag.missingAnswerCount > 0) {
           showToast(
             state.aiEnabled
-              ? `Đã nạp ${state.currentQuestions.length} câu từ JSON (${diag.missingAnswerCount} câu thiếu đáp án). Chọn Quét nhanh để AI sửa câu lỗi.`
-              : `Đã nạp ${state.currentQuestions.length} câu từ JSON (${diag.missingAnswerCount} câu cần bổ sung — bật AI để sửa).`,
+              ? `Đã nạp ${state.currentQuestions.length} câu (${diag.missingAnswerCount} câu thiếu đáp án). Chọn Quét nhanh hoặc nhập tệp đáp án riêng.`
+              : `Đã nạp ${state.currentQuestions.length} câu (${diag.missingAnswerCount} câu thiếu đáp án — có thể nhập tệp đáp án riêng hoặc bật AI).`,
             4200
           );
         } else {
-          showToast(`Đã nạp thẳng ${state.currentQuestions.length} câu hỏi từ JSON (đủ đáp án).`);
+          showToast(`Đã nạp thẳng ${state.currentQuestions.length} câu hỏi (đủ đáp án).`);
         }
         return;
       }
@@ -1191,27 +1727,39 @@ function renderStep2Composer({
       state.dirty = true;
       updateRawCharInfo();
       if (state.selectedKind === 'quiz') {
-        const detailed = parseRawQuizDetailed(state.rawText);
-        state.currentQuestions = detailed.questions;
+        const detailed = parseRawQuizDetailed(state.rawText, {
+          tables: out.tables,
+          mathtypeWarnings: out.mathtypeWarnings,
+        });
+        state.importDiagnostics = extractImportDiagnostics(out, detailed);
+        state.currentQuestions = state.externalAnswerKey
+          ? applyLoadedAnswerKeyToQuestions(detailed.questions, { takeSnapshot: true })
+          : detailed.questions;
+        const postDiag = computeQuizDiagnostics(state.currentQuestions);
         if (state.aiEnabled) state.aiPickerOpen = true;
         syncAiRowState();
         rebuildPreviewContent(false);
-        const rec = shouldRecommendAiScan(detailed, state.rawText, 'quiz');
+        const rec = shouldRecommendAiScan(
+          { questions: state.currentQuestions, diagnostics: postDiag },
+          state.rawText,
+          'quiz'
+        );
         if (state.aiEnabled) {
           showToast(
-            `Đã quét sẵn ${detailed.questions.length} câu từ "${file.name}"${detailed.diagnostics.missingAnswerCount ? ` (${detailed.diagnostics.missingAnswerCount} câu thiếu đáp án)` : ''}. Chọn Quét nhanh hoặc Quét sâu để AI xử lý.`,
+            `Đã quét sẵn ${state.currentQuestions.length} câu từ "${file.name}"${postDiag.missingAnswerCount ? ` (${postDiag.missingAnswerCount} câu thiếu đáp án)` : ''}. Chọn Quét nhanh hoặc Quét sâu để AI xử lý.`,
             4000
           );
         } else if (rec.recommended) {
           showToast(rec.reason, 4200);
         } else {
           showToast(
-            `Đã quét ${detailed.questions.length} câu hỏi từ "${file.name}"${detailed.diagnostics.missingAnswerCount ? ` (${detailed.diagnostics.missingAnswerCount} câu chưa có đáp án)` : ''}.`,
+            `Đã quét ${state.currentQuestions.length} câu hỏi từ "${file.name}"${postDiag.missingAnswerCount ? ` (${postDiag.missingAnswerCount} câu chưa có đáp án)` : ''}.`,
             3600
           );
         }
         return;
       } else {
+        state.importDiagnostics = extractImportDiagnostics(out);
         state.currentDoc = markdownToDoc(cleanHtmlToMarkdown(state.rawText, { inline: false }));
       }
       if (state.aiEnabled && !out.hasInteractiveTags) state.aiPickerOpen = true;
@@ -1220,13 +1768,13 @@ function renderStep2Composer({
 
       if (out.hasInteractiveTags && !state.rawText.trim()) {
         showToast(
-          'Tệp .html này là trang tương tác (chứa script/đồ họa). Hãy mở mục "Tóm tắt & Tài liệu" (chế độ HTML) để đăng giữ nguyên giao diện.',
+          'Tệp .html này là trang tương tác có mã chạy riêng. Mở mục Tóm tắt (chế độ HTML) để giữ nguyên giao diện.',
           5000
         );
       } else {
         showToast(
           out.hasInteractiveTags
-            ? `Đã trích phần chữ từ "${file.name}". Muốn giữ nguyên giao diện HTML tương tác, hãy đăng ở mục "Tóm tắt & Tài liệu" (HTML).`
+            ? `Đã trích phần chữ từ "${file.name}". Muốn giữ nguyên giao diện tương tác, mở mục Tóm tắt (chế độ HTML).`
             : state.aiEnabled
               ? `Đã trích chữ từ "${file.name}". Chọn Quét nhanh hoặc Quét sâu để AI xử lý.`
               : `Đã trích chữ từ "${file.name}" và dựng xem trước.`,
@@ -1238,10 +1786,66 @@ function renderStep2Composer({
     }
   }
 
+  async function handleImportedAnswerFile(file) {
+    if (!file) return;
+    if (state.selectedKind !== 'quiz') {
+      showToast('Chức năng nhập tệp đáp án riêng chỉ áp dụng cho mục Tự luyện.');
+      return;
+    }
+    try {
+      const parsed = await parseAnswerKeyInput({ file, standalone: true });
+      const activeCount = Number(parsed?.activeKey?.count ?? parsed?.activeKey?.answers?.size ?? 0);
+      if (!parsed || !parsed.matched || !parsed.activeKey || activeCount <= 0) {
+        const warnNote = parsed?.warnings?.[0] ? ` (${parsed.warnings[0]})` : '';
+        showToast(
+          `Không tìm thấy bảng hoặc danh sách đáp án trong tệp "${file.name}"${warnNote}. Kiểm tra lại định dạng tệp đáp án.`,
+          4400
+        );
+        return;
+      }
+
+      state.externalAnswerKeyResult = parsed;
+      state.externalAnswerKeyFileName = file.name;
+      state.externalAnswerKey = parsed.activeKey;
+      state.externalExplainKey = parsed.activeKey;
+      answerUploadBtn.textContent = `Đáp án: ${file.name} (Đổi tệp)`;
+
+      if (state.currentQuestions.length > 0) {
+        const baseQs = Array.isArray(state.answerMergeSnapshot)
+          ? cloneQuestionsSnapshot(state.answerMergeSnapshot)
+          : cloneQuestionsSnapshot(state.currentQuestions);
+        state.currentQuestions = applyLoadedAnswerKeyToQuestions(baseQs, {
+          takeSnapshot: !Array.isArray(state.answerMergeSnapshot),
+        });
+        state.dirty = true;
+        rebuildPreviewContent(true);
+        const st = state.answerMergeStats;
+        showToast(
+          `Đã ghép đáp án cho ${st?.matchedCount || 0} câu từ "${file.name}"${st?.missingAfterCount ? ` (còn ${st.missingAfterCount} câu thiếu đáp án)` : ' (đủ 100% đáp án)'}.`,
+          4200
+        );
+      } else {
+        state.answerMergeStats = null;
+        syncAnswerMergeBanner();
+        showToast(
+          `Đã nạp tệp đáp án "${file.name}" (${activeCount} mục). Nạp tiếp tệp đề để tự động ghép đáp án.`,
+          4000
+        );
+      }
+    } catch (err) {
+      showToast(err?.message || 'Không đọc được tệp đáp án.');
+    }
+  }
+
   fileInput.addEventListener('change', () => {
     const f = fileInput.files?.[0];
     fileInput.value = '';
     handleImportedFile(f);
+  });
+  answerFileInput.addEventListener('change', () => {
+    const f = answerFileInput.files?.[0];
+    answerFileInput.value = '';
+    handleImportedAnswerFile(f);
   });
   uploadBar.addEventListener('dragover', (e) => {
     e.preventDefault();
@@ -1254,6 +1858,18 @@ function renderStep2Composer({
     e.preventDefault();
     uploadBar.style.borderColor = '';
     handleImportedFile(e.dataTransfer?.files?.[0]);
+  });
+  answerUploadBtn.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    answerUploadBtn.style.borderColor = 'rgba(147,197,253,0.75)';
+  });
+  answerUploadBtn.addEventListener('dragleave', () => {
+    answerUploadBtn.style.borderColor = '';
+  });
+  answerUploadBtn.addEventListener('drop', (e) => {
+    e.preventDefault();
+    answerUploadBtn.style.borderColor = '';
+    handleImportedAnswerFile(e.dataTransfer?.files?.[0]);
   });
 
   async function runTargetedAiRepair() {
@@ -1275,6 +1891,8 @@ function renderStep2Composer({
       return runAiConvertNow();
     }
 
+    cancelActiveAiRun();
+    const runSeq = ++aiRunSeq;
     const abortCtrl = new AbortController();
     setActiveAbort(abortCtrl);
     state.aiRunning = true;
@@ -1287,89 +1905,145 @@ function renderStep2Composer({
     const chunkTargetIndices = [];
     let batchItems = [];
     let batchIndices = [];
-    let batchLen = 2; // []
+    let batchLen = 0;
 
     for (let k = 0; k < failingRawPayload.length; k += 1) {
       const item = failingRawPayload[k];
       const targetIdx = failingIndices[k];
-      const serialized = JSON.stringify(item);
+      const targetKey = state.currentQuestions[targetIdx]?.question_key || `q_${targetIdx}`;
+      const wrappedItem = { idx: targetIdx + 1, key: targetKey, payload: item };
+      const serialized = wrapQuestionsForAi([wrappedItem]);
       if (!serialized) continue;
-      if (batchItems.length > 0 && batchLen + serialized.length + 1 > maxRepairChunkChars) {
-        jsonChunks.push(JSON.stringify(batchItems));
+      if (batchItems.length > 0 && batchLen + serialized.length + 2 > maxRepairChunkChars) {
+        jsonChunks.push(wrapQuestionsForAi(batchItems));
         chunkTargetIndices.push(batchIndices);
         batchItems = [];
         batchIndices = [];
-        batchLen = 2;
+        batchLen = 0;
       }
       if (serialized.length > maxRepairChunkChars) {
-        jsonChunks.push(JSON.stringify([item]).slice(0, maxRepairChunkChars + 500));
+        jsonChunks.push(serialized.slice(0, maxRepairChunkChars + 500));
         chunkTargetIndices.push([targetIdx]);
       } else {
-        batchItems.push(item);
+        batchItems.push(wrappedItem);
         batchIndices.push(targetIdx);
-        batchLen += serialized.length + 1;
+        batchLen += serialized.length + 2;
       }
     }
     if (batchItems.length > 0) {
-      jsonChunks.push(JSON.stringify(batchItems));
+      jsonChunks.push(wrapQuestionsForAi(batchItems));
       chunkTargetIndices.push(batchIndices);
     }
 
-    const { okEntries, okResults, failed, missingAuth, aborted } = await runAiConvertChunks({
-      sb,
-      rawText: '',
-      customChunks: jsonChunks,
-      selectedKind: 'quiz',
-      selectedSubject: state.selectedSubject,
-      lessonTitle: getCurrentLessonObj()?.title,
-      aiMode: 'format',
-      abortCtrl,
-      onProgress: (cur, total, pct) => {
-        aiProgressLbl.textContent = `Đang kiểm tra và sửa ${failingRawPayload.length} câu lỗi bằng AI (lô ${cur}/${total})...`;
-        aiProgressFill.style.width = `${pct}%`;
-      },
-      onQuota: (q) => {
-        state.quotaData = {
-          ...(state.quotaData || {}),
-          ai_used: q.used,
-          ai_limit: q.limit,
-          ai_unlimited: Boolean(q.unlimited),
-        };
-        refreshAiLabel();
-      },
-    });
+    let okEntries = [];
+    let okResults = [];
+    let failed = [];
+    let missingAuth = false;
+    let aborted = false;
+    try {
+      const chunkRes = await runAiConvertChunks({
+        sb,
+        rawText: '',
+        customChunks: jsonChunks,
+        selectedKind: 'quiz',
+        selectedSubject: state.selectedSubject,
+        lessonTitle: getCurrentLessonObj()?.title,
+        aiMode: 'format',
+        externalAnswerKey: state.externalAnswerKey,
+        externalExplainKey: state.externalExplainKey,
+        abortCtrl,
+        onProgress: (cur, total, _pct, meta) => {
+          if (runSeq !== aiRunSeq) return;
+          const label =
+            total > 1
+              ? `Đang kiểm tra ${failingRawPayload.length} câu còn thiếu (phần ${cur}/${total})...`
+              : `Đang kiểm tra ${failingRawPayload.length} câu còn thiếu...`;
+          updateAiProgress(label, cur, total, meta);
+        },
+        onQuota: (q) => {
+          state.quotaData = {
+            ...(state.quotaData || {}),
+            ai_used: q.used,
+            ai_limit: q.limit,
+            ai_unlimited: Boolean(q.unlimited),
+          };
+          refreshAiLabel();
+        },
+      });
+      okEntries = chunkRes.okEntries;
+      okResults = chunkRes.okResults;
+      failed = chunkRes.failed;
+      missingAuth = chunkRes.missingAuth;
+      aborted = chunkRes.aborted;
 
-    aiProgressWrap.hidden = true;
-    state.aiRunning = false;
+      if (!aborted && runSeq === aiRunSeq && okResults.length > 0 && aiProgressSegs.length > 1) {
+        await new Promise((r) => setTimeout(r, 180));
+      }
+    } finally {
+      if (runSeq === aiRunSeq) {
+        resetAiProgress();
+        state.aiRunning = false;
+        setActiveAbort(null);
+        syncAiRowState();
+      }
+    }
 
-    if (aborted) {
-      syncAiRowState();
+    if (aborted || runSeq !== aiRunSeq || state.selectedKind !== 'quiz') {
       return false;
     }
     if (missingAuth) {
-      syncAiRowState();
-      showToast('Phiên đăng nhập hết hạn, vui lòng đăng nhập lại.');
+      showToast('Phiên đăng nhập hết hạn, hãy đăng nhập lại.');
       return false;
     }
     if (!okResults.length) {
       state.aiPickerOpen = true;
       syncAiRowState();
-      showToast(failed[0] ? `AI kiểm & sửa lỗi: ${failed[0]}` : 'AI chưa sửa được các câu lỗi này.');
+      showToast(failed[0] ? `AI kiểm tra lỗi: ${failed[0]}` : 'AI chưa bổ sung được các câu còn thiếu.');
       return false;
     }
 
     let fixedCount = 0;
+    const normalizeStemForMatch = (docObj) =>
+      docToMarkdown(docObj || { type: 'doc', content: [] })
+        .toLowerCase()
+        .replace(/[^a-z0-9\u00c0-\u1ef9]+/gi, ' ')
+        .trim()
+        .slice(0, 90);
+
     for (const entry of okEntries || []) {
       const targetGroup = chunkTargetIndices[entry.chunkIndex];
       if (!Array.isArray(targetGroup) || !targetGroup.length) continue;
-      const repairedChunk = aiQuizResultsToQuestions([entry.result]).questions || [];
-      const n = Math.min(repairedChunk.length, targetGroup.length);
-      for (let i = 0; i < n; i += 1) {
-        const targetIdx = targetGroup[i];
-        const keepKey = state.currentQuestions[targetIdx]?.question_key;
-        state.currentQuestions[targetIdx] = {
-          ...repairedChunk[i],
-          question_key: keepKey || repairedChunk[i].question_key,
+      const repairedChunk =
+        aiQuizResultsToQuestions([entry.result], { rawJsonItemsByKey: state.uploadedRawItemsByKey }).questions || [];
+      const keyToTargetIdx = new Map();
+      const stemToTargetIdx = new Map();
+      for (const tIdx of targetGroup) {
+        const curQ = state.currentQuestions[tIdx];
+        if (curQ?.question_key) keyToTargetIdx.set(curQ.question_key, tIdx);
+        const st = normalizeStemForMatch(curQ?.content);
+        if (st && !stemToTargetIdx.has(st)) stemToTargetIdx.set(st, tIdx);
+      }
+
+      const usedTargets = new Set();
+      for (let i = 0; i < repairedChunk.length; i += 1) {
+        const rep = repairedChunk[i];
+        let matchedIdx = null;
+        if (rep.question_key && keyToTargetIdx.has(rep.question_key)) {
+          matchedIdx = keyToTargetIdx.get(rep.question_key);
+        } else {
+          const repStem = normalizeStemForMatch(rep.content);
+          if (repStem && stemToTargetIdx.has(repStem)) {
+            matchedIdx = stemToTargetIdx.get(repStem);
+          } else if (repairedChunk.length === targetGroup.length) {
+            matchedIdx = targetGroup[i];
+          }
+        }
+        if (matchedIdx == null || usedTargets.has(matchedIdx)) continue;
+        usedTargets.add(matchedIdx);
+        const keepKey = state.currentQuestions[matchedIdx]?.question_key;
+        state.currentQuestions[matchedIdx] = {
+          ...rep,
+          question_key: keepKey || rep.question_key,
         };
         fixedCount += 1;
       }
@@ -1382,7 +2056,7 @@ function renderStep2Composer({
     syncAiRowState();
     showToast(
       fixedCount > 0
-        ? `AI đã kiểm tra & cập nhật lại ${fixedCount}/${failingIndices.length} câu lỗi!`
+        ? `AI đã kiểm tra và cập nhật ${fixedCount}/${failingIndices.length} câu còn thiếu.`
         : 'AI đã kiểm tra xong, hãy rà lại các câu còn báo đỏ bên dưới.',
       4000
     );
@@ -1418,14 +2092,21 @@ function renderStep2Composer({
 
     if (mode === 'scan' && !forceAi && state.selectedKind === 'quiz' && !hasUploadedJsonItems && raw) {
       const localRes = parseRawQuizDetailed(raw);
-      const diag = localRes.diagnostics;
+      const localQs = state.externalAnswerKey
+        ? applyLoadedAnswerKeyToQuestions(localRes.questions, { takeSnapshot: true })
+        : localRes.questions;
+      const diag = computeQuizDiagnostics(localQs);
       const isCleanLocal =
-        localRes.questions.length >= 2 &&
-        diag?.confidence === 'high' &&
+        localQs.length >= 2 &&
+        (localRes.diagnostics?.confidence === 'high' || Boolean(state.externalAnswerKey)) &&
         diag?.missingAnswerCount === 0 &&
         diag?.oversizedOptionCount === 0;
       if (isCleanLocal && state.aiLastMode !== 'scan') {
-        state.currentQuestions = localRes.questions;
+        state.importDiagnostics = extractImportDiagnostics(
+          { mathtypeWarnings: state.importDiagnostics?.mathtypeWarnings },
+          localRes
+        );
+        state.currentQuestions = localQs;
         if (!state.currentTitle.trim() && localRes.title) {
           state.currentTitle = localRes.title;
           titleInput.value = state.currentTitle;
@@ -1436,7 +2117,7 @@ function renderStep2Composer({
         rebuildPreviewContent(true);
         syncAiRowState();
         showToast(
-          `Đã quét nhanh ${localRes.questions.length} câu trên web (đủ 100% đáp án · 0 lượt AI). Bấm lại ON nếu muốn AI kiểm tra thêm.`,
+          `Đã quét nhanh ${localQs.length} câu (đủ 100% đáp án · 0 lượt AI). Bấm lại Bật nếu muốn AI kiểm tra thêm.`,
           4200
         );
         return true;
@@ -1463,12 +2144,63 @@ function renderStep2Composer({
       (raw.length > 1 && (raw[0] === '{' || raw[0] === '[') && detectAndParseJsonInput(raw, state.selectedKind).matched);
     const effectiveAiMode = isRawJson ? 'format' : chosenMode;
 
+    cancelActiveAiRun();
+    const runSeq = ++aiRunSeq;
+    const targetKind = state.selectedKind;
     const abortCtrl = new AbortController();
     setActiveAbort(abortCtrl);
     state.aiRunning = true;
     state.aiPickerOpen = false;
     syncAiRowState();
     aiProgressWrap.hidden = false;
+
+    let chunkRes;
+    try {
+      chunkRes = await runAiConvertChunks({
+        sb,
+        rawText: customChunks ? '' : raw,
+        customChunks,
+        selectedKind: targetKind,
+        selectedSubject: state.selectedSubject,
+        lessonTitle: getCurrentLessonObj()?.title,
+        aiMode: effectiveAiMode,
+        externalAnswerKey: targetKind === 'quiz' ? state.externalAnswerKey : null,
+        externalExplainKey: targetKind === 'quiz' ? state.externalExplainKey : null,
+        abortCtrl,
+        onProgress: (cur, total, _pct, meta) => {
+          if (runSeq !== aiRunSeq) return;
+          const label =
+            effectiveAiMode === 'format'
+              ? total > 1
+                ? `Đang chuẩn hóa phần ${cur}/${total}...`
+                : 'Đang chuẩn hóa nội dung...'
+              : total > 1
+                ? `Đang quét cấu trúc phần ${cur}/${total}...`
+                : 'Đang quét cấu trúc tài liệu...';
+          updateAiProgress(label, cur, total, meta);
+        },
+        onQuota: (q) => {
+          state.quotaData = {
+            ...(state.quotaData || {}),
+            ai_used: q.used,
+            ai_limit: q.limit,
+            ai_unlimited: Boolean(q.unlimited),
+          };
+          refreshAiLabel();
+        },
+      });
+
+      if (!chunkRes.aborted && runSeq === aiRunSeq && chunkRes.okResults.length > 0 && aiProgressSegs.length > 1) {
+        await new Promise((r) => setTimeout(r, 180));
+      }
+    } finally {
+      if (runSeq === aiRunSeq) {
+        resetAiProgress();
+        state.aiRunning = false;
+        setActiveAbort(null);
+        syncAiRowState();
+      }
+    }
 
     const {
       okEntries,
@@ -1480,43 +2212,15 @@ function renderStep2Composer({
       aborted,
       externalAnswerKey,
       externalExplainKey,
-    } = await runAiConvertChunks({
-      sb,
-      rawText: customChunks ? '' : raw,
-      customChunks,
-      selectedKind: state.selectedKind,
-      selectedSubject: state.selectedSubject,
-      lessonTitle: getCurrentLessonObj()?.title,
-      aiMode: effectiveAiMode,
-      abortCtrl,
-      onProgress: (cur, total, pct) => {
-        aiProgressLbl.textContent =
-          effectiveAiMode === 'format'
-            ? `Đang quét sâu & chuẩn hóa LaTeX (lô ${cur}/${total})...`
-            : `Đang quét nhanh cấu trúc (lô ${cur}/${total})...`;
-        aiProgressFill.style.width = `${pct}%`;
-      },
-      onQuota: (q) => {
-        state.quotaData = {
-          ...(state.quotaData || {}),
-          ai_used: q.used,
-          ai_limit: q.limit,
-          ai_unlimited: Boolean(q.unlimited),
-        };
-        refreshAiLabel();
-      },
-    });
+      hasExplicitKeyHeading,
+      sourceUnitsByKey,
+    } = chunkRes;
 
-    aiProgressWrap.hidden = true;
-    state.aiRunning = false;
-
-    if (aborted) {
-      syncAiRowState();
+    if (aborted || runSeq !== aiRunSeq || state.selectedKind !== targetKind) {
       return false;
     }
     if (missingAuth) {
-      syncAiRowState();
-      showToast('Phiên đăng nhập hết hạn, vui lòng đăng nhập lại.');
+      showToast('Phiên đăng nhập hết hạn, hãy đăng nhập lại.');
       return false;
     }
     if (!okResults.length) {
@@ -1530,14 +2234,24 @@ function renderStep2Composer({
     if (state.selectedKind === 'quiz') {
       const mapped =
         mode === 'scan'
-          ? applyScanMarkersToQuiz(okEntries, { externalAnswerKey, externalExplainKey })
-          : aiQuizResultsToQuestions(okResults, { externalAnswerKey, externalExplainKey });
+          ? applyScanMarkersToQuiz(okEntries, { externalAnswerKey, externalExplainKey, hasExplicitKeyHeading })
+          : aiQuizResultsToQuestions(okResults, {
+              externalAnswerKey,
+              externalExplainKey,
+              sourceUnitsByKey,
+              rawJsonItemsByKey: state.uploadedRawItemsByKey.size > 0 ? state.uploadedRawItemsByKey : undefined,
+            });
       if (!state.currentTitle.trim() && mapped.title) {
         state.currentTitle = mapped.title;
         titleInput.value = state.currentTitle;
       }
-      state.currentQuestions = mapped.questions;
-      missingCount = mapped.unknownAnswerCount || 0;
+      if (state.externalAnswerKey) {
+        state.currentQuestions = applyLoadedAnswerKeyToQuestions(mapped.questions, { takeSnapshot: true });
+        missingCount = state.answerMergeStats?.missingAfterCount ?? computeQuizDiagnostics(state.currentQuestions).missingAnswerCount;
+      } else {
+        state.currentQuestions = mapped.questions;
+        missingCount = mapped.unknownAnswerCount || 0;
+      }
     } else {
       const mapped =
         mode === 'scan' ? applyScanMarkersToDoc(okEntries) : aiBlocksToTipTapDoc(okResults);
@@ -1562,7 +2276,7 @@ function renderStep2Composer({
     const extraNotes = [];
     if (missingCount > 0) extraNotes.push(`${missingCount} câu chưa có đáp án`);
     if (truncatedChars > 0) extraNotes.push(`đã cắt bớt ${truncatedChars.toLocaleString('vi-VN')} ký tự vượt giới hạn 60.000`);
-    if (failed.length) extraNotes.push(`${failed.length} lô lỗi`);
+    if (failed.length) extraNotes.push(`${failed.length} phần chưa xử lý được`);
 
     showToast(
       extraNotes.length
@@ -1590,6 +2304,7 @@ function renderStep2Composer({
       scope: state.selectedScope,
       classId: state.selectedScope === 'class' ? state.selectedClassId : null,
       visibility: state.selectedVisibility,
+      isClassAssignment: Boolean(state.isClassAssignment && state.attachMode === 'create'),
       has05b,
     });
     state.createdContributionId = row?.contribution_id || null;
@@ -1606,8 +2321,15 @@ function renderStep2Composer({
     return Boolean(state.createdContributionId && state.createdRevisionId);
   }
 
-  async function saveDraftToServer({ silent = false } = {}) {
-    if (state.saving) return false;
+  async function saveDraftToServer({ silent = false, showError = true } = {}) {
+    if (state.aiRunning) {
+      if (showError) showToast('AI đang xử lý nội dung. Đợi xong hoặc tắt AI trước khi lưu.');
+      return false;
+    }
+    if (state.saving) {
+      if (showError) showToast('Đang lưu bản nháp, đợi xong rồi bấm lại.');
+      return false;
+    }
     state.saving = true;
     saveDraftBtn.disabled = true;
     try {
@@ -1632,15 +2354,19 @@ function renderStep2Composer({
       if (!silent) showToast('Đã lưu bản nháp lên tài khoản.');
       return true;
     } catch (err) {
-      if (!silent) showToast(translateError(err));
+      if (showError || !silent) showToast(translateError(err), 4200);
       return false;
     } finally {
       state.saving = false;
-      saveDraftBtn.disabled = false;
+      syncAiRowState();
     }
   }
 
   async function handleCopyShareLink() {
+    if (state.aiRunning) {
+      showToast('AI đang xử lý nội dung. Đợi xong hoặc tắt AI trước khi sao chép liên kết.');
+      return;
+    }
     try {
       copyLinkBtn.disabled = true;
       const ok = await saveDraftToServer({ silent: true });
@@ -1657,7 +2383,7 @@ function renderStep2Composer({
         : buildShareUrl(state.selectedKind, state.createdContributionId);
       const copied = await copyTextToClipboard(url);
       if (!copied) {
-        showToast('Không sao chép được liên kết. Vui lòng thử lại.');
+        showToast('Không sao chép được liên kết. Thử lại.');
         return;
       }
       if (state.createdAccessCode) {
@@ -1668,21 +2394,25 @@ function renderStep2Composer({
         state.selectedVisibility === 'private'
           ? 'Đã sao chép liên kết (bài đang ở chế độ Riêng tư).'
           : state.createdAccessCode
-            ? `Đã sao chép liên kết chia sẻ (Mã: ${state.createdAccessCode})!`
-            : 'Đã sao chép liên kết bài viết!'
+            ? `Đã sao chép liên kết chia sẻ (Mã: ${state.createdAccessCode}).`
+            : 'Đã sao chép liên kết bài viết.'
       );
     } catch (err) {
       showToast(translateError(err));
     } finally {
-      copyLinkBtn.disabled = false;
+      syncAiRowState();
     }
   }
 
   async function handleSubmitContribution() {
+    if (state.aiRunning) {
+      showToast('AI đang xử lý nội dung. Đợi xong hoặc tắt AI trước khi gửi.');
+      return;
+    }
     // Luồng Giáo viên giao bài cho lớp (thống nhất ngay trong cùng modal)
     if (state.isClassAssignment) {
       if (!state.currentTitle.trim()) {
-        showToast('Vui lòng nhập tiêu đề bài giao lớp.');
+        showToast('Cần nhập tiêu đề bài giao lớp.');
         titleInput.focus();
         return;
       }
@@ -1691,36 +2421,49 @@ function renderStep2Composer({
         return;
       }
 
-      if (state.attachMode === 'create' && !state.editClassPost?.id) {
+      if (state.attachMode === 'create' && !state.editClassPost?.id && !state.submittedContributionId) {
         const draft = computeEffectiveDraft();
         const val = validateContributionDraft(draft);
         refreshValidationAndButtons();
         if (val.hasErrors) {
-          showToast('Vui lòng bổ sung các mục đang báo đỏ trước khi giao bài.');
+          showToast('Cần bổ sung các mục đang báo đỏ trước khi giao bài.');
           return;
         }
       }
 
       submitBtn.disabled = true;
       try {
-        let linkedContributionId = state.attachedContributionId || null;
-        let bodyDoc = state.currentDoc || (state.rawText.trim() ? markdownToDoc(state.rawText) : sanitizeDoc(null));
+        let linkedContributionId =
+          state.attachMode === 'attach' ? (state.attachedContributionId || null) : null;
+        let bodyDoc =
+          state.attachMode === 'notice'
+            ? (state.rawText.trim() ? markdownToDoc(cleanHtmlToMarkdown(state.rawText, { inline: false })) : state.currentDoc || sanitizeDoc(null))
+            : state.currentDoc || (state.rawText.trim() ? markdownToDoc(state.rawText) : sanitizeDoc(null));
 
         if (state.attachMode === 'create' && !state.editClassPost?.id) {
-          state.selectedScope = 'class';
-          const primaryCid = Array.from(state.assignClassIds)[0] || state.selectedClassId;
-          if (primaryCid) state.selectedClassId = primaryCid;
+          if (state.submittedContributionId) {
+            linkedContributionId = state.submittedContributionId;
+            bodyDoc = computeEffectiveDraft().body;
+          } else {
+            state.selectedScope = 'class';
+            const primaryCid = Array.from(state.assignClassIds)[0] || state.selectedClassId;
+            if (primaryCid) state.selectedClassId = primaryCid;
 
-          const saved = await saveDraftToServer({ silent: true });
-          if (!saved) return;
+            const saved = await saveDraftToServer({ silent: true, showError: true });
+            if (!saved) return;
 
-          const res = await callWithPasswordConfirm(() =>
-            sb.rpc('submit_revision', { p_revision: state.createdRevisionId })
-          );
-          if (res?.cancelled) return;
-          if (res?.error) throw res.error;
-          linkedContributionId = state.createdContributionId;
-          bodyDoc = computeEffectiveDraft().body;
+            const res = await callWithPasswordConfirm(() =>
+              sb.rpc('submit_revision', { p_revision: state.createdRevisionId })
+            );
+            if (res?.cancelled) {
+              state.dirty = true;
+              return;
+            }
+            if (res?.error) throw res.error;
+            linkedContributionId = state.createdContributionId;
+            state.submittedContributionId = linkedContributionId;
+            bodyDoc = computeEffectiveDraft().body;
+          }
         }
 
         const postRes = await saveTeacherClassPostRecords({
@@ -1728,24 +2471,49 @@ function renderStep2Composer({
           state,
           bodyDoc,
           contributionId: linkedContributionId,
+          excludeClassIds: state.assignedClassIdsDone,
         });
+
+        for (const cid of postRes.succeededIds || []) {
+          state.assignedClassIdsDone.add(cid);
+        }
+
+        if (postRes.updated || (postRes.succeededIds && postRes.succeededIds.length > 0)) {
+          invalidateDataCache();
+          loadForCurrentState({ force: true });
+          window.dispatchEvent(new CustomEvent('knowverse:class-assignments-changed'));
+          ctx.onSaved?.();
+          ctx.onSubmitted?.({ contributionId: linkedContributionId, autoApproved: true });
+        }
+
+        if (Array.isArray(postRes.failed) && postRes.failed.length > 0) {
+          state.dirty = true;
+          teacherCtrl?.sync?.();
+          const firstReason = translateError(postRes.failed[0].error);
+          if (postRes.succeededIds?.length > 0) {
+            showToast(
+              `Đã giao tới ${postRes.succeededIds.length} lớp, còn ${postRes.failed.length} lớp chưa giao được (${firstReason}). Bấm gửi lại để giao nốt các lớp lỗi.`,
+              5200
+            );
+          } else {
+            showToast(firstReason, 4200);
+          }
+          return;
+        }
 
         showToast(
           postRes.updated
             ? 'Đã cập nhật bài giao lớp.'
-            : `Đã giao bài tới ${postRes.count} lớp.`,
+            : `Đã giao bài tới ${state.assignedClassIdsDone.size || postRes.count} lớp.`,
           3600
         );
-        invalidateDataCache();
-        loadForCurrentState({ force: true });
-        window.dispatchEvent(new CustomEvent('knowverse:class-assignments-changed'));
-        ctx.onSaved?.();
-        ctx.onSubmitted?.({ contributionId: linkedContributionId, autoApproved: true });
+        state.dirty = false;
         modal.close();
       } catch (err) {
+        state.dirty = true;
         showToast(translateError(err), 4000);
       } finally {
-        submitBtn.disabled = false;
+        syncAiRowState();
       }
       return;
     }
@@ -1754,20 +2522,23 @@ function renderStep2Composer({
     const val = validateContributionDraft(draft);
     refreshValidationAndButtons();
     if (val.hasErrors) {
-      showToast('Vui lòng bổ sung các mục đang báo đỏ trước khi gửi.');
+      showToast('Cần bổ sung các mục đang báo đỏ trước khi gửi.');
       return;
     }
 
     submitBtn.disabled = true;
     saveDraftBtn.disabled = true;
     try {
-      const saved = await saveDraftToServer({ silent: true });
+      const saved = await saveDraftToServer({ silent: true, showError: true });
       if (!saved) return;
 
       const res = await callWithPasswordConfirm(() =>
         sb.rpc('submit_revision', { p_revision: state.createdRevisionId })
       );
-      if (res?.cancelled) return;
+      if (res?.cancelled) {
+        state.dirty = true;
+        return;
+      }
       if (res?.error) throw res.error;
 
       const { data: checkRow } = await sb
@@ -1782,7 +2553,10 @@ function renderStep2Composer({
         state.isShareable = true;
         copyLinkBtn.hidden = false;
       }
-      if (!autoApproved) triggerMailOutbox();
+      if (!autoApproved) {
+        triggerMailOutbox();
+        triggerPushOutbox();
+      }
 
       const msg =
         state.selectedVisibility === 'private'
@@ -1801,25 +2575,28 @@ function renderStep2Composer({
         revisionId: state.createdRevisionId,
         autoApproved,
       });
+      state.dirty = false;
       modal.close();
     } catch (err) {
       showToast(translateError(err), 4000);
     } finally {
-      submitBtn.disabled = false;
-      saveDraftBtn.disabled = false;
+      syncAiRowState();
     }
   }
 
   host.append(
-    contextBar,
-    topTitleRow,
-    gridRow,
-    fileInput,
-    imgInput,
-    uploadBar,
-    teacherCtrl?.element || null,
-    settingsBox,
-    previewCard
+    ...[
+      contextBar,
+      topTitleRow,
+      gridRow,
+      fileInput,
+      answerFileInput,
+      imgInput,
+      uploadRow,
+      teacherCtrl?.element,
+      settingsBox,
+      previewCard,
+    ].filter(Boolean)
   );
   syncScopeRow();
   syncVisButtons();
@@ -1843,216 +2620,307 @@ export function openCreateContributionModal(ctx = {}) {
       ctx.editClassPost?.id ||
       (ctx.lockSubject && ctx.subjectId && ctx.teacherAssignMode)
   );
-  const headerPillHost = h('div', { className: 'kv-pill-row' });
+  const initialTitle = ctx.editClassPost?.id
+    ? 'Chỉnh sửa bài giao lớp'
+    : ctx.teacherAssignMode
+      ? `Giao bài · ${ctx.subjectName || 'Lớp học'}`
+      : lockedFromContext
+        ? `Đăng bài · ${ctx.subjectName || 'Môn học'}`
+        : 'Tạo bài mới';
 
-  openOverlay({
-    id: 'kvCreateContribOverlay',
-    closeOnBackdrop: false,
-    title: lockedFromContext ? `Đăng bài · ${ctx.subjectName || 'Môn học'}` : 'Tạo bài mới',
-    subtitle: lockedFromContext
-      ? [
-          ctx.lessonTitle || '',
-          ctx.defaultKind === 'quiz'
-            ? 'Tự luyện & Bộ đề'
-            : ctx.defaultKind === 'summary' || ctx.defaultKind === 'artifact'
-              ? 'Tóm tắt & Tài liệu'
-              : 'Lý thuyết',
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : '',
-    size: 'detail',
-    headerExtra: headerPillHost,
-    renderBody(body, modal) {
-      const stage = h('div', { className: 'kv-manage-stage' });
-      const scrollWrap = h('div', { className: 'kv-manage-scroll', 'data-lenis-prevent': '' });
-      const host = h('div', { className: 'kv-app-stack' });
-      scrollWrap.appendChild(host);
-      stage.appendChild(scrollWrap);
-      body.appendChild(stage);
+  const isInsideShell = Boolean(getActiveShellPageId());
 
-      let lenisCtrl = null;
-      const cleanups = [];
-      let abortCtrl = null;
-      const runCleanups = () => cleanups.splice(0).forEach((fn) => fn());
-      const reattachLenis = (wrap, content) => {
-        lenisCtrl?.destroy?.();
-        lenisCtrl = attachScopedLenis(wrap, content);
+  const renderComposerInShell = async (shellCtx) => {
+    const headerPillHost = h('div', { className: 'kv-pill-row' });
+    const titleEl = h('h2', { className: 'kv-shell-subtitle' }, initialTitle);
+    const subtitleEl = h('p', { className: 'kv-app-meta kv-composer-shell-sub', hidden: true }, '');
+
+    let composerState = null;
+    let dirtyConfirmOpen = false;
+    let forceClosing = false;
+
+    const closeView = () => {
+      if (isInsideShell) shellCtx.popSubView();
+      else closeShellPage();
+    };
+
+    const requestCloseView = () => {
+      if (forceClosing || !composerState?.dirty) return true;
+      if (dirtyConfirmOpen) return false;
+      dirtyConfirmOpen = true;
+      openConfirmDialog({
+        title: 'Thoát trình đăng bài?',
+        message: 'Nội dung chưa lưu sẽ bị mất nếu bạn rời khỏi trang này.',
+        confirmText: 'Thoát không lưu',
+        cancelText: 'Ở lại',
+        danger: true,
+      }).then((confirmed) => {
+        dirtyConfirmOpen = false;
+        if (confirmed) {
+          forceClosing = true;
+          closeView();
+        }
+      });
+      return false;
+    };
+
+    shellCtx.setBeforeClose?.(requestCloseView);
+
+    const topHead = h(
+      'div',
+      { className: 'kv-composer-shell-head' },
+      h(
+        'div',
+        { className: 'kv-composer-shell-titles' },
+        titleEl,
+        subtitleEl
+      ),
+      h(
+        'div',
+        { className: 'kv-composer-shell-right' },
+        headerPillHost,
+        createShellBackButton({
+          label: 'Quay về',
+          onClick: () => {
+            if (requestCloseView()) closeView();
+          },
+        })
+      )
+    );
+
+    const host = h('div', { className: 'kv-app-stack' });
+    clearEl(shellCtx.host);
+    shellCtx.host.append(topHead, host);
+
+    const cleanups = [];
+    let abortCtrl = null;
+    const runCleanups = () => cleanups.splice(0).forEach((fn) => fn());
+    const reattachLenis = () => {
+      requestAnimationFrame(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+    };
+
+    const modal = {
+      setTitle(nextTitle, nextSub = '') {
+        titleEl.textContent = nextTitle || initialTitle;
+        const cleanSub = String(nextSub || '').trim();
+        subtitleEl.textContent = cleanSub;
+        subtitleEl.hidden = !cleanSub;
+      },
+      close: () => {
+        forceClosing = true;
+        closeView();
+      },
+      requestClose: () => {
+        if (requestCloseView()) closeView();
+      },
+      onCleanup: (fn) => shellCtx.onCleanup(fn),
+    };
+
+    shellCtx.onCleanup(() => {
+      abortCtrl?.abort();
+      runCleanups();
+    });
+
+    try {
+      const [has05b, choicesRes, quotaRes] = await Promise.all([
+        probeSchema05b(sb),
+        fetchLessonChoices(sb, ctx.subjectId, ctx.gradeId, { classId: ctx.classId || ctx.defaultClassId || null }),
+        Promise.resolve(sb.rpc('my_quota')).catch(() => ({ data: null })),
+      ]);
+
+      const { subjects, lessonsBySubject, allLessonsBySubject, defaultSub, classSubjectMap } = choicesRes;
+      const quotaData = quotaRes?.data || null;
+
+      clearEl(headerPillHost);
+      headerPillHost.appendChild(
+        h('span', { className: 'kv-up-limit-pill', title: 'Hạn mức bài đăng của bạn' }, buildLimitPillText(quotaData))
+      );
+
+      if (!subjects.length) {
+        host.appendChild(renderStateBox('empty', 'Chưa có môn học nào trên hệ thống.'));
+        return;
+      }
+
+      const selectedSubject = defaultSub || subjects[0];
+      const curScope = getScope();
+      const baseKind = ['knowledge', 'quiz', 'summary', 'artifact'].includes(ctx.defaultKind)
+        ? ctx.defaultKind
+        : 'knowledge';
+
+      const initialDoc =
+        ctx.editClassPost?.body?.type === 'doc'
+          ? sanitizeDoc(ctx.editClassPost.body)
+          : ctx.initialBody && ctx.initialBody.type === 'doc'
+            ? sanitizeDoc(ctx.initialBody)
+            : null;
+
+      const state = {
+        quotaData,
+        selectedSubject,
+        selectedLessonId:
+          ctx.lessonId !== undefined
+            ? ctx.lessonId || ''
+            : lessonsBySubject.get(selectedSubject.id)?.[0]?.id || '',
+        selectedKind: ctx.teacherResourceMode && baseKind === 'knowledge' ? 'summary' : baseKind,
+        selectedScope: ['public', 'school', 'class'].includes(ctx.defaultScope)
+          ? ctx.defaultScope
+          : curScope?.type || 'public',
+        selectedClassId: ctx.defaultClassId || (curScope?.type === 'class' ? curScope.id : null),
+        selectedVisibility: ['scope', 'unlisted', 'private'].includes(ctx.defaultVisibility)
+          ? ctx.defaultVisibility
+          : 'scope',
+        currentTitle: String(ctx.initialTitle || ''),
+        rawText: initialDoc ? docToMarkdown(initialDoc) : '',
+        uploadedRawSource: '',
+        uploadedRawItemsByKey: new Map(),
+        externalAnswerKeyResult: null,
+        externalAnswerKeyFileName: '',
+        externalAnswerKey: null,
+        externalExplainKey: null,
+        answerMergeSnapshot: null,
+        answerMergeStats: null,
+        importDiagnostics: { skippedEssayCount: 0, mathtypeWarnings: [] },
+        summaryRawCache: '',
+        artifactRawCache: ctx.initialBody?.html ? String(ctx.initialBody.html) : '',
+        aiEnabled: false,
+        aiMode: 'scan',
+        aiPickerOpen: false,
+        aiLastMode: null,
+        aiRunning: false,
+        aiRanForCurrentText: false,
+        isShareable: false,
+        isClassAssignment: Boolean(ctx.teacherAssignMode || ctx.editClassPost),
+        assignSection:
+          ctx.assignSection ||
+          ctx.editClassPost?.section ||
+          mapKindToTeacherSection(ctx.defaultKind || 'knowledge'),
+        assignClassIds: new Set(
+          [ctx.classId || ctx.defaultClassId || (curScope?.type === 'class' ? curScope.id : null)].filter(Boolean)
+        ),
+        assignDueAt: ctx.editClassPost?.due_at ? toDatetimeLocalValue(ctx.editClassPost.due_at) : '',
+        assignMaxAttempts:
+          Number.isInteger(Number(ctx.editClassPost?.max_attempts)) && Number(ctx.editClassPost.max_attempts) > 0
+            ? Number(ctx.editClassPost.max_attempts)
+            : null,
+        attachMode: ctx.editClassPost ? 'notice' : 'create',
+        attachedContributionId: ctx.editClassPost?.contribution_id || null,
+        editClassPost: ctx.editClassPost || null,
+        currentDoc: initialDoc,
+        currentHtml: ctx.initialBody?.html ? String(ctx.initialBody.html) : '',
+        currentQuestions: Array.isArray(ctx.initialQuestions) ? [...ctx.initialQuestions] : [],
+        currentTimeLimitSec: Number(ctx.initialBody?.time_limit_sec) > 0 ? Number(ctx.initialBody.time_limit_sec) : 0,
+        currentSessionQuestionCount:
+          Number.isInteger(Number(ctx.initialBody?.session_question_count)) && Number(ctx.initialBody.session_question_count) > 0
+            ? Number(ctx.initialBody.session_question_count)
+            : null,
+        currentTypeQuotas:
+          ctx.initialBody?.type_quotas && typeof ctx.initialBody.type_quotas === 'object'
+            ? ctx.initialBody.type_quotas
+            : null,
+        currentShuffleQuestions: ctx.initialBody?.shuffle_questions !== false,
+        currentShuffleOptions: ctx.initialBody?.shuffle_options !== false,
+        createdContributionId: null,
+        createdRevisionId: null,
+        createdAccessCode: null,
+        createdMetaKey: '',
+        submittedContributionId: null,
+        assignedClassIdsDone: new Set(),
+        dirty: false,
+        saving: false,
+      };
+      composerState = state;
+
+      const resetDraftIdentityIfMetaChanged = () => {
+        if (!state.createdContributionId) return;
+        const nextKey = buildDraftMetaKey({
+          subjectId: state.selectedSubject?.id,
+          lessonId: state.selectedLessonId,
+          kind: state.selectedKind,
+          scope: state.selectedScope,
+          classId: state.selectedClassId,
+          visibility: state.selectedVisibility,
+        });
+        if (nextKey !== state.createdMetaKey) {
+          state.createdContributionId = null;
+          state.createdRevisionId = null;
+          state.createdAccessCode = null;
+          state.createdMetaKey = '';
+          state.submittedContributionId = null;
+          state.assignedClassIdsDone.clear();
+          state.isShareable = false;
+          state.dirty = true;
+        }
       };
 
-      modal.onCleanup(() => {
-        abortCtrl?.abort();
-        runCleanups();
-        lenisCtrl?.destroy?.();
-      });
+      const openStep1 = () =>
+        renderStep1Picker({
+          me,
+          curScope,
+          host,
+          scrollWrap: shellCtx.scrollEl,
+          modal,
+          state,
+          subjects,
+          allLessonsBySubject,
+          cleanups,
+          runCleanups,
+          resetDraftIdentityIfMetaChanged,
+          reattachLenis,
+          onContinue: () => openStep2(1),
+        });
 
-      host.appendChild(renderStateBox('loading', 'Đang chuẩn bị trình đăng bài...'));
+      const openStep2 = (animDir = 0) =>
+        renderStep2Composer({
+          sb,
+          me,
+          ctx,
+          curScope,
+          has05b,
+          lockedFromContext,
+          host,
+          scrollWrap: shellCtx.scrollEl,
+          modal,
+          state,
+          allLessonsBySubject,
+          classSubjectMap,
+          cleanups,
+          runCleanups,
+          resetDraftIdentityIfMetaChanged,
+          reattachLenis,
+          setAbortCtrl: (ctrl) => {
+            abortCtrl = ctrl;
+          },
+          onBackToStep1: openStep1,
+          animDir,
+        });
 
-      (async () => {
-        try {
-          const [has05b, choicesRes, quotaRes] = await Promise.all([
-            probeSchema05b(sb),
-            fetchLessonChoices(sb, ctx.subjectId, ctx.gradeId, { classId: ctx.classId || ctx.defaultClassId || null }),
-            Promise.resolve(sb.rpc('my_quota')).catch(() => ({ data: null })),
-          ]);
+      if (lockedFromContext) openStep2(0);
+      else openStep1();
+    } catch (err) {
+      console.error('[KV_EDITOR] Lỗi mở trình đăng bài:', err);
+      clearEl(host);
+      host.appendChild(renderStateBox('error', translateError(err)));
+    }
+  };
 
-          const { subjects, lessonsBySubject, allLessonsBySubject, defaultSub, classSubjectMap } = choicesRes;
-          const quotaData = quotaRes?.data || null;
+  if (isInsideShell) {
+    pushShellSubView({
+      title: initialTitle,
+      hideHeader: true,
+      loadLabel: 'Đang chuẩn bị trình đăng bài...',
+      render: renderComposerInShell,
+    });
+    return;
+  }
 
-          clearEl(headerPillHost);
-          headerPillHost.appendChild(
-            h('span', { className: 'kv-up-limit-pill', title: 'Hạn mức bài đăng của bạn' }, buildLimitPillText(quotaData))
-          );
-
-          if (!subjects.length) {
-            await swapLoadingToContent(host, () => {
-              host.appendChild(renderStateBox('empty', 'Chưa có môn học nào trên hệ thống.'));
-            });
-            return;
-          }
-
-          const selectedSubject = defaultSub || subjects[0];
-          const curScope = getScope();
-          const baseKind = ['knowledge', 'quiz', 'summary', 'artifact'].includes(ctx.defaultKind)
-            ? ctx.defaultKind
-            : 'knowledge';
-
-          const initialDoc =
-            ctx.editClassPost?.body?.type === 'doc'
-              ? sanitizeDoc(ctx.editClassPost.body)
-              : ctx.initialBody && ctx.initialBody.type === 'doc'
-                ? sanitizeDoc(ctx.initialBody)
-                : null;
-
-          const state = {
-            quotaData,
-            selectedSubject,
-            selectedLessonId:
-              ctx.lessonId !== undefined
-                ? ctx.lessonId || ''
-                : lessonsBySubject.get(selectedSubject.id)?.[0]?.id || '',
-            selectedKind: ctx.teacherResourceMode && baseKind === 'knowledge' ? 'summary' : baseKind,
-            selectedScope: ['public', 'school', 'class'].includes(ctx.defaultScope)
-              ? ctx.defaultScope
-              : curScope?.type || 'public',
-            selectedClassId: ctx.defaultClassId || (curScope?.type === 'class' ? curScope.id : null),
-            selectedVisibility: ['scope', 'unlisted', 'private'].includes(ctx.defaultVisibility)
-              ? ctx.defaultVisibility
-              : 'scope',
-            currentTitle: String(ctx.initialTitle || ''),
-            rawText: initialDoc ? docToMarkdown(initialDoc) : '',
-            uploadedRawSource: '',
-            uploadedRawItemsByKey: new Map(),
-            summaryRawCache: '',
-            artifactRawCache: ctx.initialBody?.html ? String(ctx.initialBody.html) : '',
-            aiEnabled: false,
-            aiMode: 'scan',
-            aiPickerOpen: false,
-            aiLastMode: null,
-            aiRunning: false,
-            aiRanForCurrentText: false,
-            isShareable: false,
-            isClassAssignment: Boolean(ctx.teacherAssignMode || ctx.editClassPost),
-            assignSection:
-              ctx.assignSection ||
-              ctx.editClassPost?.section ||
-              mapKindToTeacherSection(ctx.defaultKind || 'knowledge'),
-            assignClassIds: new Set(
-              [ctx.classId || ctx.defaultClassId || (curScope?.type === 'class' ? curScope.id : null)].filter(Boolean)
-            ),
-            assignDueAt: ctx.editClassPost?.due_at ? toDatetimeLocalValue(ctx.editClassPost.due_at) : '',
-            attachMode: ctx.editClassPost ? 'notice' : 'create',
-            attachedContributionId: ctx.editClassPost?.contribution_id || null,
-            editClassPost: ctx.editClassPost || null,
-            currentDoc: initialDoc,
-            currentHtml: ctx.initialBody?.html ? String(ctx.initialBody.html) : '',
-            currentQuestions: Array.isArray(ctx.initialQuestions) ? [...ctx.initialQuestions] : [],
-            currentTimeLimitSec: Number(ctx.initialBody?.time_limit_sec) > 0 ? Number(ctx.initialBody.time_limit_sec) : 0,
-            currentSessionQuestionCount:
-              Number.isInteger(Number(ctx.initialBody?.session_question_count)) && Number(ctx.initialBody.session_question_count) > 0
-                ? Number(ctx.initialBody.session_question_count)
-                : null,
-            currentShuffleQuestions: ctx.initialBody?.shuffle_questions !== false,
-            createdContributionId: null,
-            createdRevisionId: null,
-            createdAccessCode: null,
-            createdMetaKey: '',
-            dirty: true,
-            saving: false,
-          };
-
-          const resetDraftIdentityIfMetaChanged = () => {
-            if (!state.createdContributionId) return;
-            const nextKey = buildDraftMetaKey({
-              subjectId: state.selectedSubject?.id,
-              lessonId: state.selectedLessonId,
-              kind: state.selectedKind,
-              scope: state.selectedScope,
-              classId: state.selectedClassId,
-              visibility: state.selectedVisibility,
-            });
-            if (nextKey !== state.createdMetaKey) {
-              state.createdContributionId = null;
-              state.createdRevisionId = null;
-              state.createdAccessCode = null;
-              state.createdMetaKey = '';
-              state.isShareable = false;
-              state.dirty = true;
-            }
-          };
-
-          const openStep1 = () =>
-            renderStep1Picker({
-              me,
-              curScope,
-              host,
-              scrollWrap,
-              modal,
-              state,
-              subjects,
-              allLessonsBySubject,
-              cleanups,
-              runCleanups,
-              resetDraftIdentityIfMetaChanged,
-              reattachLenis,
-              onContinue: () => openStep2(1),
-            });
-
-          const openStep2 = (animDir = 0) =>
-            renderStep2Composer({
-              sb,
-              me,
-              ctx,
-              curScope,
-              has05b,
-              lockedFromContext,
-              host,
-              scrollWrap,
-              modal,
-              state,
-              allLessonsBySubject,
-              classSubjectMap,
-              cleanups,
-              runCleanups,
-              resetDraftIdentityIfMetaChanged,
-              reattachLenis,
-              setAbortCtrl: (ctrl) => {
-                abortCtrl = ctrl;
-              },
-              onBackToStep1: openStep1,
-              animDir,
-            });
-
-          await swapLoadingToContent(host, () => {
-            if (lockedFromContext) openStep2(0);
-            else openStep1();
-          });
-        } catch (err) {
-          console.error('[KV_EDITOR] Lỗi mở trình đăng bài:', err);
-          clearEl(host);
-          host.appendChild(renderStateBox('error', translateError(err)));
-        }
-      })();
-    },
+  openShellPage({
+    id: 'composer',
+    dockKey: 'composer',
+    title: initialTitle,
+    showTitle: false,
+    loadLabel: 'Đang chuẩn bị trình đăng bài...',
+    render: renderComposerInShell,
   });
 }

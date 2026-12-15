@@ -7,7 +7,7 @@ const KIND_VI = {
   knowledge: 'Bài kiến thức',
   quiz: 'Bộ đề tự luyện',
   summary: 'Tóm tắt & Công thức',
-  artifact: 'File HTML tương tác',
+  artifact: 'Tệp HTML tương tác',
 };
 
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -142,7 +142,7 @@ async function buildEmailMessage(admin, row, siteUrl) {
       `<p style="margin:0 0 10px;"><strong>${escapeHtml(authorName)}</strong> vừa gửi ${isEdit ? 'bản chỉnh sửa cho' : ''} một <strong>${escapeHtml(kindLabel)}</strong>:</p>`,
       `<p style="margin:0 0 12px;padding:12px 14px;background:#191f2c;border-radius:10px;color:#ffffff;font-weight:600;">${escapeHtml(title)}</p>`,
       hasErrors
-        ? '<p style="margin:0 0 10px;color:#fca5a5;">Lưu ý: bài viết có cảnh báo từ bộ kiểm tra tự động, vui lòng rà soát kỹ trước khi duyệt.</p>'
+        ? '<p style="margin:0 0 10px;color:#fca5a5;">Lưu ý: bài viết có cảnh báo từ bộ kiểm tra tự động, hãy rà soát kỹ trước khi duyệt.</p>'
         : '',
       '<p style="margin:0;">Bạn có thể bấm nút bên dưới để xem nội dung và duyệt hoặc từ chối trực tiếp.</p>',
     ].join('');
@@ -168,6 +168,46 @@ async function buildEmailMessage(admin, row, siteUrl) {
     return { subject, html, text };
   }
 
+  if (row.event === 'class_post_reminder') {
+    const className = String(p.class_name || 'Lớp học');
+    const subjectName = String(p.subject_name || '');
+    const teacherName = String(p.teacher_name || 'Giáo viên');
+    const dueIso = typeof p.due_at === 'string' && p.due_at ? p.due_at : '';
+    const dueLabel = dueIso
+      ? new Date(dueIso).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })
+      : '';
+    const postUrl = p.post_id ? `${siteUrl}/bai/lop-${encodeURIComponent(String(p.post_id))}` : siteUrl;
+    const subject = `[KnowVerse] Nhắc hoàn thành bài tập: ${title}`;
+
+    const bodyHtml = [
+      `<p style="margin:0 0 10px;"><strong>${escapeHtml(teacherName)}</strong> nhắc bạn hoàn thành bài được giao cho <strong>${escapeHtml(className)}</strong>${subjectName ? ` (${escapeHtml(subjectName)})` : ''}:</p>`,
+      `<p style="margin:0 0 12px;padding:12px 14px;background:#191f2c;border-radius:10px;color:#ffffff;font-weight:600;">${escapeHtml(title)}</p>`,
+      dueLabel
+        ? `<p style="margin:0 0 10px;color:#fcd34d;">Hạn nộp: <strong>${escapeHtml(dueLabel)}</strong></p>`
+        : '',
+      '<p style="margin:0;">Mở KnowVerse để xem chi tiết và hoàn thành bài đúng hạn.</p>',
+    ].join('');
+
+    const html = wrapEmailLayout(
+      'Nhắc hoàn thành bài tập',
+      bodyHtml,
+      postUrl,
+      'Mở bài tập',
+      'Bạn có thể tắt thông báo bài lớp qua email trong Cài đặt > Thông báo học tập.'
+    );
+
+    const text = [
+      subject,
+      `Lớp: ${className}${subjectName ? ` - ${subjectName}` : ''}`,
+      dueLabel ? `Hạn nộp: ${dueLabel}` : '',
+      `Mở KnowVerse: ${postUrl}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    return { subject, html, text };
+  }
+
   // review_result
   const approved = Boolean(p.approved);
   const note = typeof p.note === 'string' ? p.note.trim() : '';
@@ -180,7 +220,7 @@ async function buildEmailMessage(admin, row, siteUrl) {
     `<p style="margin:0 0 12px;padding:12px 14px;background:#191f2c;border-radius:10px;color:#ffffff;font-weight:600;">${escapeHtml(title)}</p>`,
     approved
       ? '<p style="margin:0 0 10px;color:#86efac;">Trạng thái: <strong>Đã duyệt và hiển thị</strong>.</p>'
-      : '<p style="margin:0 0 10px;color:#fca5a5;">Trạng thái: <strong>Chưa được duyệt</strong>. Vui lòng mở mục Bài của tôi để chỉnh sửa và gửi lại.</p>',
+      : '<p style="margin:0 0 10px;color:#fca5a5;">Trạng thái: <strong>Chưa được duyệt</strong>. Hãy mở mục Bài của tôi để chỉnh sửa và gửi lại.</p>',
     note
       ? `<p style="margin:0;padding:10px 12px;background:#171c27;border-left:3px solid #64748b;border-radius:6px;">Ghi chú người duyệt: ${escapeHtml(note)}</p>`
       : '',

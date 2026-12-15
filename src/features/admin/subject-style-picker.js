@@ -1,5 +1,5 @@
 // src/features/admin/subject-style-picker.js — Chọn cặp màu môn học (14 preset + tùy chỉnh),
-// gợi ý tên tắt 3D và gọi Gemini 3.1 Flash-Lite (low) tự động sinh icon 2D + vệ tinh 3D cho môn mới.
+// gợi ý tên tắt 3D và gọi /api/convert (mode='subject_visuals', thinkingLevel='minimal') tự động sinh icon 2D + vệ tinh 3D cho môn mới.
 import { translateError } from '../../app/errors.js';
 import { createCustomSelect } from '../../ui/select.js';
 import { h } from '../../ui/dom.js';
@@ -96,10 +96,13 @@ export function suggestShortName(fullName) {
 }
 
 /**
- * Gọi /api/convert (mode='subject_visuals', Gemini 3.1 Flash-Lite low) để tự động chọn
+ * Gọi /api/convert (mode='subject_visuals', thinkingLevel='minimal') để tự động chọn
  * icon thẻ 2D, họa tiết nền 2D và 4 vệ tinh 3D phù hợp với tên môn học.
  */
 export async function generateSubjectVisuals(sb, { name = '', fullName = '' } = {}) {
+  const cleanName = String(name || '').trim();
+  const cleanFullName = String(fullName || '').trim();
+  if (!cleanName && !cleanFullName) return null;
   try {
     const { data: sessData } = await sb.auth.getSession();
     const token = sessData?.session?.access_token;
@@ -113,8 +116,8 @@ export async function generateSubjectVisuals(sb, { name = '', fullName = '' } = 
       },
       body: JSON.stringify({
         mode: 'subject_visuals',
-        name: String(name || '').trim(),
-        fullName: String(fullName || '').trim(),
+        name: cleanName,
+        fullName: cleanFullName,
       }),
     });
     if (!res.ok) return null;
@@ -367,10 +370,8 @@ export function openSubjectStyleModal({ subject, subjects = null, onSaved } = {}
   });
 }
 
-export function renderSubjectHead({ subject, name, fullName = '', isCustom = false, extraBadges = [], meta = '' }) {
+export function renderSubjectHead({ subject, name, fullName = '', extraBadges = [], meta = '' }) {
   const displayFull = String(fullName || subject?.full_name || name || '').trim();
-  const shortName = String(name || subject?.name || '').trim();
-  const showShortChip = Boolean(shortName && displayFull && shortName.toLowerCase() !== displayFull.toLowerCase());
 
   return h('div', { className: 'kv-subject-group-left' },
     h('span', {
@@ -381,8 +382,6 @@ export function renderSubjectHead({ subject, name, fullName = '', isCustom = fal
     h('div', { style: { minWidth: 0, flex: 1 } },
       h('div', { className: 'kv-pill-row', style: { gap: '8px', marginBottom: '3px' } },
         h('strong', { style: { fontSize: '15.5px' } }, displayFull),
-        showShortChip ? h('span', { className: 'kv-chip', title: 'Tên hiển thị trên hành tinh 3D' }, shortName) : null,
-        isCustom ? h('span', { className: 'kv-chip' }, 'Môn riêng') : null,
         ...extraBadges
       ),
       meta ? h('p', { className: 'kv-app-meta', style: { margin: 0 } }, meta) : null

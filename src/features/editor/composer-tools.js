@@ -1,9 +1,14 @@
-// src/features/editor/composer-tools.js — Bộ nút chèn nhanh, phạm vi hiển thị, chia lô thông minh & gọi AI convert (song song 2 lô cho Quét sâu).
+// src/features/editor/composer-tools.js — Bộ nút chèn nhanh, phạm vi hiển thị, chia phần thông minh & gọi AI convert (tuần tự từng phần).
 import { translateError } from '../../app/errors.js';
 import { resolveSchoolPostingAccess } from './contribution-helpers.js';
 import { createEmptyQuestion } from './quiz-builder.js';
 import { chunkText, MAX_TOTAL_CHARS } from '../upload/file-extract.js';
-import { extractTrailingAnswerKey } from '../upload/structure-scanner.js';
+import {
+  extractTrailingAnswerKey,
+  wrapQuestionEnvelope,
+  detectSectionPartHint,
+  extractQuestionAnswerEvidence,
+} from '../upload/structure-scanner.js';
 import { insertAtCursor } from './editor-helpers.js';
 import { h, clearEl } from '../../ui/dom.js';
 
@@ -54,6 +59,83 @@ export function resolveComposerScopeOptions(me, selectedSubject, curScope, has05
   }
 
   return { scopeItems, uniqCls, hasSchool, schoolLabel };
+}
+
+export const TABLE_SNIPPET_TEMPLATE =
+  '\n\n| Cột 1 | Cột 2 | Cột 3 |\n| --- | --- | --- |\n| Ô 1 | Ô 2 | Ô 3 |\n| Ô 4 | Ô 5 | Ô 6 |\n\n';
+
+export function insertTableSnippet(textarea) {
+  insertAtCursor(textarea, TABLE_SNIPPET_TEMPLATE);
+}
+
+const KEY_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+function formatAnswerKeyValueForLookup(val) {
+  if (val == null) return '';
+  if (typeof val === 'string') return val.trim();
+  if (typeof val === 'object') {
+    if (Number.isInteger(val.index)) return KEY_LETTERS[val.index] || '';
+    if (Array.isArray(val.values)) {
+      const joined = val.values.map((v) => (v === true ? 'Đ' : v === false ? 'S' : '?')).join('');
+      return /[ĐS]/.test(joined) ? joined : '';
+    }
+    if (Array.isArray(val.accepted)) {
+      return val.accepted.map((s) => String(s || '').trim()).filter(Boolean).join(' | ');
+    }
+    if (typeof val.raw === 'string') return val.raw.trim();
+    if (typeof val.value === 'string') return val.value.trim();
+  }
+  return '';
+}
+
+function lookupFromKeyObject(keyObj, partHint, qNum, { isExplain = false } = {}) {
+  if (!keyObj) return '';
+  if (typeof keyObj.lookup === 'function') {
+    const hit = keyObj.lookup(partHint, qNum);
+    return typeof hit === 'string' ? hit : formatAnswerKeyValueForLookup(hit);
+  }
+  const map = isExplain
+    ? keyObj.explains instanceof Map
+      ? keyObj.explains
+      : keyObj instanceof Map
+        ? keyObj
+        : null
+    : keyObj.answers instanceof Map
+      ? keyObj.answers
+      : keyObj instanceof Map
+        ? keyObj
+        : null;
+  if (!map || map.size === 0) return '';
+
+  const num = Number(qNum);
+  const candidates = [];
+  if (partHint && Number.isFinite(num)) {
+    candidates.push(`${partHint}:${num}`, `${partHint}_${num}`, `${partHint}-${num}`);
+  }
+  if (Number.isFinite(num)) {
+    candidates.push(`all:${num}`, `global:${num}`, `any:${num}`, String(num), num);
+  }
+  for (const k of candidates) {
+    if (map.has(k)) {
+      const found = map.get(k);
+      const formatted = isExplain ? String(found || '').trim() : formatAnswerKeyValueForLookup(found);
+      if (formatted) return formatted;
+    }
+  }
+  return '';
+}
+
+function mergeExternalKeyLookups(primary, secondary, opts = {}) {
+  if (!primary && !secondary) return null;
+  if (!primary && typeof secondary?.lookup === 'function') return secondary;
+  if (!secondary && typeof primary?.lookup === 'function') return primary;
+  return {
+    lookup(partHint, qNum) {
+      const first = lookupFromKeyObject(primary, partHint, qNum, opts);
+      if (first) return first;
+      return lookupFromKeyObject(secondary, partHint, qNum, opts);
+    },
+  };
 }
 
 export function renderComposerTools(toolsBox, {
@@ -112,7 +194,8 @@ export function renderComposerTools(toolsBox, {
       h('button', { type: 'button', className: 'kv-up-tool-btn', onClick: () => appendQuestion('short') }, '+ Thêm câu trả lời ngắn'),
       h('button', { type: 'button', className: 'kv-up-tool-btn', onClick: () => insertAtCursor(rawTextarea, '\n\n## Phần mới: ') }, '+ Thêm phần'),
       h('button', { type: 'button', className: 'kv-up-tool-btn', onClick: () => insertAtCursor(rawTextarea, '\nE. Phương án thêm\nĐáp án: ') }, '+ Thêm đáp án'),
-      h('button', { type: 'button', className: 'kv-up-tool-btn', onClick: () => insertAtCursor(rawTextarea, '\nGiải thích: ') }, '+ Thêm giải thích')
+      h('button', { type: 'button', className: 'kv-up-tool-btn', onClick: () => insertAtCursor(rawTextarea, '\nGiải thích: ') }, '+ Thêm giải thích'),
+      h('button', { type: 'button', className: 'kv-up-tool-btn', onClick: () => insertTableSnippet(rawTextarea) }, '+ Bảng')
     );
     return;
   }
@@ -125,6 +208,7 @@ export function renderComposerTools(toolsBox, {
     h('button', { type: 'button', className: 'kv-up-tool-btn', onClick: () => insertAtCursor(rawTextarea, '**', '**', 'chữ nhấn mạnh') }, '+ In đậm'),
     h('button', { type: 'button', className: 'kv-up-tool-btn', onClick: () => insertAtCursor(rawTextarea, '$', '$', '\\frac{a}{b}') }, '+ Công thức $...$'),
     h('button', { type: 'button', className: 'kv-up-tool-btn', onClick: () => insertAtCursor(rawTextarea, '\n$$\n', '\n$$\n', 'E = mc^2') }, '+ Khối công thức $$'),
+    h('button', { type: 'button', className: 'kv-up-tool-btn', onClick: () => insertTableSnippet(rawTextarea) }, '+ Bảng'),
     h('button', { type: 'button', className: 'kv-up-tool-btn', onClick: () => insertAtCursor(rawTextarea, '\n> ', '\n', 'Ghi chú cần nhớ') }, '+ Khung ghi nhớ'),
     h('button', { type: 'button', className: 'kv-up-tool-btn', onClick: () => imgInput.click() }, '+ Chèn ảnh minh họa')
   );
@@ -185,27 +269,46 @@ function isQuizSectionHeadingLine(line) {
   return /^(?:#{1,4}\s*)?(?:phần|part)\s+[IVX0-9]+\b/i.test(t);
 }
 
+function extractUnitQuestionNum(firstLine) {
+  const t = String(firstLine || '').trim();
+  const m =
+    t.match(/^(?:\*\*|__|#{1,4}\s*)?(?:\[)?(?:câu|bài|question)\s*(\d+)/i) ||
+    t.match(/^(?:\*\*|__)?(\d{1,3})\s*[.)]\s+\S/);
+  return m ? Number(m[1]) : null;
+}
+
 /**
- * Chia đề thi thành các lô theo đúng ranh giới câu hỏi (tuyệt đối không cắt ngang giữa 1 câu)
+ * Chia đề thi thành các phần theo đúng ranh giới câu hỏi (tuyệt đối không cắt ngang giữa 1 câu)
  * và tách riêng khối bảng đáp án + lời giải chi tiết ở cuối đề để ghép lại chính xác.
  */
 export function chunkQuizByQuestions(rawText, { mode = 'scan', maxChars = null, maxQuestions = null } = {}) {
   const clean = String(rawText || '').replace(/\r\n?/g, '\n').trim();
-  if (!clean) return { chunks: [], externalAnswerKey: null, externalExplainKey: null };
+  if (!clean) {
+    return {
+      chunks: [],
+      externalAnswerKey: null,
+      externalExplainKey: null,
+      hasExplicitKeyHeading: false,
+      sourceUnitsByKey: new Map(),
+    };
+  }
 
   const allLines = clean.split('\n');
-  const { contentLines, answerKey, explainKey } = extractTrailingAnswerKey(allLines);
+  const { contentLines, answerKey, explainKey, hasExplicitKeyHeading = false } = extractTrailingAnswerKey(allLines);
   const effectiveLines = contentLines.length ? contentLines : allLines;
 
-  // Nhóm từng đơn vị câu hỏi (giữ kèm dòng tiêu đề PHẦN hiện hành khi sang lô mới; bỏ qua tiêu đề đầu đề trước Câu 1)
+  // Nhóm từng đơn vị câu hỏi (giữ kèm dòng tiêu đề PHẦN hiện hành khi sang phần mới; bỏ qua tiêu đề đầu đề trước Câu 1)
   const units = [];
   let activePartHeader = '';
+  let activePartHint = null;
   let curUnitLines = [];
   let sawQuestionStart = false;
 
   const flushUnit = () => {
     if (curUnitLines.length) {
-      units.push({ partHeader: activePartHeader, text: curUnitLines.join('\n').trim() });
+      const text = curUnitLines.join('\n').trim();
+      const qNum = extractUnitQuestionNum(curUnitLines[0]);
+      units.push({ partHeader: activePartHeader, partHint: activePartHint, qNum, text });
       curUnitLines = [];
     }
   };
@@ -214,6 +317,7 @@ export function chunkQuizByQuestions(rawText, { mode = 'scan', maxChars = null, 
     if (isQuizSectionHeadingLine(ln) && !isQuizQuestionStartLine(ln)) {
       flushUnit();
       activePartHeader = ln.trim();
+      activePartHint = detectSectionPartHint(activePartHeader);
       continue;
     }
     if (isQuizQuestionStartLine(ln)) {
@@ -231,15 +335,32 @@ export function chunkQuizByQuestions(rawText, { mode = 'scan', maxChars = null, 
   const limChars = maxChars || (mode === 'scan' ? 14000 : 3200);
   const limQuestions = maxQuestions || (mode === 'scan' ? 50 : 8);
   const limParts = mode === 'scan' ? 6 : 24;
+  const sourceUnitsByKey = new Map();
 
   // Nếu không nhận diện được câu đánh số (vd văn bản chưa đánh số) -> fallback chunkText thông minh
-  if (units.length <= 1) {
+  if (units.length === 0) {
     const joined = effectiveLines.join('\n').trim();
-    const textToChunk = mode === 'scan' ? joined : joined;
+    const paraBlocks = joined
+      .split(/\n{2,}/)
+      .map((b) => b.trim())
+      .filter(Boolean);
+    paraBlocks.forEach((b, idx) => {
+      const key = `src_${idx + 1}`;
+      sourceUnitsByKey.set(key, {
+        key,
+        idx: idx + 1,
+        qNum: extractUnitQuestionNum(b.split('\n')[0]) || idx + 1,
+        partHint: null,
+        rawText: b,
+        evidence: extractQuestionAnswerEvidence(b),
+      });
+    });
     return {
-      chunks: chunkText(textToChunk, limChars, limParts),
+      chunks: chunkText(joined, limChars, limParts),
       externalAnswerKey: answerKey,
       externalExplainKey: explainKey,
+      hasExplicitKeyHeading,
+      sourceUnitsByKey,
     };
   }
 
@@ -258,8 +379,20 @@ export function chunkQuizByQuestions(rawText, { mode = 'scan', maxChars = null, 
     curPartHeaderInChunk = '';
   };
 
+  let globalUnitIdx = 0;
   for (const u of units) {
-    const measuredLen = mode === 'scan' ? buildSkeletonTextForScan(u.text).length : u.text.length;
+    globalUnitIdx += 1;
+    const unitKey = `src_${globalUnitIdx}`;
+    sourceUnitsByKey.set(unitKey, {
+      key: unitKey,
+      idx: globalUnitIdx,
+      qNum: u.qNum,
+      partHint: u.partHint,
+      rawText: u.text,
+      evidence: extractQuestionAnswerEvidence(u.text, { partHint: u.partHint }),
+    });
+    const unitPayload = mode === 'format' ? wrapQuestionEnvelope(u.text, { idx: globalUnitIdx, key: unitKey }) : u.text;
+    const measuredLen = mode === 'scan' ? buildSkeletonTextForScan(u.text).length : unitPayload.length;
     const needsPartHeader = Boolean(u.partHeader && u.partHeader !== curPartHeaderInChunk);
     const addLen = measuredLen + (needsPartHeader ? u.partHeader.length + 2 : 0) + 2;
 
@@ -271,7 +404,7 @@ export function chunkQuizByQuestions(rawText, { mode = 'scan', maxChars = null, 
       curChars += u.partHeader.length + 2;
       curPartHeaderInChunk = u.partHeader;
     }
-    curParts.push(u.text);
+    curParts.push(unitPayload);
     curChars += measuredLen + 2;
     curQCount += 1;
   }
@@ -281,6 +414,8 @@ export function chunkQuizByQuestions(rawText, { mode = 'scan', maxChars = null, 
     chunks: chunks.slice(0, limParts),
     externalAnswerKey: answerKey,
     externalExplainKey: explainKey,
+    hasExplicitKeyHeading,
+    sourceUnitsByKey,
   };
 }
 
@@ -292,12 +427,16 @@ export async function runAiConvertChunks({
   selectedSubject,
   lessonTitle,
   aiMode = 'scan',
+  externalAnswerKey: presetAnswerKey = null,
+  externalExplainKey: presetExplainKey = null,
   abortCtrl,
   onProgress,
   onQuota,
 }) {
   const hasCustom = Array.isArray(customChunks) && customChunks.length > 0;
   const raw = String(rawText || '').trim();
+  const initialAnswerKey = mergeExternalKeyLookups(presetAnswerKey, null, { isExplain: false });
+  const initialExplainKey = mergeExternalKeyLookups(presetExplainKey, null, { isExplain: true });
   if ((!hasCustom && !raw) || selectedKind === 'artifact') {
     return {
       okEntries: [],
@@ -307,8 +446,10 @@ export async function runAiConvertChunks({
       missingAuth: false,
       truncatedChars: 0,
       aborted: false,
-      externalAnswerKey: null,
-      externalExplainKey: null,
+      externalAnswerKey: initialAnswerKey,
+      externalExplainKey: initialExplainKey,
+      hasExplicitKeyHeading: Boolean(presetAnswerKey),
+      sourceUnitsByKey: new Map(),
     };
   }
 
@@ -317,16 +458,20 @@ export async function runAiConvertChunks({
   const trimmed = truncatedChars > 0 ? raw.slice(0, MAX_TOTAL_CHARS) : raw;
 
   let chunks = [];
-  let externalAnswerKey = null;
-  let externalExplainKey = null;
+  let externalAnswerKey = initialAnswerKey;
+  let externalExplainKey = initialExplainKey;
+  let hasExplicitKeyHeading = Boolean(presetAnswerKey);
+  let sourceUnitsByKey = new Map();
 
   if (hasCustom) {
     chunks = customChunks;
   } else if (selectedKind === 'quiz') {
     const split = chunkQuizByQuestions(trimmed, { mode });
     chunks = split.chunks;
-    externalAnswerKey = split.externalAnswerKey;
-    externalExplainKey = split.externalExplainKey;
+    externalAnswerKey = mergeExternalKeyLookups(presetAnswerKey, split.externalAnswerKey, { isExplain: false });
+    externalExplainKey = mergeExternalKeyLookups(presetExplainKey, split.externalExplainKey, { isExplain: true });
+    hasExplicitKeyHeading = Boolean(split.hasExplicitKeyHeading || presetAnswerKey);
+    sourceUnitsByKey = split.sourceUnitsByKey || new Map();
   } else {
     const maxChunk = mode === 'scan' ? 12000 : 4500;
     const maxParts = mode === 'scan' ? 5 : 12;
@@ -344,11 +489,18 @@ export async function runAiConvertChunks({
       aborted: false,
       externalAnswerKey,
       externalExplainKey,
+      hasExplicitKeyHeading,
+      sourceUnitsByKey,
     };
   }
 
-  const { data: sessData } = await sb.auth.getSession();
-  const token = sessData?.session?.access_token;
+  let token = '';
+  try {
+    const { data: sessData } = await sb.auth.getSession();
+    token = sessData?.session?.access_token || '';
+  } catch (err) {
+    console.warn('[KV_AI] Không đọc được phiên đăng nhập:', err?.message || err);
+  }
   if (!token) {
     return {
       okEntries: [],
@@ -360,6 +512,8 @@ export async function runAiConvertChunks({
       aborted: false,
       externalAnswerKey,
       externalExplainKey,
+      hasExplicitKeyHeading,
+      sourceUnitsByKey,
     };
   }
 
@@ -368,19 +522,40 @@ export async function runAiConvertChunks({
   let aborted = false;
   let consecutiveFailures = 0;
 
+  const sleepWithAbort = (ms) =>
+    new Promise((resolve) => {
+      if (abortCtrl.signal.aborted) {
+        resolve();
+        return;
+      }
+      const onAbort = () => {
+        clearTimeout(tid);
+        resolve();
+      };
+      const tid = setTimeout(() => {
+        abortCtrl.signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      abortCtrl.signal.addEventListener('abort', onAbort, { once: true });
+    });
+
   for (let i = 0; i < chunks.length; i += 1) {
     if (abortCtrl.signal.aborted) {
       aborted = true;
       break;
     }
     if (i > 0) {
-      await new Promise((r) => setTimeout(r, 250));
+      await sleepWithAbort(250);
       if (abortCtrl.signal.aborted) {
         aborted = true;
         break;
       }
     }
-    onProgress?.(i + 1, chunks.length, Math.round(((i + 0.35) / chunks.length) * 100));
+    onProgress?.(i + 1, chunks.length, Math.round(((i + 0.35) / chunks.length) * 100), {
+      index: i,
+      total: chunks.length,
+      status: 'active',
+    });
 
     const chunkStr = chunks[i];
     const payloadText = mode === 'scan' ? buildSkeletonTextForScan(chunkStr) : chunkStr;
@@ -389,10 +564,10 @@ export async function runAiConvertChunks({
     let lastCode = 'ai_failed';
     let lastErr = null;
 
-    // Tự thử lại tối đa 1 lần cho lỗi quá tải/timeout tạm thời (503/504) để không đánh rơi 1 lô giữa chừng
+    // Tự thử lại tối đa 1 lần cho lỗi quá tải/timeout tạm thời (503/504) để không đánh rơi 1 phần giữa chừng
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (attempt > 0) {
-        await new Promise((r) => setTimeout(r, 1200));
+        await sleepWithAbort(1200);
         if (abortCtrl.signal.aborted) {
           aborted = true;
           hardStop = true;
@@ -470,18 +645,35 @@ export async function runAiConvertChunks({
           hardStop = true;
           break;
         }
-        lastErr = err;
+        if (/failed to fetch|networkerror|load failed/i.test(String(err?.message || ''))) {
+          console.warn(`[KV_AI] Lỗi kết nối /api/convert (phần ${i + 1}/${chunks.length}, lần ${attempt + 1}):`, err?.message || err);
+          lastCode = 'ai_network_error';
+          lastErr = new Error('ai_network_error');
+        } else {
+          lastErr = err;
+        }
         if (attempt === 0) continue;
       }
     }
 
     if (!chunkOk && !aborted) {
+      onProgress?.(i + 1, chunks.length, Math.round(((i + 1) / chunks.length) * 100), {
+        index: i,
+        total: chunks.length,
+        status: 'error',
+      });
       failed.push(translateError(lastErr || new Error(lastCode)));
       consecutiveFailures += 1;
       if (hardStop || consecutiveFailures >= 2) break;
     }
     if (hardStop || aborted) break;
-    onProgress?.(i + 1, chunks.length, Math.round(((i + 1) / chunks.length) * 100));
+    if (chunkOk) {
+      onProgress?.(i + 1, chunks.length, Math.round(((i + 1) / chunks.length) * 100), {
+        index: i,
+        total: chunks.length,
+        status: 'done',
+      });
+    }
   }
 
   const okEntries = entries.filter(Boolean);
@@ -496,5 +688,7 @@ export async function runAiConvertChunks({
     aborted,
     externalAnswerKey,
     externalExplainKey,
+    hasExplicitKeyHeading,
+    sourceUnitsByKey,
   };
 }

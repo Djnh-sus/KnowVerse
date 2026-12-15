@@ -56,7 +56,7 @@ export function validateContributionDraft({ kind, title, body, questions = [] })
       items.push({
         severity: 'error',
         code: 'artifact_too_large',
-        message: 'File HTML vượt quá giới hạn 200.000 ký tự.',
+        message: 'Tệp HTML vượt quá giới hạn 200.000 ký tự.',
       });
     }
   } else if (kind === 'quiz') {

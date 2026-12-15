@@ -2,6 +2,7 @@
 import { isMissingSchemaError } from '../../app/capabilities.js';
 import { refreshSession } from '../../app/session.js';
 import { translateError } from '../../app/errors.js';
+import { triggerPushOutbox } from '../../app/push-client.js';
 import { openPublicProfileCard } from '../content/reader-view.js';
 import { createUserPicker } from '../../ui/user-picker.js';
 import { createMiniAvatar } from '../../ui/list-rows.js';
@@ -98,6 +99,7 @@ function buildSchoolJoinRequestsCard(sb, reqs, onReload) {
         const { error } = await sb.rpc('school_handle_join_request', { p_request: rq.id, p_approve: approve });
         if (error) showToast(translateError(error));
         else {
+          triggerPushOutbox();
           showToast(approve ? 'Đã duyệt thành viên vào trường.' : 'Đã từ chối yêu cầu.');
           onReload();
         }

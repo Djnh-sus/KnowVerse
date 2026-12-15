@@ -1,6 +1,11 @@
 // src/features/upload/file-extract.js — Trích văn bản từ .md / .txt / .html / .docx / .json & chia đoạn ≤ 12.000 ký tự.
+// Bảo toàn định dạng **đậm**, *nghiêng*, ++gạch chân++, ~sub~, ^sup^ và bảng GFM (giữ nguyên ô trống) trên cả .docx lẫn .html.
 import { detectAndParseJsonInput } from './structure-scanner.js';
-import { extractQuizTextFromDocx } from './docx-clues.js';
+import {
+  extractQuizFromDocxWithMeta,
+  extractDocumentFromDocxWithMeta,
+} from './docx-clues.js';
+import { isAnswerKeyHeadingLine } from './answer-key-parser.js';
 
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 export const MAX_TOTAL_CHARS = 60000;
@@ -44,7 +49,7 @@ function inspectHtmlOptionClue(el, plainLine) {
       const t = (node.textContent || '').replace(/\s+/g, ' ').trim();
       if (!t) continue;
       if (checkFull) {
-        if (t.length >= text.length * 0.75) return true;
+        if (t.length >= text.length * 0.85) return true;
       } else if (labelRe.test(t) || t === labelToken || t === text) {
         return true;
       }
@@ -65,14 +70,29 @@ function inspectHtmlOptionClue(el, plainLine) {
     }
   }
 
+  const underlineLabel = hasMatchInNodes('u', false);
+  const underlineFull = hasMatchInNodes('u', true);
+
   return {
     label: labelToken,
     highlight: hasMatchInNodes('mark'),
     color,
-    underline: hasMatchInNodes('u'),
+    underline: underlineLabel || underlineFull,
+    underlineFull,
     boldLabel: hasMatchInNodes('strong, b'),
     boldFull: hasMatchInNodes('strong, b', true),
   };
+}
+
+function stripUnderlineFromHtmlOptionLine(line, fullBody = false) {
+  let s = String(line || '');
+  // Gỡ ++ trên nhãn phương án: ++B.++ -> B.
+  s = s.replace(/^(\*?\s*)\+\+([A-F][.)])\+\+/, '$1$2');
+  s = s.replace(/^(\*?\s*)\+\+([A-F][.)]\s*[\s\S]+)\+\+$/, fullBody ? '$1$2' : '$1$2');
+  if (fullBody) {
+    s = s.replace(/^(\*?\s*[A-F][.)]\s+)\+\+([\s\S]+)\+\+$/, '$1$2');
+  }
+  return s;
 }
 
 function resolveHtmlOptionClues(entries) {
@@ -81,18 +101,24 @@ function resolveHtmlOptionClues(entries) {
 
   const flush = () => {
     if (!group.length) return;
+    let matchedTier = null;
     if (group.length >= 2 && !group.some((o) => /^\*\s*[A-F][.)]/.test(o.line))) {
-      const tiers = ['highlight', 'color', 'underline', 'boldLabel', 'boldFull'];
+      const tiers = ['highlight', 'color', 'underline'];
       for (const tier of tiers) {
         const hits = group.filter((o) => o.clue?.[tier] === true);
         if (hits.length === 1) {
           hits[0].marked = true;
+          matchedTier = tier;
           break;
         }
       }
     }
     for (const o of group) {
-      out.push(o.marked && !o.line.startsWith('*') ? `*${o.line}` : o.line);
+      let line = o.line;
+      if (o.marked && matchedTier === 'underline') {
+        line = stripUnderlineFromHtmlOptionLine(line, Boolean(o.clue?.underlineFull));
+      }
+      out.push(o.marked && !line.startsWith('*') ? `*${line}` : line);
     }
     group = [];
   };
@@ -108,6 +134,132 @@ function resolveHtmlOptionClues(entries) {
   }
   flush();
   return out;
+}
+
+function wrapMarkHoistingSpaces(innerText, openMark, closeMark = openMark) {
+  const s = String(innerText || '');
+  const m = s.match(/^(\s*)([\s\S]*?)(\s*)$/);
+  const lead = m ? m[1] : '';
+  const core = m ? m[2] : s;
+  const trail = m ? m[3] : '';
+  if (!core) return s;
+  return `${lead}${openMark}${core}${closeMark}${trail}`;
+}
+
+function serializeHtmlInlineNode(node) {
+  if (!node) return '';
+  if (node.nodeType === 3) return node.textContent || '';
+  if (node.nodeType !== 1) return '';
+  const tag = node.tagName;
+  if (tag === 'BR') return '\n';
+
+  let inner = '';
+  for (const ch of node.childNodes) {
+    inner += serializeHtmlInlineNode(ch);
+  }
+  if (!inner) return '';
+
+  if (tag === 'STRONG' || tag === 'B') return wrapMarkHoistingSpaces(inner, '**');
+  if (tag === 'EM' || tag === 'I') return wrapMarkHoistingSpaces(inner, '*');
+  if (tag === 'U') return wrapMarkHoistingSpaces(inner, '++');
+  if (tag === 'CODE') return wrapMarkHoistingSpaces(inner, '`');
+  if (tag === 'SUB') {
+    const t = inner.trim();
+    return t && !/\s/.test(t) && t.length <= 24 ? wrapMarkHoistingSpaces(inner, '~') : inner;
+  }
+  if (tag === 'SUP') {
+    const t = inner.trim();
+    return t && !/\s/.test(t) && t.length <= 24 ? wrapMarkHoistingSpaces(inner, '^') : inner;
+  }
+  return inner;
+}
+
+function escapePipeForCell(text) {
+  return String(text || '').replace(/\|/g, '\\|');
+}
+
+function emitHtmlTable(tableEl, blockEntries, { preserveAnswerClues, afterAnswerKeyHeading }) {
+  const trs = [...tableEl.querySelectorAll(':scope > tr, :scope > thead > tr, :scope > tbody > tr, :scope > tfoot > tr')];
+  if (!trs.length) return;
+
+  // Kiểm tra bảng lưới phương án (1x4, 2x2...) khi đang đọc đề
+  if (preserveAnswerClues && !afterAnswerKeyHeading) {
+    let optCells = 0;
+    let nonEmpty = 0;
+    const cellNodes = [];
+    for (const tr of trs) {
+      for (const cell of tr.children) {
+        if (cell.tagName !== 'TD' && cell.tagName !== 'TH') continue;
+        const plain = (cell.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!plain) continue;
+        nonEmpty += 1;
+        cellNodes.push(cell);
+        if (/^(?:\*?\s*[A-F][.)]|(?:\([a-d]\)|[a-d][.):]))\s+/i.test(plain)) optCells += 1;
+      }
+    }
+    if (nonEmpty >= 2 && optCells >= 2 && optCells / nonEmpty >= 0.5) {
+      for (const cell of cellNodes) {
+        const plain = (cell.textContent || '').replace(/\s+/g, ' ').trim();
+        const md = serializeHtmlInlineNode(cell).replace(/[ \t]+/g, ' ').trim();
+        if (md) {
+          blockEntries.push({ line: md, clue: inspectHtmlOptionClue(cell, plain) });
+        }
+      }
+      return;
+    }
+  }
+
+  // Xây dựng ma trận ô bảo toàn tuyệt đối ô trống & colspan
+  const expandedRows = [];
+  let maxCols = 0;
+  for (const tr of trs) {
+    const rowCells = [];
+    for (const cell of tr.children) {
+      if (cell.tagName !== 'TD' && cell.tagName !== 'TH') continue;
+      const cs = Math.max(1, Math.min(20, Number(cell.getAttribute('colspan')) || 1));
+      const md = serializeHtmlInlineNode(cell)
+        .replace(/\u00a0/g, ' ')
+        .replace(/\s*\n+\s*/g, '<br>')
+        .replace(/[ \t]+/g, ' ')
+        .trim();
+      rowCells.push(afterAnswerKeyHeading ? md.replace(/<br>/g, ' ') : escapePipeForCell(md));
+      for (let k = 1; k < cs; k += 1) rowCells.push('');
+    }
+    if (rowCells.some(Boolean)) {
+      maxCols = Math.max(maxCols, rowCells.length);
+      expandedRows.push(rowCells);
+    }
+  }
+
+  if (!expandedRows.length) return;
+  if (maxCols <= 1) {
+    for (const r of expandedRows) {
+      if (r[0]) blockEntries.push({ line: r[0], clue: null });
+    }
+    return;
+  }
+
+  const colCount = Math.min(20, maxCols);
+  const pad = (r) => {
+    const out = r.slice(0, colCount);
+    while (out.length < colCount) out.push('');
+    return out;
+  };
+
+  if (afterAnswerKeyHeading) {
+    for (const r of expandedRows) {
+      blockEntries.push({ line: `| ${pad(r).join(' | ')} |`, clue: null });
+    }
+    return;
+  }
+
+  // Bảng dữ liệu thật -> GFM pipe table hợp lệ
+  const header = pad(expandedRows[0]);
+  blockEntries.push({ line: `| ${header.join(' | ')} |`, clue: null });
+  blockEntries.push({ line: `| ${header.map(() => '---').join(' | ')} |`, clue: null });
+  for (let i = 1; i < expandedRows.length; i += 1) {
+    blockEntries.push({ line: `| ${pad(expandedRows[i]).join(' | ')} |`, clue: null });
+  }
 }
 
 export function extractTextFromHtml(htmlString, { preserveAnswerClues = false } = {}) {
@@ -126,47 +278,68 @@ export function extractTextFromHtml(htmlString, { preserveAnswerClues = false } 
     'H5',
     'H6',
     'LI',
-    'TR',
     'BLOCKQUOTE',
     'PRE',
     'SECTION',
     'ARTICLE',
   ]);
+  let afterAnswerKeyHeading = false;
+  let sawQuestion = false;
 
   function walk(node, buf) {
     if (!node) return;
-    if (node.nodeType === Node.TEXT_NODE) {
+    if (node.nodeType === 3) {
       buf.push(node.textContent || '');
       return;
     }
-    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    if (node.nodeType !== 1) return;
     const tag = node.tagName;
     if (tag === 'BR') {
       buf.push('\n');
       return;
     }
+    if (tag === 'TABLE') {
+      emitHtmlTable(node, blockEntries, { preserveAnswerClues, afterAnswerKeyHeading });
+      return;
+    }
     if (tag === 'TR') {
-      const cells = [...node.children].map((c) => c.textContent.replace(/\s+/g, ' ').trim());
-      const line = cells.filter(Boolean).join(' | ');
-      if (line) blockEntries.push({ line, clue: null });
+      const cells = [...node.children].map((c) =>
+        serializeHtmlInlineNode(c).replace(/\s+/g, ' ').trim()
+      );
+      if (cells.some(Boolean)) {
+        blockEntries.push({ line: `| ${cells.join(' | ')} |`, clue: null });
+      }
       return;
     }
     if (blockTags.has(tag)) {
-      const inner = [];
-      for (const ch of node.childNodes) walk(ch, inner);
-      let line = inner.join('').replace(/[ \t]+/g, ' ').trim();
+      // Nếu container chứa block con (vd DIV bọc nhiều P/TABLE), duyệt đệ quy xuống con để không làm phẳng bảng
+      const hasNestedBlock = [...node.children].some((c) => blockTags.has(c.tagName) || c.tagName === 'TABLE' || c.tagName === 'UL' || c.tagName === 'OL');
+      if (hasNestedBlock) {
+        for (const ch of node.childNodes) walk(ch, buf);
+        return;
+      }
+
+      const plainText = (node.textContent || '').replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').trim();
+      let line = serializeHtmlInlineNode(node).replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').trim();
       if (!line) return;
+
+      if (sawQuestion && isAnswerKeyHeadingLine(plainText)) afterAnswerKeyHeading = true;
+      if (/^(?:câu|bài|question)\s*\d+/i.test(plainText)) sawQuestion = true;
 
       let clue = null;
       if (tag === 'H1' || tag === 'H2') {
-        if (!/^#{1,3}\s+/.test(line)) line = `## ${line}`;
+        if (!/^#{1,3}\s+/.test(line)) line = `## ${line.replace(/^\*\*|\*\*$/g, '')}`;
       } else if (tag === 'H3' || tag === 'H4') {
-        if (!/^#{1,3}\s+/.test(line)) line = `### ${line}`;
-      } else if (preserveAnswerClues) {
-        clue = inspectHtmlOptionClue(node, line);
+        if (!/^#{1,3}\s+/.test(line)) line = `### ${line.replace(/^\*\*|\*\*$/g, '')}`;
+      } else if (preserveAnswerClues && !afterAnswerKeyHeading) {
+        clue = inspectHtmlOptionClue(node, plainText);
       }
 
       blockEntries.push({ line, clue });
+      return;
+    }
+    if (tag === 'STRONG' || tag === 'B' || tag === 'EM' || tag === 'I' || tag === 'U' || tag === 'SUB' || tag === 'SUP' || tag === 'CODE') {
+      buf.push(serializeHtmlInlineNode(node));
       return;
     }
     for (const ch of node.childNodes) walk(ch, buf);
@@ -198,7 +371,7 @@ export async function extractFromFile(file, selectedKind) {
     }
     const html = await file.text();
     if (html.length > 200000) {
-      throw new Error('File HTML quá lớn (tối đa 200.000 ký tự).');
+      throw new Error('Tệp HTML quá lớn (tối đa 200.000 ký tự).');
     }
     return { mode: 'artifact', html, title: baseTitle };
   }
@@ -232,7 +405,6 @@ export async function extractFromFile(file, selectedKind) {
 
   if (ext === 'md' || ext === 'txt') {
     const text = (await file.text()).trim();
-    // Nếu người dùng lưu JSON trong file .txt/.md cũng tự nhận diện luôn
     const jsonHit = detectAndParseJsonInput(text, selectedKind);
     if (jsonHit.matched) {
       if (jsonHit.mode === 'direct_doc') {
@@ -256,7 +428,7 @@ export async function extractFromFile(file, selectedKind) {
     const html = await file.text();
     if (selectedKind === 'summary') {
       if (html.length > 200000) {
-        throw new Error('File HTML quá lớn (tối đa 200.000 ký tự).');
+        throw new Error('Tệp HTML quá lớn (tối đa 200.000 ký tự).');
       }
       return { mode: 'artifact', html, title: baseTitle };
     }
@@ -268,9 +440,27 @@ export async function extractFromFile(file, selectedKind) {
   if (ext === 'docx') {
     const arrayBuffer = await file.arrayBuffer();
     if (selectedKind === 'quiz') {
-      const xmlText = await extractQuizTextFromDocx(arrayBuffer);
-      if (xmlText && xmlText.trim()) {
-        return { mode: 'text', text: xmlText, title: baseTitle };
+      const xmlRes = await extractQuizFromDocxWithMeta(arrayBuffer);
+      if (xmlRes?.text && xmlRes.text.trim()) {
+        return {
+          mode: 'text',
+          text: xmlRes.text,
+          title: baseTitle,
+          tables: xmlRes.tables || [],
+          mathtypeWarnings: xmlRes.diagnostics?.mathtypeWarnings || [],
+          diagnostics: xmlRes.diagnostics || {},
+        };
+      }
+    } else {
+      const docRes = await extractDocumentFromDocxWithMeta(arrayBuffer);
+      if (docRes?.text && docRes.text.trim()) {
+        return {
+          mode: 'text',
+          text: docRes.text,
+          title: baseTitle,
+          mathtypeWarnings: docRes.diagnostics?.mathtypeWarnings || [],
+          diagnostics: docRes.diagnostics || {},
+        };
       }
     }
     const mammothMod = await import('mammoth');

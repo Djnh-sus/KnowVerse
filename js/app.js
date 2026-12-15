@@ -122,6 +122,17 @@
     getCurrentUser: () => window.KnowVersePortal?.currentUser || (state.user ? { name: state.user, role: 'user' } : null),
     onOpenChange(isOpen) {
       document.body.classList.toggle('detail-open', isOpen);
+      if (isOpen) {
+        window.KV_NAV_STACK?.push?.({
+          id: 'kv-3d-detail',
+          priority: 8,
+          trackHistory: true,
+          isOpen: () => Boolean(detailModal.isOpen),
+          onBack: () => detailModal.close(),
+        });
+      } else {
+        window.KV_NAV_STACK?.remove?.('kv-3d-detail');
+      }
       if (state.subject) {
         showBackButton(!isOpen);
       }
@@ -293,6 +304,7 @@
     state.subject = name || null;
 
     if (!name) {
+      window.KV_NAV_STACK?.remove?.('kv-3d-subject');
       detailModal.close(true);
       document.body.classList.remove('in-subject');
       showBackButton(false);
@@ -302,6 +314,13 @@
 
     subjectFinder?.close(true);
     document.body.classList.add('in-subject');
+    window.KV_NAV_STACK?.push?.({
+      id: 'kv-3d-subject',
+      priority: 5,
+      trackHistory: true,
+      isOpen: () => Boolean(state.subject),
+      onBack: () => backToAll(),
+    });
     showBackButton(!detailModal.isOpen);
   }
 
@@ -439,7 +458,14 @@
   }
 
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (
+      window.KV_NAV_STACK?.hasActive?.() ||
+      document.body.classList.contains('kv-shell-open') ||
+      document.body.classList.contains('kv-modal-open')
+    ) {
+      return;
+    }
     if (subjectFinder?.isOpen) subjectFinder.close();
     else if (detailModal.isOpen) detailModal.close();
     else if (gradeCore.isOpen) gradeCore.close();

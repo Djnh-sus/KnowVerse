@@ -26,7 +26,7 @@ const KIND_VI = {
   artifact: 'HTML tương tác',
 };
 
-export function renderReportsPanel(container, { schoolId = null, classId = null } = {}) {
+export function renderReportsPanel(container, { schoolId = null, classId = null, initialData = null } = {}) {
   const sb = window.KV_SB;
   const me = getMe();
   clearEl(container);
@@ -128,241 +128,240 @@ export function renderReportsPanel(container, { schoolId = null, classId = null 
     if (error) throw error;
   }
 
+  function renderLoadedRows({ rows, usedRpc, needsMigration }) {
+    clearEl(listHost);
+    if (needsMigration) {
+      listHost.appendChild(
+        renderStateBox('empty', 'Tính năng xem báo lỗi theo trường và lớp chưa bật trên máy chủ.')
+      );
+      return;
+    }
+
+    if (!rows.length) {
+      listHost.appendChild(renderStateBox('empty', 'Không có báo lỗi nào ở trạng thái này.'));
+      return;
+    }
+
+    rows.forEach((r) => {
+      const reportId = r.report_id || r.id;
+
+      const openStatusDialog = ({ title, confirmText, status, hideQuestion = false, danger = false }) => {
+        openConfirmDialog({
+          title,
+          message: r.reason ? `Lý do báo lỗi: "${String(r.reason).slice(0, 140)}"` : 'Xác nhận cập nhật trạng thái báo lỗi này?',
+          confirmText,
+          danger,
+          inputLabel: 'Ghi chú xử lý (tùy chọn)',
+          inputPlaceholder: 'Nhập ghi chú nội bộ...',
+          onConfirm: async (note) => {
+            try {
+              const cleanNote = typeof note === 'string' && note.trim() ? note.trim() : null;
+              if (hideQuestion && !usedRpc && r.question_id) {
+                const { error: qErr } = await sb.from('questions').update({ hidden: true }).eq('id', r.question_id);
+                if (qErr) throw qErr;
+              }
+              await runHandleReport({
+                reportId,
+                status,
+                note: cleanNote,
+                hideQuestion: usedRpc ? hideQuestion : false,
+                usedRpc,
+              });
+              showToast(hideQuestion ? 'Đã ẩn câu hỏi lỗi và đánh dấu đã xử lý.' : 'Đã cập nhật báo lỗi.');
+              loadReports();
+              return true;
+            } catch (err) {
+              showToast(translateError(err));
+              return false;
+            }
+          },
+        });
+      };
+
+      const actions = h('div', { className: 'kv-pill-row' });
+
+      if (repStatus === 'open') {
+        if (r.question_id) {
+          actions.appendChild(
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'kv-app-btn is-danger is-sm',
+                onClick: () =>
+                  openStatusDialog({
+                    title: 'Ẩn câu hỏi lỗi?',
+                    confirmText: 'Ẩn câu hỏi & Đã xử lý',
+                    status: 'resolved',
+                    hideQuestion: true,
+                    danger: true,
+                  }),
+              },
+              'Ẩn câu hỏi lỗi'
+            )
+          );
+        }
+
+        if (r.contribution_id) {
+          actions.appendChild(
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'kv-app-btn is-danger is-sm',
+                onClick: () => {
+                  openConfirmDialog({
+                    title: 'Ẩn bài viết bị báo lỗi?',
+                    message: r.contribution_title
+                      ? `Ẩn bài "${r.contribution_title}" và đánh dấu báo lỗi đã xử lý?`
+                      : 'Ẩn bài viết bị báo lỗi này và đánh dấu đã xử lý?',
+                    confirmText: 'Ẩn bài viết',
+                    danger: true,
+                    inputLabel: 'Ghi chú xử lý (tùy chọn)',
+                    inputPlaceholder: 'Nhập ghi chú...',
+                    onConfirm: async (note) => {
+                      try {
+                        const { error: sErr } = await sb.rpc('set_contribution_state', {
+                          p_contribution: r.contribution_id,
+                          p_state: 'hidden',
+                        });
+                        if (sErr) throw sErr;
+                        const cleanNote = typeof note === 'string' && note.trim() ? note.trim() : 'Đã ẩn bài viết';
+                        await runHandleReport({
+                          reportId,
+                          status: 'resolved',
+                          note: cleanNote,
+                          hideQuestion: false,
+                          usedRpc,
+                        });
+                        showToast('Đã ẩn bài viết và cập nhật báo lỗi.');
+                        loadReports();
+                        return true;
+                      } catch (err) {
+                        showToast(translateError(err));
+                        return false;
+                      }
+                    },
+                  });
+                },
+              },
+              'Ẩn bài viết'
+            )
+          );
+        }
+
+        actions.append(
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'kv-app-btn is-primary is-sm',
+              onClick: () =>
+                openStatusDialog({
+                  title: 'Đánh dấu đã xử lý?',
+                  confirmText: 'Đã xử lý',
+                  status: 'resolved',
+                }),
+            },
+            'Đã xử lý'
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'kv-app-btn is-ghost is-sm',
+              onClick: () =>
+                openStatusDialog({
+                  title: 'Bỏ qua báo lỗi này?',
+                  confirmText: 'Bỏ qua',
+                  status: 'dismissed',
+                }),
+            },
+            'Bỏ qua'
+          )
+        );
+      } else if (r.question_id && usedRpc) {
+        actions.appendChild(
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'kv-app-btn is-ghost is-sm',
+              onClick: async () => {
+                const { error: uErr } = await sb.rpc('set_question_hidden', {
+                  p_question: r.question_id,
+                  p_hidden: false,
+                });
+                if (uErr) showToast(translateError(uErr));
+                else showToast('Đã hiện lại câu hỏi trong ngân hàng đề.');
+              },
+            },
+            'Hiện lại câu hỏi'
+          )
+        );
+      }
+
+      const chips = [
+        h('span', { className: 'kv-chip' }, r.question_id ? 'Câu hỏi' : 'Bài viết'),
+        r.subject_name ? h('span', { className: 'kv-chip' }, r.subject_name) : null,
+        r.kind ? h('span', { className: 'kv-chip' }, KIND_VI[r.kind] || r.kind) : null,
+        r.scope ? h('span', { className: 'kv-chip' }, SCOPE_VI[r.scope] || r.scope) : null,
+      ];
+
+      const metaParts = [];
+      if (r.contribution_title) metaParts.push(r.contribution_title);
+      if (r.lesson_title) metaParts.push(r.lesson_title);
+      if (r.reporter_name || r.reporter_id === null) metaParts.push(`Người báo: ${r.reporter_name || 'Ẩn danh'}`);
+
+      listHost.appendChild(
+        h(
+          'div',
+          { className: 'kv-app-card kv-app-stack' },
+          h(
+            'div',
+            { className: 'kv-q-head' },
+            h('div', { className: 'kv-pill-row' }, ...chips),
+            h('span', { className: 'kv-app-meta', style: { margin: 0 } }, formatDateTime(r.created_at))
+          ),
+          metaParts.length
+            ? h('p', { className: 'kv-app-meta', style: { margin: 0 } }, metaParts.join(' · '))
+            : null,
+          r.question_preview
+            ? h(
+                'p',
+                {
+                  className: 'kv-app-meta',
+                  style: {
+                    margin: 0,
+                    padding: '8px 10px',
+                    borderRadius: '10px',
+                    background: 'rgba(255, 255, 255, 0.03)',
+                    border: '1px solid var(--line)',
+                    color: 'var(--text)',
+                  },
+                },
+                `Câu hỏi: "${r.question_preview}"`
+              )
+            : null,
+          h('p', { className: 'kv-app-desc', style: { margin: 0 } }, r.reason || 'Không ghi lý do'),
+          r.admin_note
+            ? h('p', { className: 'kv-app-meta', style: { margin: 0 } }, `Ghi chú xử lý: ${r.admin_note}`)
+            : null,
+          actions.childNodes.length ? actions : null
+        )
+      );
+    });
+  }
+
   async function loadReports() {
     const mySeq = ++seq;
     clearEl(listHost);
     listHost.appendChild(renderStateBox('loading', 'Đang tải danh sách báo lỗi...'));
 
     try {
-      const { rows, usedRpc, needsMigration } = await fetchReportsRows();
+      const payload = await fetchReportsRows();
       if (mySeq !== seq) return;
-      if (needsMigration) {
-        await swapLoadingToContent(listHost, () => {
-          listHost.appendChild(
-            renderStateBox('empty', 'Tính năng xem báo lỗi theo trường và lớp chưa bật trên máy chủ.')
-          );
-        });
-        return;
-      }
-
-      if (!rows.length) {
-        await swapLoadingToContent(listHost, () => {
-          listHost.appendChild(renderStateBox('empty', 'Không có báo lỗi nào ở trạng thái này.'));
-        });
-        return;
-      }
-
-      await swapLoadingToContent(listHost, () => {
-        rows.forEach((r) => {
-          const reportId = r.report_id || r.id;
-
-          const openStatusDialog = ({ title, confirmText, status, hideQuestion = false, danger = false }) => {
-            openConfirmDialog({
-              title,
-              message: r.reason ? `Lý do báo lỗi: "${String(r.reason).slice(0, 140)}"` : 'Xác nhận cập nhật trạng thái báo lỗi này?',
-              confirmText,
-              danger,
-              inputLabel: 'Ghi chú xử lý (tùy chọn)',
-              inputPlaceholder: 'Nhập ghi chú nội bộ...',
-              onConfirm: async (note) => {
-                try {
-                  const cleanNote = typeof note === 'string' && note.trim() ? note.trim() : null;
-                  if (hideQuestion && !usedRpc && r.question_id) {
-                    const { error: qErr } = await sb.from('questions').update({ hidden: true }).eq('id', r.question_id);
-                    if (qErr) throw qErr;
-                  }
-                  await runHandleReport({
-                    reportId,
-                    status,
-                    note: cleanNote,
-                    hideQuestion: usedRpc ? hideQuestion : false,
-                    usedRpc,
-                  });
-                  showToast(hideQuestion ? 'Đã ẩn câu hỏi lỗi và đánh dấu đã xử lý.' : 'Đã cập nhật báo lỗi.');
-                  loadReports();
-                  return true;
-                } catch (err) {
-                  showToast(translateError(err));
-                  return false;
-                }
-              },
-            });
-          };
-
-          const actions = h('div', { className: 'kv-pill-row' });
-
-          if (repStatus === 'open') {
-            if (r.question_id) {
-              actions.appendChild(
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'kv-app-btn is-danger is-sm',
-                    onClick: () =>
-                      openStatusDialog({
-                        title: 'Ẩn câu hỏi lỗi?',
-                        confirmText: 'Ẩn câu hỏi & Đã xử lý',
-                        status: 'resolved',
-                        hideQuestion: true,
-                        danger: true,
-                      }),
-                  },
-                  'Ẩn câu hỏi lỗi'
-                )
-              );
-            }
-
-            if (r.contribution_id) {
-              actions.appendChild(
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'kv-app-btn is-danger is-sm',
-                    onClick: () => {
-                      openConfirmDialog({
-                        title: 'Ẩn bài viết bị báo lỗi?',
-                        message: r.contribution_title
-                          ? `Ẩn bài "${r.contribution_title}" và đánh dấu báo lỗi đã xử lý?`
-                          : 'Ẩn bài viết bị báo lỗi này và đánh dấu đã xử lý?',
-                        confirmText: 'Ẩn bài viết',
-                        danger: true,
-                        inputLabel: 'Ghi chú xử lý (tùy chọn)',
-                        inputPlaceholder: 'Nhập ghi chú...',
-                        onConfirm: async (note) => {
-                          try {
-                            const { error: sErr } = await sb.rpc('set_contribution_state', {
-                              p_contribution: r.contribution_id,
-                              p_state: 'hidden',
-                            });
-                            if (sErr) throw sErr;
-                            const cleanNote = typeof note === 'string' && note.trim() ? note.trim() : 'Đã ẩn bài viết';
-                            await runHandleReport({
-                              reportId,
-                              status: 'resolved',
-                              note: cleanNote,
-                              hideQuestion: false,
-                              usedRpc,
-                            });
-                            showToast('Đã ẩn bài viết và cập nhật báo lỗi.');
-                            loadReports();
-                            return true;
-                          } catch (err) {
-                            showToast(translateError(err));
-                            return false;
-                          }
-                        },
-                      });
-                    },
-                  },
-                  'Ẩn bài viết'
-                )
-              );
-            }
-
-            actions.append(
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'kv-app-btn is-primary is-sm',
-                  onClick: () =>
-                    openStatusDialog({
-                      title: 'Đánh dấu đã xử lý?',
-                      confirmText: 'Đã xử lý',
-                      status: 'resolved',
-                    }),
-                },
-                'Đã xử lý'
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'kv-app-btn is-ghost is-sm',
-                  onClick: () =>
-                    openStatusDialog({
-                      title: 'Bỏ qua báo lỗi này?',
-                      confirmText: 'Bỏ qua',
-                      status: 'dismissed',
-                    }),
-                },
-                'Bỏ qua'
-              )
-            );
-          } else if (r.question_id && usedRpc) {
-            actions.appendChild(
-              h(
-                'button',
-                {
-                  type: 'button',
-                  className: 'kv-app-btn is-ghost is-sm',
-                  onClick: async () => {
-                    const { error: uErr } = await sb.rpc('set_question_hidden', {
-                      p_question: r.question_id,
-                      p_hidden: false,
-                    });
-                    if (uErr) showToast(translateError(uErr));
-                    else showToast('Đã hiện lại câu hỏi trong ngân hàng đề.');
-                  },
-                },
-                'Hiện lại câu hỏi'
-              )
-            );
-          }
-
-          const chips = [
-            h('span', { className: 'kv-chip' }, r.question_id ? 'Câu hỏi' : 'Bài viết'),
-            r.subject_name ? h('span', { className: 'kv-chip' }, r.subject_name) : null,
-            r.kind ? h('span', { className: 'kv-chip' }, KIND_VI[r.kind] || r.kind) : null,
-            r.scope ? h('span', { className: 'kv-chip' }, SCOPE_VI[r.scope] || r.scope) : null,
-          ];
-
-          const metaParts = [];
-          if (r.contribution_title) metaParts.push(r.contribution_title);
-          if (r.lesson_title) metaParts.push(r.lesson_title);
-          if (r.reporter_name || r.reporter_id === null) metaParts.push(`Người báo: ${r.reporter_name || 'Ẩn danh'}`);
-
-          listHost.appendChild(
-            h(
-              'div',
-              { className: 'kv-app-card kv-app-stack' },
-              h(
-                'div',
-                { className: 'kv-q-head' },
-                h('div', { className: 'kv-pill-row' }, ...chips),
-                h('span', { className: 'kv-app-meta', style: { margin: 0 } }, formatDateTime(r.created_at))
-              ),
-              metaParts.length
-                ? h('p', { className: 'kv-app-meta', style: { margin: 0 } }, metaParts.join(' · '))
-                : null,
-              r.question_preview
-                ? h(
-                    'p',
-                    {
-                      className: 'kv-app-meta',
-                      style: {
-                        margin: 0,
-                        padding: '8px 10px',
-                        borderRadius: '10px',
-                        background: 'rgba(255, 255, 255, 0.03)',
-                        border: '1px solid var(--line)',
-                        color: 'var(--text)',
-                      },
-                    },
-                    `Câu hỏi: "${r.question_preview}"`
-                  )
-                : null,
-              h('p', { className: 'kv-app-desc', style: { margin: 0 } }, r.reason || 'Không ghi lý do'),
-              r.admin_note
-                ? h('p', { className: 'kv-app-meta', style: { margin: 0 } }, `Ghi chú xử lý: ${r.admin_note}`)
-                : null,
-              actions.childNodes.length ? actions : null
-            )
-          );
-        });
-      });
+      await swapLoadingToContent(listHost, () => renderLoadedRows(payload));
     } catch (err) {
       if (mySeq !== seq) return;
       clearEl(listHost);
@@ -370,7 +369,11 @@ export function renderReportsPanel(container, { schoolId = null, classId = null 
     }
   }
 
-  loadReports();
+  if (initialData && Array.isArray(initialData.rows)) {
+    renderLoadedRows(initialData);
+  } else {
+    loadReports();
+  }
 
   return () => {
     seq += 1;

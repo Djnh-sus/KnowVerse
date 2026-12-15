@@ -1,5 +1,6 @@
 // src/features/editor/doc.js — Bộ làm sạch & render nội dung TipTap JSON + KaTeX + Ảnh bucket riêng tư + Artifact sandbox.
 // TUYỆT ĐỐI KHÔNG dùng innerHTML cho dữ liệu người dùng. Mọi văn bản đi qua createElement + textContent.
+import { parseInlineMarkdown, markdownToDoc, hasMarkdownPipeTable } from './markdown-bridge.js';
 
 const MAX_DEPTH = 12;
 const MAX_NODES = 5000;
@@ -7,6 +8,10 @@ const MAX_LATEX_LEN = 2000;
 const MAX_TEXT_LEN = 20000;
 const MAX_ALT_LEN = 300;
 const MAX_ARTIFACT_LEN = 200000;
+const MAX_TABLE_ROWS = 80;
+const MAX_TABLE_COLS = 20;
+const MAX_COLSPAN = 20;
+const MAX_ROWSPAN = 50;
 
 const ALLOWED_BLOCKS = new Set([
   'doc',
@@ -20,10 +25,14 @@ const ALLOWED_BLOCKS = new Set([
   'horizontalRule',
   'mathBlock',
   'image',
+  'table',
+  'tableRow',
+  'tableHeader',
+  'tableCell',
 ]);
 
 const ALLOWED_INLINES = new Set(['text', 'hardBreak', 'mathInline']);
-const ALLOWED_MARKS = new Set(['bold', 'italic', 'underline', 'code', 'link']);
+const ALLOWED_MARKS = new Set(['bold', 'italic', 'underline', 'subscript', 'superscript', 'code', 'link']);
 
 // Đường dẫn ảnh trong bucket content-images: <uid>/<tên-file>, cấm .., cấm scheme URL
 const SAFE_STORAGE_PATH_RE = /^[a-zA-Z0-9_-]{8,64}\/[a-zA-Z0-9._-]{1,140}$/;
@@ -97,7 +106,13 @@ export function sanitizeDoc(rawDoc) {
 
   let count = 0;
 
-  function walk(node, depth) {
+  function clampSpan(raw, max) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 1;
+    return Math.max(1, Math.min(max, Math.trunc(n)));
+  }
+
+  function walk(node, depth, inTableCell = false, parentType = null) {
     if (!node || typeof node !== 'object') return null;
     if (depth > MAX_DEPTH || count >= MAX_NODES) return null;
 
@@ -133,6 +148,55 @@ export function sanitizeDoc(rawDoc) {
       return null;
     }
 
+    if (type === 'table') {
+      if (inTableCell) return null;
+      const cleanRows = [];
+      if (Array.isArray(node.content) && depth < MAX_DEPTH) {
+        for (const child of node.content) {
+          if (cleanRows.length >= MAX_TABLE_ROWS || count >= MAX_NODES) break;
+          if (!child || child.type !== 'tableRow') continue;
+          const cleanRow = walk(child, depth + 1, false, 'table');
+          if (cleanRow) cleanRows.push(cleanRow);
+        }
+      }
+      if (!cleanRows.length) return null;
+      return { type: 'table', content: cleanRows };
+    }
+
+    if (type === 'tableRow') {
+      if (parentType !== 'table') return null;
+      const cleanCells = [];
+      if (Array.isArray(node.content) && depth < MAX_DEPTH) {
+        for (const child of node.content) {
+          if (cleanCells.length >= MAX_TABLE_COLS || count >= MAX_NODES) break;
+          if (!child || (child.type !== 'tableHeader' && child.type !== 'tableCell')) continue;
+          const cleanCell = walk(child, depth + 1, false, 'tableRow');
+          if (cleanCell) cleanCells.push(cleanCell);
+        }
+      }
+      if (!cleanCells.length) return null;
+      return { type: 'tableRow', content: cleanCells };
+    }
+
+    if (type === 'tableHeader' || type === 'tableCell') {
+      if (parentType !== 'tableRow') return null;
+      const colspan = clampSpan(node.attrs?.colspan, MAX_COLSPAN);
+      const rowspan = clampSpan(node.attrs?.rowspan, MAX_ROWSPAN);
+      const cleanChildren = [];
+      if (Array.isArray(node.content) && depth < MAX_DEPTH) {
+        for (const child of node.content) {
+          if (count >= MAX_NODES) break;
+          const clean = walk(child, depth + 1, true, type);
+          if (clean) cleanChildren.push(clean);
+        }
+      }
+      return {
+        type,
+        attrs: { colspan, rowspan },
+        content: cleanChildren.length ? cleanChildren : [{ type: 'paragraph' }],
+      };
+    }
+
     if (type === 'codeBlock') {
       let plain = '';
       if (Array.isArray(node.content)) {
@@ -159,7 +223,7 @@ export function sanitizeDoc(rawDoc) {
       const cleanChildren = [];
       for (const child of node.content) {
         if (count >= MAX_NODES) break;
-        const clean = walk(child, depth + 1);
+        const clean = walk(child, depth + 1, inTableCell, type);
         if (clean) cleanChildren.push(clean);
       }
       if (cleanChildren.length) {
@@ -170,7 +234,7 @@ export function sanitizeDoc(rawDoc) {
     return out;
   }
 
-  const sanitized = walk(rawDoc, 0);
+  const sanitized = walk(rawDoc, 0, false, null);
   if (!sanitized || sanitized.type !== 'doc') {
     return { type: 'doc', content: [{ type: 'paragraph' }] };
   }
@@ -234,6 +298,51 @@ function renderLatexInto(el, latex, displayMode, customKatex = null) {
     });
 }
 
+function buildTextNodeWithDoc(docObj, node) {
+  let cur = docObj.createTextNode(node.text || '');
+  const marks = Array.isArray(node.marks) ? node.marks : [];
+  for (const mark of marks) {
+    if (mark.type === 'bold') {
+      const strong = docObj.createElement('strong');
+      strong.appendChild(cur);
+      cur = strong;
+    } else if (mark.type === 'italic') {
+      const em = docObj.createElement('em');
+      em.appendChild(cur);
+      cur = em;
+    } else if (mark.type === 'underline') {
+      const u = docObj.createElement('u');
+      u.appendChild(cur);
+      cur = u;
+    } else if (mark.type === 'subscript') {
+      const sub = docObj.createElement('sub');
+      sub.appendChild(cur);
+      cur = sub;
+    } else if (mark.type === 'superscript') {
+      const sup = docObj.createElement('sup');
+      sup.appendChild(cur);
+      cur = sup;
+    } else if (mark.type === 'code') {
+      const code = docObj.createElement('code');
+      code.className = 'kv-doc-inline-code';
+      code.appendChild(cur);
+      cur = code;
+    } else if (mark.type === 'link') {
+      const safeHref = isSafeHttpUrl(mark.attrs?.href);
+      if (safeHref) {
+        const a = docObj.createElement('a');
+        a.className = 'kv-doc-link';
+        a.setAttribute('href', safeHref);
+        a.setAttribute('target', '_blank');
+        a.setAttribute('rel', 'noopener noreferrer');
+        a.appendChild(cur);
+        cur = a;
+      }
+    }
+  }
+  return cur;
+}
+
 export function renderDoc(rawDoc, container, options = {}) {
   if (!container) return { headings: [] };
   const docObj = options.docInstance || (typeof document !== 'undefined' ? document : null);
@@ -247,40 +356,7 @@ export function renderDoc(rawDoc, container, options = {}) {
   let headingSeq = 0;
 
   function buildTextNode(node) {
-    let cur = docObj.createTextNode(node.text || '');
-    const marks = Array.isArray(node.marks) ? node.marks : [];
-    for (const mark of marks) {
-      if (mark.type === 'bold') {
-        const strong = docObj.createElement('strong');
-        strong.appendChild(cur);
-        cur = strong;
-      } else if (mark.type === 'italic') {
-        const em = docObj.createElement('em');
-        em.appendChild(cur);
-        cur = em;
-      } else if (mark.type === 'underline') {
-        const u = docObj.createElement('u');
-        u.appendChild(cur);
-        cur = u;
-      } else if (mark.type === 'code') {
-        const code = docObj.createElement('code');
-        code.className = 'kv-doc-inline-code';
-        code.appendChild(cur);
-        cur = code;
-      } else if (mark.type === 'link') {
-        const safeHref = isSafeHttpUrl(mark.attrs?.href);
-        if (safeHref) {
-          const a = docObj.createElement('a');
-          a.className = 'kv-doc-link';
-          a.setAttribute('href', safeHref);
-          a.setAttribute('target', '_blank');
-          a.setAttribute('rel', 'noopener noreferrer');
-          a.appendChild(cur);
-          cur = a;
-        }
-      }
-    }
-    return cur;
+    return buildTextNodeWithDoc(docObj, node);
   }
 
   function buildNode(node) {
@@ -349,6 +425,72 @@ export function renderDoc(rawDoc, container, options = {}) {
       return pre;
     }
 
+    if (type === 'table') {
+      const rows = Array.isArray(node.content) ? node.content.filter((r) => r?.type === 'tableRow') : [];
+      if (!rows.length) return null;
+
+      const wrap = docObj.createElement('div');
+      wrap.className = 'kv-doc-table-wrap';
+      wrap.setAttribute('data-lenis-prevent', '');
+
+      const tableEl = docObj.createElement('table');
+      tableEl.className = 'kv-doc-table';
+
+      const buildRowEl = (rowNode) => {
+        const tr = docObj.createElement('tr');
+        for (const cell of rowNode.content || []) {
+          if (cell?.type !== 'tableHeader' && cell?.type !== 'tableCell') continue;
+          const cellEl = docObj.createElement(cell.type === 'tableHeader' ? 'th' : 'td');
+          const cs = Number(cell.attrs?.colspan) || 1;
+          const rs = Number(cell.attrs?.rowspan) || 1;
+          if (cs > 1) {
+            cellEl.colSpan = cs;
+            cellEl.setAttribute('colspan', String(cs));
+          }
+          if (rs > 1) {
+            cellEl.rowSpan = rs;
+            cellEl.setAttribute('rowspan', String(rs));
+          }
+          if (Array.isArray(cell.content)) {
+            for (const child of cell.content) {
+              const childEl = buildNode(child);
+              if (childEl) cellEl.appendChild(childEl);
+            }
+          }
+          tr.appendChild(cellEl);
+        }
+        return tr;
+      };
+
+      let headerRowCount = 0;
+      while (
+        headerRowCount < rows.length &&
+        Array.isArray(rows[headerRowCount].content) &&
+        rows[headerRowCount].content.some((c) => c?.type === 'tableHeader')
+      ) {
+        headerRowCount += 1;
+      }
+
+      if (headerRowCount > 0) {
+        const thead = docObj.createElement('thead');
+        for (let r = 0; r < headerRowCount; r += 1) {
+          thead.appendChild(buildRowEl(rows[r]));
+        }
+        tableEl.appendChild(thead);
+      }
+
+      if (headerRowCount < rows.length) {
+        const tbody = docObj.createElement('tbody');
+        for (let r = headerRowCount; r < rows.length; r += 1) {
+          tbody.appendChild(buildRowEl(rows[r]));
+        }
+        tableEl.appendChild(tbody);
+      }
+
+      wrap.appendChild(tableEl);
+      return wrap;
+    }
+
     let el = null;
     if (type === 'paragraph') {
       el = docObj.createElement('p');
@@ -402,20 +544,44 @@ export function renderOptionContent(optionVal, container, options = {}) {
     renderDoc(optionVal, container, options);
     return;
   }
+  const docInst = options.docInstance || (typeof document !== 'undefined' ? document : null);
+  if (!docInst) return;
   const text = typeof optionVal === 'string' ? optionVal : String(optionVal ?? '');
-  // Hỗ trợ công thức ngắn $...$ trong phương án chuỗi thuần mà vẫn tuyệt đối không dùng innerHTML
-  const parts = text.split(/(\$[^$\n]{1,500}\$)/g);
-  for (const part of parts) {
-    if (!part) continue;
-    if (part.length >= 3 && part.startsWith('$') && part.endsWith('$')) {
-      const span = document.createElement('span');
-      span.className = 'kv-doc-math-inline';
-      renderLatexInto(span, part.slice(1, -1), false, options.katex);
-      container.appendChild(span);
-    } else {
-      container.appendChild(document.createTextNode(part));
-    }
+  if (!text) return;
+
+  if (hasMarkdownPipeTable(text)) {
+    renderDoc(markdownToDoc(text), container, options);
+    return;
   }
+
+  // Bảo toàn công thức $$...$$ hoặc \[...\] nhiều dòng trước khi tách dòng inline
+  const normalized = text
+    .replace(/\r\n?/g, '\n')
+    .replace(/\$\$((?:(?!\$\$)[\s\S]){1,1500}?)\$\$/g, (_, inner) => `$$${inner.replace(/\n+/g, ' ').trim()}$$`)
+    .replace(/\\\[((?:(?!\\\])[\s\S]){1,1500}?)\\\]/g, (_, inner) => `\\[${inner.replace(/\n+/g, ' ').trim()}\\]`);
+
+  const lines = normalized.split('\n');
+  lines.forEach((line, idx) => {
+    const inlineNodes = parseInlineMarkdown(line);
+    for (const node of inlineNodes) {
+      if (node.type === 'text') {
+        const cleanMarks = sanitizeMarks(node.marks);
+        container.appendChild(
+          buildTextNodeWithDoc(docInst, cleanMarks ? { type: 'text', text: node.text, marks: cleanMarks } : { type: 'text', text: node.text })
+        );
+      } else if (node.type === 'mathInline') {
+        const span = docInst.createElement('span');
+        span.className = 'kv-doc-math-inline';
+        renderLatexInto(span, node.attrs?.latex || '', false, options.katex);
+        container.appendChild(span);
+      } else if (node.type === 'hardBreak') {
+        container.appendChild(docInst.createElement('br'));
+      }
+    }
+    if (idx < lines.length - 1) {
+      container.appendChild(docInst.createElement('br'));
+    }
+  });
 }
 
 export function renderArtifact(body, container, options = {}) {

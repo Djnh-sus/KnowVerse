@@ -287,7 +287,134 @@
       return;
     }
 
-    const buttons = list.map((act) => {
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const makeSvg = (paths, strokeWidth) => {
+      const svg = document.createElementNS(SVG_NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', String(strokeWidth || 1.9));
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.setAttribute('aria-hidden', 'true');
+      svg.setAttribute('focusable', 'false');
+      for (const d of paths) {
+        const p = document.createElementNS(SVG_NS, 'path');
+        p.setAttribute('d', d);
+        svg.appendChild(p);
+      }
+      return svg;
+    };
+    const iconPathsFor = (key) => {
+      if (key === 'bank') {
+        return ['M4 19.5A2.5 2.5 0 0 1 6.5 17H20', 'M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z', 'M8 7h8', 'M8 11h6'];
+      }
+      if (key === 'wrong') {
+        return ['M3 12a9 9 0 1 0 3-6.7L3 8', 'M3 3v5h5'];
+      }
+      return ['M12 3L3 7.5 12 12l9-4.5L12 3z', 'M3 12l9 4.5 9-4.5', 'M3 16.5L12 21l9-4.5'];
+    };
+
+    const nodes = list.map((act) => {
+      if (act && act.layout === 'expandable-card' && Array.isArray(act.parts) && act.parts.length > 0) {
+        const card = document.createElement('div');
+        card.className = 'lite-bank-card';
+        const bodyId = `liteBankBody-${act.key || 'main'}`;
+
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'lite-bank-toggle';
+        toggleBtn.setAttribute('aria-expanded', 'false');
+        toggleBtn.setAttribute('aria-controls', bodyId);
+
+        const left = document.createElement('span');
+        left.className = 'lite-bank-toggle-left';
+        const headIc = document.createElement('span');
+        headIc.className = 'lite-bank-icon';
+        headIc.setAttribute('aria-hidden', 'true');
+        headIc.appendChild(makeSvg(iconPathsFor('stack'), 1.85));
+        const headTxt = document.createElement('span');
+        headTxt.className = 'lite-bank-title';
+        headTxt.textContent = act.label || 'Ngân hàng đề & Ôn câu sai';
+        left.append(headIc, headTxt);
+
+        const chev = document.createElement('span');
+        chev.className = 'lite-bank-chev';
+        chev.setAttribute('aria-hidden', 'true');
+        chev.appendChild(makeSvg(['M6 9l6 6 6-6'], 2.1));
+
+        toggleBtn.append(left, chev);
+
+        const bodyWrap = document.createElement('div');
+        bodyWrap.className = 'lite-bank-body';
+        bodyWrap.id = bodyId;
+        bodyWrap.setAttribute('aria-hidden', 'true');
+
+        const bodyInner = document.createElement('div');
+        bodyInner.className = 'lite-bank-body-inner';
+
+        const partsGrid = document.createElement('div');
+        partsGrid.className = 'lite-bank-parts';
+
+        const partBtns = [];
+        for (const part of act.parts) {
+          const pBtn = document.createElement('button');
+          pBtn.type = 'button';
+          pBtn.className = `lite-bank-part${part.key === 'wrong' ? ' is-wrong' : ' is-bank'}`;
+          pBtn.tabIndex = -1;
+
+          const pIc = document.createElement('span');
+          pIc.className = 'lite-bank-part-icon';
+          pIc.setAttribute('aria-hidden', 'true');
+          pIc.appendChild(makeSvg(iconPathsFor(part.icon || part.key), 1.9));
+
+          const pText = document.createElement('span');
+          pText.className = 'lite-bank-part-text';
+          const pTitle = document.createElement('span');
+          pTitle.className = 'lite-bank-part-title';
+          pTitle.textContent = part.label || '';
+          pText.appendChild(pTitle);
+          if (part.subLabel) {
+            const pSub = document.createElement('span');
+            pSub.className = 'lite-bank-part-sub';
+            pSub.textContent = part.subLabel;
+            pText.appendChild(pSub);
+          }
+
+          const pGo = document.createElement('span');
+          pGo.className = 'lite-bank-part-go';
+          pGo.setAttribute('aria-hidden', 'true');
+          pGo.appendChild(makeSvg(['M9 6l6 6-6 6'], 2.1));
+
+          pBtn.append(pIc, pText, pGo);
+          pBtn.addEventListener('click', () => {
+            global.KV_CONTENT?.handleItemSelect?.({
+              subject: subjectName,
+              section: sec.key,
+              source,
+              item: part,
+            });
+          });
+          partBtns.push(pBtn);
+          partsGrid.appendChild(pBtn);
+        }
+
+        let expanded = false;
+        const setExpanded = (next) => {
+          expanded = Boolean(next);
+          card.classList.toggle('is-open', expanded);
+          toggleBtn.setAttribute('aria-expanded', String(expanded));
+          bodyWrap.setAttribute('aria-hidden', String(!expanded));
+          for (const pb of partBtns) pb.tabIndex = expanded ? 0 : -1;
+        };
+        toggleBtn.addEventListener('click', () => setExpanded(!expanded));
+
+        bodyInner.appendChild(partsGrid);
+        bodyWrap.appendChild(bodyInner);
+        card.append(toggleBtn, bodyWrap);
+        return card;
+      }
+
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'lite-quick-btn lite-press';
@@ -313,7 +440,7 @@
       });
       return btn;
     });
-    hostEl.replaceChildren(...buttons);
+    hostEl.replaceChildren(...nodes);
   }
 
   function configureUploadButton(uploadBtn, subjectName, sec, classInfo) {

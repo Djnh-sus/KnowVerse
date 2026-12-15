@@ -25,16 +25,27 @@ export function isMissingSchemaError(err) {
   );
 }
 
+let schema05bProbePromise = null;
+
 export async function probeSchema05b(sb) {
   if (flags.schema05b !== null) return flags.schema05b;
   if (!sb) return false;
-  const { error } = await sb.rpc('my_scopes');
-  if (error && isMissingSchemaError(error)) {
-    flags.schema05b = false;
-    return false;
+  if (!schema05bProbePromise) {
+    schema05bProbePromise = sb
+      .rpc('my_scopes')
+      .then(({ error }) => {
+        if (error && isMissingSchemaError(error)) {
+          flags.schema05b = false;
+          return false;
+        }
+        flags.schema05b = true;
+        return true;
+      })
+      .finally(() => {
+        schema05bProbePromise = null;
+      });
   }
-  flags.schema05b = true;
-  return true;
+  return schema05bProbePromise;
 }
 
 export function getCapabilities() {

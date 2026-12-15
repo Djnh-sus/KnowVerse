@@ -11,6 +11,7 @@ import {
 import { renderFavoritesTab } from './personal-favorites.js';
 import { renderHistoryTab } from './personal-history.js';
 import { renderMyPostsIntoHost } from '../editor/my-posts.js';
+import { buildContributorRewardCard } from './contributor-reward-card.js';
 import { formatSchoolClassSummary, renderSchoolClassManager } from '../school/school-class-sections.js';
 
 const MOTION_CHOICES = [
@@ -639,12 +640,56 @@ function buildNotificationSettingsCard() {
   let cardEl = null;
   const getCard = () => cardEl;
 
+  const pushSwitch = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-switch',
+      role: 'switch',
+      'aria-checked': 'false',
+      'aria-label': 'Bật thông báo trên thiết bị này',
+      dataset: { pushDeviceSwitch: '1' },
+      onClick: () => {
+        const nextVal = pushSwitch.getAttribute('aria-checked') !== 'true';
+        pushSwitch.setAttribute('aria-checked', String(nextVal));
+        window.KV_SETTINGS?.toggleDevicePush?.(nextVal, getCard());
+      },
+    },
+    h('span', { className: 'kv-switch-knob', 'aria-hidden': 'true' })
+  );
+
+  const pushTestBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-row-btn is-secondary',
+      hidden: true,
+      dataset: { pushTestBtn: '1' },
+      onClick: () => window.KV_SETTINGS?.sendTestPush?.(pushTestBtn),
+    },
+    'Gửi thử'
+  );
+
+  const pushDesc = h(
+    'p',
+    { className: 'kv-setting-desc', dataset: { pushDeviceDesc: '1' } },
+    'Nhận tin bài tập và kết quả duyệt ngay khi không mở trang'
+  );
+
+  const pushRow = h(
+    'div',
+    { className: 'kv-setting-subrow' },
+    h('div', { className: 'kv-setting-submeta' }, h('h4', { className: 'kv-setting-subname' }, 'Thông báo trên thiết bị'), pushDesc),
+    h('div', { className: 'kv-setting-right kv-pill-row' }, pushTestBtn, pushSwitch)
+  );
+
   cardEl = buildSettingsGroupCard({
     icon: iconBell,
     title: 'Thông báo học tập',
-    subtitle: 'Tùy chỉnh thông báo trên web và qua email',
+    subtitle: 'Chọn cách nhận thông báo trên thiết bị, web và email',
     summaryId: 'kvNotifGroupSummary',
     rows: [
+      pushRow,
       buildSettingSubRow({
         title: 'Kết quả duyệt bài',
         desc: 'Khi bài đóng góp có kết quả duyệt',
@@ -662,7 +707,7 @@ function buildNotificationSettingsCard() {
       }),
       buildSettingSubRow({
         title: 'Thông báo qua email',
-        desc: 'Nhận email khi có bài cần duyệt hoặc kết quả duyệt',
+        desc: 'Gửi email khi duyệt bài hoặc khi thiết bị chưa bật thông báo',
         control: buildNotifSwitch('email', 'review_result', 'Bật thông báo qua email', getCard),
       }),
     ],
@@ -714,19 +759,20 @@ export function renderProfilePage(pageCtx) {
 
   const headerSlot = h('div', null, buildProfileHeaderCard(me));
   const activity = buildActivityEntryCard(pageCtx, me);
+  const rewardWidget = buildContributorRewardCard();
   const securityCard = buildSecuritySettingsCard();
   const displayCard = buildDisplaySettingsCard();
   const notifCard = buildNotificationSettingsCard();
   const feedbackCard = buildFeedbackSettingsCard();
 
   clearEl(pageCtx.host);
-  pageCtx.host.append(headerSlot, activity.card, securityCard, displayCard, notifCard, feedbackCard);
+  pageCtx.host.append(headerSlot, activity.card, rewardWidget.card, securityCard, displayCard, notifCard, feedbackCard);
 
   const offMe = onMeChange((nextMe) => {
     if (!nextMe || !headerSlot.isConnected) return;
-    clearEl(headerSlot);
-    headerSlot.appendChild(buildProfileHeaderCard(nextMe));
+    headerSlot.replaceChildren(buildProfileHeaderCard(nextMe));
     activity.updateSchoolSummary(nextMe);
+    rewardWidget.refresh();
   });
   pageCtx.onCleanup(offMe);
 }

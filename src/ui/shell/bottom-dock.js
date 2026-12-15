@@ -115,6 +115,7 @@ function shouldShowDockNow() {
   if (suppressReasons.size > 0) return false;
   if (document.body.classList.contains('in-subject')) return false;
   if (document.body.classList.contains('detail-open')) return false;
+  if (document.querySelector('#kvShellPage:not([hidden])[data-hide-dock="1"]')) return false;
   if (document.querySelector('.kv-app-overlay.is-page:not([hidden])')) return false;
   return true;
 }

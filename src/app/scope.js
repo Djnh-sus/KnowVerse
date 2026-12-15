@@ -268,28 +268,13 @@ function emitScopeChange() {
   window.dispatchEvent(new CustomEvent('kv:scope', { detail }));
 }
 
-export async function reloadScopes() {
-  const sb = window.KV_SB;
-  const me = getMe();
-  if (!sb || !me) {
-    availableScopes = [{ scope: 'public', scope_id: null, name: 'Cộng đồng', grade_id: null }];
-    activeScope = { type: 'public', id: null, name: 'Cộng đồng', gradeId: null, schoolId: null };
-    pushScopeToDualUI();
-    emitScopeChange();
-    return activeScope;
-  }
+let reloadScopesInflight = null;
 
-  const has05b = await probeSchema05b(sb);
-  if (has05b) {
-    const { data, error } = await sb.rpc('my_scopes');
-    if (!error && Array.isArray(data) && data.length > 0) {
-      availableScopes = data;
-    } else {
-      availableScopes = [{ scope: 'public', scope_id: null, name: 'Cộng đồng', grade_id: null }];
-    }
-  } else {
-    availableScopes = [{ scope: 'public', scope_id: null, name: 'Cộng đồng', grade_id: null }];
-  }
+function applyAvailableScopes(rows) {
+  availableScopes =
+    Array.isArray(rows) && rows.length > 0
+      ? rows
+      : [{ scope: 'public', scope_id: null, name: 'Cộng đồng', grade_id: null }];
 
   const saved = readSavedScope();
   activeScope = normalizeSelection(saved);
@@ -297,6 +282,31 @@ export async function reloadScopes() {
   pushScopeToDualUI();
   emitScopeChange();
   return activeScope;
+}
+
+export async function reloadScopes() {
+  const sb = window.KV_SB;
+  const me = getMe();
+  if (!sb || !me) {
+    return applyAvailableScopes(null);
+  }
+
+  if (reloadScopesInflight) return reloadScopesInflight;
+
+  reloadScopesInflight = (async () => {
+    const has05b = await probeSchema05b(sb);
+    if (has05b) {
+      const { data, error } = await sb.rpc('my_scopes');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return applyAvailableScopes(data);
+      }
+    }
+    return applyAvailableScopes(null);
+  })().finally(() => {
+    reloadScopesInflight = null;
+  });
+
+  return reloadScopesInflight;
 }
 
 export function getScope() {
@@ -333,16 +343,23 @@ export function syncScopeToMountedMode() {
   pushScopeToDualUI();
 }
 
+function syncScopesFromMe(me) {
+  if (!me) {
+    applyAvailableScopes(null);
+    return;
+  }
+  if (Array.isArray(me.scopes) && me.scopes.length > 0) {
+    applyAvailableScopes(me.scopes);
+    return;
+  }
+  if (!me._fromCache) {
+    reloadScopes();
+  }
+}
+
 export function initScope() {
   onMeChange((me) => {
-    if (!me) {
-      availableScopes = [{ scope: 'public', scope_id: null, name: 'Cộng đồng', grade_id: null }];
-      activeScope = { type: 'public', id: null, name: 'Cộng đồng', gradeId: null, schoolId: null };
-      pushScopeToDualUI();
-      emitScopeChange();
-      return;
-    }
-    reloadScopes();
+    syncScopesFromMe(me);
   });
 
   // Nhận thay đổi khi người dùng bấm chọn Chung / Trường / Lớp từ popover 3D hoặc Nhẹ
@@ -369,7 +386,8 @@ export function initScope() {
     onScopeChange,
   };
 
-  if (getMe()) {
-    reloadScopes();
+  const initialMe = getMe();
+  if (initialMe) {
+    syncScopesFromMe(initialMe);
   }
 }

@@ -3,6 +3,7 @@ import { getMe, fetchSchoolManagersWithProfiles } from '../../app/session.js';
 import { probeSchema05b, isMissingSchemaError } from '../../app/capabilities.js';
 import { translateError } from '../../app/errors.js';
 import { triggerMailOutbox } from '../../app/mail-trigger.js';
+import { triggerPushOutbox } from '../../app/push-client.js';
 import { renderDoc } from '../editor/doc.js';
 import { openPublicProfileCard } from '../content/reader-view.js';
 import { registerManageTab, setReviewBadgeCount, createManageWorkspace } from '../../ui/manage-shell.js';
@@ -300,6 +301,7 @@ function openReviewDetailModal(item, { me, onReviewed }) {
               });
               if (error) throw error;
               triggerMailOutbox();
+              triggerPushOutbox();
               showToast('Đã duyệt bài thành công!');
               modal.close();
               onReviewed?.();
@@ -338,6 +340,7 @@ function openReviewDetailModal(item, { me, onReviewed }) {
                   return false;
                 }
                 triggerMailOutbox();
+                triggerPushOutbox();
                 showToast('Đã từ chối bài và gửi lý do tới tác giả.');
                 modal.close();
                 onReviewed?.();

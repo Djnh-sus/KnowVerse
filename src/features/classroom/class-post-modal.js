@@ -18,7 +18,7 @@ export function openClassPostModal({
   const scope = getScope();
   const resolvedClassId = classId || (scope.type === 'class' ? scope.id : null);
   if (!resolvedClassId && !post?.class_id) {
-    showToast('Vui lòng chọn phạm vi Lớp trước khi giao bài cho lớp.');
+    showToast('Chọn phạm vi Lớp trước khi giao bài cho lớp.');
     return;
   }
 

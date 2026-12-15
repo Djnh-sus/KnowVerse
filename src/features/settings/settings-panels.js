@@ -2,6 +2,12 @@
 import { getMe } from '../../app/session.js';
 import { translateError } from '../../app/errors.js';
 import {
+  getDevicePushState,
+  enableDevicePush,
+  disableDevicePush,
+  sendDeviceTestPush,
+} from '../../app/push-client.js';
+import {
   promptPasswordConfirmation,
   checkHasPassword,
   promptSetPasswordDialog,
@@ -27,6 +33,7 @@ const FB_KIND_LABELS = {
 const DEFAULT_NOTIF_PREFS = {
   web: { review_result: true, class_posts: true, join_requests: true },
   email: { review_result: true, class_posts: true, join_requests: true },
+  push: { review_result: true, class_posts: true, join_requests: true },
 };
 
 const NOTIF_ITEMS = [
@@ -39,6 +46,7 @@ const NOTIF_ITEMS = [
 let cachedPrefsUserId = null;
 let cachedPrefs = structuredClone(DEFAULT_NOTIF_PREFS);
 let remoteSyncedUserId = null;
+let remoteSyncInFlightUid = null;
 
 function notifStorageKey(uid) {
   return `kv_notif_prefs_${uid || 'guest'}`;
@@ -52,6 +60,7 @@ function loadLocalNotifPrefs(uid) {
       const parsed = JSON.parse(saved);
       if (parsed?.web) next.web = { ...next.web, ...parsed.web };
       if (parsed?.email) next.email = { ...next.email, ...parsed.email };
+      if (parsed?.push) next.push = { ...next.push, ...parsed.push };
     }
   } catch {
     // Bỏ qua lỗi đọc bộ nhớ cục bộ
@@ -73,7 +82,10 @@ function applyPrefsToOverlay(overlay, prefs) {
   if (!overlay) return;
   let onCount = 0;
   for (const item of NOTIF_ITEMS) {
-    const val = prefs[item.channel]?.[item.key] !== false;
+    const val =
+      item.channel === 'email' && item.key === 'review_result'
+        ? prefs.email?.review_result !== false || prefs.email?.class_posts !== false
+        : prefs[item.channel]?.[item.key] !== false;
     if (val) onCount += 1;
     const sw = overlay.querySelector(
       `.kv-switch[data-notif-channel="${item.channel}"][data-notif-key="${item.key}"]`
@@ -91,20 +103,120 @@ function applyPrefsToOverlay(overlay, prefs) {
   }
 }
 
+async function syncDevicePushUI(overlay) {
+  if (!overlay) return;
+  const sw = overlay.querySelector('[data-push-device-switch]');
+  const descEl = overlay.querySelector('[data-push-device-desc]');
+  const testBtn = overlay.querySelector('[data-push-test-btn]');
+  if (!sw) return;
+
+  const st = await getDevicePushState();
+  if (!overlay.isConnected) return;
+
+  if (!st.supported) {
+    sw.disabled = true;
+    sw.setAttribute('aria-checked', 'false');
+    if (descEl) descEl.textContent = 'Trình duyệt này chưa hỗ trợ nhận thông báo trên thiết bị.';
+    if (testBtn) testBtn.hidden = true;
+    return;
+  }
+
+  if (!st.configured) {
+    sw.disabled = true;
+    sw.setAttribute('aria-checked', 'false');
+    if (descEl) descEl.textContent = 'Tính năng thông báo trên thiết bị hiện chưa mở.';
+    if (testBtn) testBtn.hidden = true;
+    return;
+  }
+
+  sw.disabled = false;
+  sw.setAttribute('aria-checked', String(st.subscribed));
+  if (testBtn) testBtn.hidden = !st.subscribed;
+
+  if (descEl) {
+    if (st.subscribed) {
+      descEl.textContent = 'Đang bật. Thông báo bài tập và kết quả duyệt sẽ hiện ngay trên máy này.';
+    } else if (st.permission === 'denied') {
+      descEl.textContent = 'Trình duyệt đang chặn thông báo. Bật lại quyền ở thanh địa chỉ.';
+    } else {
+      descEl.textContent = 'Nhận tin bài tập và kết quả duyệt ngay khi không mở trang.';
+    }
+  }
+}
+
+async function toggleDevicePush(nextVal, overlay) {
+  const sb = window.KV_SB;
+  const me = getMe();
+  const sw = overlay?.querySelector?.('[data-push-device-switch]') || null;
+  if (!sb || !me?.id) {
+    showToast('Bạn cần đăng nhập để bật thông báo.');
+    if (sw) sw.setAttribute('aria-checked', 'false');
+    return;
+  }
+
+  if (sw) sw.disabled = true;
+  try {
+    if (nextVal) {
+      const res = await enableDevicePush(sb);
+      if (!res.ok) {
+        if (res.error === 'permission_denied') {
+          showToast('Trình duyệt đang chặn thông báo. Hãy bật lại quyền ở thanh địa chỉ.', 4200);
+        } else if (res.error === 'permission_dismissed') {
+          showToast('Bạn chưa cấp quyền hiển thị thông báo trên thiết bị này.');
+        } else if (res.error === 'vapid_not_configured') {
+          showToast('Tính năng thông báo trên thiết bị hiện chưa sẵn sàng.');
+        } else if (res.error === 'unsupported') {
+          showToast('Trình duyệt hoặc thiết bị này chưa hỗ trợ nhận thông báo.');
+        } else {
+          showToast('Chưa thể bật thông báo lúc này.');
+        }
+      } else {
+        showToast('Đã bật thông báo trên thiết bị này.');
+      }
+    } else {
+      await disableDevicePush(sb);
+      showToast('Đã tắt thông báo trên thiết bị này.');
+    }
+  } catch {
+    showToast('Chưa thể cập nhật thông báo lúc này.');
+  } finally {
+    await syncDevicePushUI(overlay);
+  }
+}
+
+async function sendTestPushNotice(btnEl) {
+  if (btnEl) btnEl.disabled = true;
+  try {
+    const res = await sendDeviceTestPush();
+    if (res.ok) {
+      showToast('Đã gửi thông báo thử tới thiết bị này.');
+    } else if (res.error === 'no_subscription') {
+      showToast('Hãy bật thông báo trên thiết bị trước khi gửi thử.');
+    } else {
+      showToast('Không gửi được thông báo thử lúc này.');
+    }
+  } finally {
+    if (btnEl) btnEl.disabled = false;
+  }
+}
+
 function syncInlineSettings(overlay) {
   const me = getMe();
   const uid = me?.id || null;
   const prefs = getNotifPrefs(uid);
   applyPrefsToOverlay(overlay, prefs);
+  syncDevicePushUI(overlay);
 
   const sb = window.KV_SB;
-  if (!sb || !uid || remoteSyncedUserId === uid) return;
-  remoteSyncedUserId = uid;
+  if (!sb || !uid || remoteSyncedUserId === uid || remoteSyncInFlightUid === uid) return;
+  remoteSyncInFlightUid = uid;
   sb.rpc('my_notification_prefs')
     .then(({ data, error }) => {
       if (error || !data || typeof data !== 'object') return;
+      remoteSyncedUserId = uid;
       if (data.web) cachedPrefs.web = { ...cachedPrefs.web, ...data.web };
       if (data.email) cachedPrefs.email = { ...cachedPrefs.email, ...data.email };
+      if (data.push) cachedPrefs.push = { ...cachedPrefs.push, ...data.push };
       try {
         localStorage.setItem(notifStorageKey(uid), JSON.stringify(cachedPrefs));
       } catch {
@@ -112,15 +224,23 @@ function syncInlineSettings(overlay) {
       }
       applyPrefsToOverlay(overlay, cachedPrefs);
     })
-    .catch(() => {});
+    .catch(() => {})
+    .finally(() => {
+      if (remoteSyncInFlightUid === uid) remoteSyncInFlightUid = null;
+    });
 }
 
 async function toggleNotifPref(channel, key, nextVal, overlay) {
   const me = getMe();
   const uid = me?.id || null;
   const prefs = getNotifPrefs(uid);
+  const boolVal = Boolean(nextVal);
   if (!prefs[channel]) prefs[channel] = {};
-  prefs[channel][key] = Boolean(nextVal);
+  const patchPayload =
+    channel === 'email'
+      ? { review_result: boolVal, class_posts: boolVal, join_requests: boolVal }
+      : { [key]: boolVal };
+  Object.assign(prefs[channel], patchPayload);
   applyPrefsToOverlay(overlay, prefs);
 
   try {
@@ -132,12 +252,13 @@ async function toggleNotifPref(channel, key, nextVal, overlay) {
   const sb = window.KV_SB;
   if (sb && uid) {
     const { data, error } = await sb.rpc('update_notification_prefs', {
-      p_prefs: { [channel]: { [key]: Boolean(nextVal) } },
+      p_prefs: { [channel]: patchPayload },
     });
     if (!error) {
       if (data && typeof data === 'object') {
         if (data.web) cachedPrefs.web = { ...cachedPrefs.web, ...data.web };
         if (data.email) cachedPrefs.email = { ...cachedPrefs.email, ...data.email };
+        if (data.push) cachedPrefs.push = { ...cachedPrefs.push, ...data.push };
         applyPrefsToOverlay(overlay, cachedPrefs);
       }
       showToast('Đã lưu cài đặt thông báo.');
@@ -250,7 +371,7 @@ function openFeedbackDialog(initialFocus = 'compose') {
           h('div', { className: 'kv-q-head' }, h('span', { className: 'kv-app-label' }, 'Nội dung'), counter),
           msgArea
         ),
-        h('p', { className: 'kv-app-meta', style: { margin: 0 } }, 'Chưa hỗ trợ đính kèm ảnh. Nếu báo lỗi, vui lòng mô tả rõ thao tác thực hiện.'),
+        h('p', { className: 'kv-app-meta', style: { margin: 0 } }, 'Chưa hỗ trợ đính kèm ảnh. Nếu báo lỗi, hãy mô tả rõ thao tác thực hiện.'),
         h('div', { className: 'kv-app-actions-end' }, sendBtn)
       );
 
@@ -424,7 +545,7 @@ async function openChangePasswordDialog() {
             e.preventDefault();
             errEl.hidden = true;
             if (!oldPw.value) {
-              errEl.textContent = 'Vui lòng nhập mật khẩu hiện tại.';
+              errEl.textContent = 'Nhập mật khẩu hiện tại trước.';
               errEl.hidden = false;
               oldPw.focus();
               return;
@@ -459,7 +580,12 @@ async function openChangePasswordDialog() {
                   password: oldPw.value,
                 });
                 if (verifyErr) {
-                  errEl.textContent = 'Mật khẩu hiện tại không đúng. Nếu quên, hãy bấm "Quên mật khẩu?" ở trên.';
+                  const rawMsg = String(verifyErr.message || '').toLowerCase();
+                  if (/invalid login|invalid credentials/i.test(rawMsg)) {
+                    errEl.textContent = 'Mật khẩu hiện tại không đúng. Nếu quên, hãy bấm "Quên mật khẩu?" ở trên.';
+                  } else {
+                    errEl.textContent = translateError(verifyErr, 'Không xác thực được mật khẩu hiện tại.');
+                  }
                   errEl.hidden = false;
                   oldPw.focus();
                   return;
@@ -575,7 +701,7 @@ function openDeleteAccountDialog() {
       if (!result.ok) {
         const msg = translateError(
           result.code || result.error,
-          'Không thể xóa tài khoản lúc này. Vui lòng thử lại sau.'
+          'Không thể xóa tài khoản lúc này. Thử lại sau.'
         );
         showToast(msg);
         return false;
@@ -594,6 +720,8 @@ export function initSettingsFeature() {
   window.KV_SETTINGS = {
     syncInlineSettings,
     toggleNotifPref,
+    toggleDevicePush,
+    sendTestPush: sendTestPushNotice,
     runAction(action) {
       if (action === 'edit-profile') return openEditProfileDialog({ returnToSettings: true });
       if (action === 'change-password') return openChangePasswordDialog();

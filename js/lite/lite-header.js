@@ -216,10 +216,18 @@
     if (!btn || !scopeFinder || scopeFinder.isOpen) return;
     setGradeAccordionOpen(false, true);
     scopeFinder.open(btn, { autoFocus: true });
+    global.KV_NAV_STACK?.push?.({
+      id: 'kv-lite-scope-popover',
+      priority: 30,
+      trackHistory: false,
+      isOpen: () => Boolean(scopeFinder?.isOpen),
+      onBack: () => handleEscape(),
+    });
   }
 
   function closePopover(immediate) {
     const btn = st().qs('#liteGradeBtn');
+    global.KV_NAV_STACK?.remove?.('kv-lite-scope-popover');
     if (!btn || !scopeFinder || !scopeFinder.isOpen) return;
     setGradeAccordionOpen(false, true);
     scopeFinder.close(btn, Boolean(immediate));

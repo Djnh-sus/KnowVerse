@@ -3,7 +3,15 @@ import { getMe, refreshSession } from '../../app/session.js';
 import { reloadScopes } from '../../app/scope.js';
 import { probeSchema05b } from '../../app/capabilities.js';
 import { ERROR_MESSAGES, translateError } from '../../app/errors.js';
-import { h, clearEl, iconSchool, iconClass, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
+import {
+  h,
+  clearEl,
+  iconSchool,
+  iconClass,
+  renderStateBox,
+  swapLoadingToContent,
+  createSearchInputBox,
+} from '../../ui/dom.js';
 import { openConfirmDialog } from '../../ui/modal.js';
 import { createSlidingTabs } from '../../ui/select.js';
 import { showToast } from '../../ui/toast.js';
@@ -486,22 +494,20 @@ function paintSchoolList(listEl, schools, query, me, { sb, onRequested }) {
  * Thẻ tìm trường và gửi yêu cầu tham gia.
  */
 function buildSchoolSearchCard(schools, me, { sb, onRequested }) {
-  const searchInput = h('input', {
-    type: 'search',
-    className: 'kv-app-input',
-    placeholder: 'Tìm theo tên trường...',
-  });
   const listEl = h('div', { className: 'kv-compact-list' });
+  const searchBox = createSearchInputBox({
+    placeholder: 'Tìm theo tên trường...',
+    ariaLabel: 'Tìm theo tên trường',
+    onInput: (val) => paintSchoolList(listEl, schools, val, me, { sb, onRequested }),
+  });
 
-  const redraw = () => paintSchoolList(listEl, schools, searchInput.value, me, { sb, onRequested });
-  searchInput.addEventListener('input', redraw);
-  redraw();
+  paintSchoolList(listEl, schools, '', me, { sb, onRequested });
 
   return h(
     'div',
     { className: 'kv-app-card' },
     h('h3', { className: 'kv-app-card-title' }, 'Tìm trường'),
-    h('div', { className: 'kv-app-stack', style: { marginTop: '8px' } }, searchInput, listEl)
+    h('div', { className: 'kv-app-stack', style: { marginTop: '8px' } }, searchBox.element, listEl)
   );
 }
 
@@ -692,17 +698,17 @@ function paintClassList(listEl, classes, { gradeKey, query, me, sb, onRequested 
 function buildClassSearchCard(classes, me, { sb, onRequested, registerCleanup }) {
   let activeGrade = 'all';
 
-  const searchInput = h('input', {
-    type: 'search',
-    className: 'kv-app-input',
-    placeholder: 'Tìm tên lớp hoặc giáo viên chủ nhiệm...',
-  });
   const listEl = h('div', { className: 'kv-compact-list' });
+  const searchBox = createSearchInputBox({
+    placeholder: 'Tìm tên lớp hoặc giáo viên chủ nhiệm...',
+    ariaLabel: 'Tìm tên lớp hoặc giáo viên chủ nhiệm',
+    onInput: () => redraw(),
+  });
 
   const redraw = () =>
     paintClassList(listEl, classes, {
       gradeKey: activeGrade,
-      query: searchInput.value,
+      query: searchBox.input.value,
       me,
       sb,
       onRequested,
@@ -720,14 +726,13 @@ function buildClassSearchCard(classes, me, { sb, onRequested, registerCleanup })
   });
   registerCleanup?.(() => gradeTabs.destroy());
 
-  searchInput.addEventListener('input', redraw);
   redraw();
 
   return h(
     'div',
     { className: 'kv-app-card' },
     h('h3', { className: 'kv-app-card-title' }, 'Tìm lớp trong trường'),
-    h('div', { className: 'kv-app-stack', style: { marginTop: '10px' } }, gradeTabs.element, searchInput, listEl)
+    h('div', { className: 'kv-app-stack', style: { marginTop: '10px' } }, gradeTabs.element, searchBox.element, listEl)
   );
 }
 
@@ -746,7 +751,7 @@ export async function renderSchoolSection(container, opts = {}) {
   const sb = window.KV_SB;
   const me = getMe();
   if (!sb || !me) {
-    container.appendChild(renderStateBox('error', 'Vui lòng đăng nhập trước.'));
+    container.appendChild(renderStateBox('error', 'Bạn cần đăng nhập trước.'));
     return;
   }
 
@@ -912,7 +917,7 @@ export async function renderSchoolClassManager(container, opts = {}) {
     const sb = window.KV_SB;
     const me = getMe();
     if (!sb || !me) {
-      container.appendChild(renderStateBox('error', 'Vui lòng đăng nhập trước.'));
+      container.appendChild(renderStateBox('error', 'Bạn cần đăng nhập trước.'));
       return;
     }
 

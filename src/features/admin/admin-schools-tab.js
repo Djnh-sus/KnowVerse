@@ -321,7 +321,7 @@ async function renderSchoolDetailSubjects(detailStage, { sb, school, innerCleanu
                 h(
                   'span',
                   { className: 'kv-role-chip', dataset: { roleKind: 'school_subject' } },
-                  `QL môn trường · ${a.subjects?.name || 'Môn'} (K${a.subjects?.grade_id || '?'}) — ${a.profiles?.display_name || a.teacher_id} `,
+                  `QL môn trường · ${a.subjects?.name || 'Môn'} (K${a.subjects?.grade_id || '?'}) · ${a.profiles?.display_name || a.teacher_id} `,
                   h(
                     'button',
                     {
@@ -746,7 +746,7 @@ export async function renderAdminSchoolsTab({ sb, me, bodyHost, ws, setSubCleanu
         },
       },
       iconArrowLeft(),
-      'Quay lại danh sách trường'
+      'Quay về danh sách trường'
     );
 
     let subMode = 'members';

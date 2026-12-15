@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import { sendJson, isSameOrigin, readJsonBody, getSupabaseAdmin, resolveSiteUrl } from './_server-utils.js';
 import { processMailOutbox } from './_mail-worker.js';
+import { processPushOutbox } from './_push-worker.js';
 
 const TOKEN_RE = /^[a-f0-9]{64}$/i;
 
@@ -153,11 +154,14 @@ export default async function handler(req, res) {
       return sendJson(res, 500, { error: 'server_error' });
     }
 
-    // Đẩy ngay mail kết quả duyệt cho tác giả (không chặn kết quả trả về nếu SMTP lỗi)
-    await processMailOutbox(admin, {
-      maxBatch: 5,
-      siteUrl: resolveSiteUrl(req),
-    }).catch(() => {});
+    // Đẩy ngay mail và Web Push kết quả duyệt cho tác giả (không chặn kết quả trả về nếu lỗi)
+    await Promise.all([
+      processMailOutbox(admin, {
+        maxBatch: 5,
+        siteUrl: resolveSiteUrl(req),
+      }).catch(() => {}),
+      processPushOutbox(admin, { maxBatch: 5 }).catch(() => {}),
+    ]);
 
     return sendJson(res, 200, { ok: true, approved: approve });
   } catch {

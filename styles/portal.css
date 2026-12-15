@@ -29,9 +29,20 @@ body.booting-3d #subjectFinder {
   pointer-events: none;
 }
 
-/* Khóa cuộn nền khi mở modal portal */
-body.kv-modal-open {
+/* Khóa cuộn nền khi mở modal portal hoặc trang toàn màn:
+   trên Lite chỉ khóa html.lite-root (scroll root duy nhất), giữ body.lite overflow-y: visible
+   để #liteHeader (position: sticky) không bật lên đầu trang và không cắt hụt chiều cao nền sao. */
+body:not(.lite).kv-modal-open,
+body:not(.lite).kv-shell-open,
+html.lite-root:has(body.kv-modal-open),
+html.lite-root:has(body.kv-shell-open) {
   overflow: hidden !important;
+}
+
+/* Lenis 1.3.1 đặt overflow: clip trên .lenis-stopped khiến vùng cuộn cục bộ (vd. .kv-shell-scroll, .kv-app-body)
+   mất scroll container và tụt scrollTop về 0 khi stop()/khôi phục; giữ overflow: hidden để bảo toàn vị trí cuộn. */
+.lenis:not(.lenis-autoToggle).lenis-stopped {
+  overflow: hidden;
 }
 
 /* Bảo đảm khung đăng nhập cuộn gọn và thanh cuộn tối nếu mở trên màn hình cực thấp */

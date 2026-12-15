@@ -29,7 +29,7 @@ if (form) {
 
   if (!url || !key) {
     portal?.endBoot?.();
-    popup('Thiếu cấu hình Supabase: kiểm tra file .env.local (xem README.md).', 5000);
+    popup('Thiếu cấu hình kết nối máy chủ.', 5000);
     throw new Error('Missing VITE_SUPABASE_URL / VITE_SUPABASE_PUBLISHABLE_KEY');
   }
 
@@ -142,6 +142,8 @@ if (form) {
   let mode = 'welcome';
   let pendingUser = null;
   let manualSignOut = false;
+  let checkingAuthExpiry = false;
+  let authExpiredHandled = false;
   let needPassword = false;
   let verifyEmail = '';
   let verifyJustSent = true;
@@ -264,12 +266,12 @@ if (form) {
       return 'Liên kết đã hết hạn hoặc đã được dùng rồi.';
     }
     if (code === 'over_email_send_rate_limit' || wait) {
-      return wait ? `Vừa gửi thư xong, vui lòng đợi ${wait[1]} giây rồi thử lại.` : 'Gửi email quá nhiều lần, vui lòng đợi ít phút rồi thử lại.';
+      return wait ? `Vừa gửi thư xong, đợi ${wait[1]} giây rồi thử lại.` : 'Gửi email quá nhiều lần, đợi ít phút rồi thử lại.';
     }
     if (code === 'email_address_not_authorized') return 'Máy chủ chưa được phép gửi thư tới email này.';
     if (code === 'weak_password' || /at least|weak/i.test(msg)) return 'Mật khẩu quá ngắn hoặc quá yếu.';
-    if (/rate limit|too many/i.test(msg)) return 'Thao tác quá nhiều lần. Vui lòng đợi ít phút rồi thử lại.';
-    if (/fetch|network/i.test(msg)) return 'Không kết nối được máy chủ Supabase.';
+    if (/rate limit|too many/i.test(msg)) return 'Thao tác quá nhiều lần. Đợi ít phút rồi thử lại.';
+    if (/fetch|network/i.test(msg)) return 'Không kết nối được máy chủ dữ liệu.';
     return `Có lỗi: ${msg}`;
   };
 
@@ -337,7 +339,10 @@ if (form) {
     }
   }
 
+  let creatingProfile = false;
+
   async function createProfile(user, rawName) {
+    if (creatingProfile) return;
     const cleanName = (rawName || '').trim();
     if (cleanName.length < 2 || cleanName.length > 30) {
       portal?.showLoginStep?.();
@@ -346,31 +351,46 @@ if (form) {
       focusFirstInvalid(['name']);
       return;
     }
-    const { data, error } = await sb
-      .from('profiles')
-      .insert({ id: user.id, display_name: cleanName })
-      .select('display_name, role, created_at, avatar_path')
-      .single();
+    creatingProfile = true;
+    try {
+      const { data, error } = await sb
+        .from('profiles')
+        .insert({ id: user.id, display_name: cleanName })
+        .select('display_name, role, created_at, avatar_path')
+        .single();
 
-    if (!error) {
-      return enterPortal(user, data || { display_name: cleanName, role: 'user' });
-    }
-    if (error.code === '23505') {
-      pendingUser = user;
-      nameEl.value = cleanName;
+      if (!error) {
+        return enterPortal(user, data || { display_name: cleanName, role: 'user' });
+      }
+      if (error.code === '23505') {
+        // Kiểm tra lại xem hồ sơ của chính user này đã tồn tại sẵn chưa (tránh báo nhầm trùng tên khi bấm gửi lặp)
+        const { data: existingProfile } = await sb
+          .from('profiles')
+          .select('display_name, role, created_at, avatar_path')
+          .eq('id', user.id)
+          .maybeSingle();
+        if (existingProfile) {
+          return enterPortal(user, existingProfile);
+        }
+        pendingUser = user;
+        nameEl.value = cleanName;
+        portal?.showLoginStep?.();
+        setMode('profile');
+        setFieldError('name', 'Tên này đã có người dùng');
+        focusFirstInvalid(['name']);
+        return;
+      }
       portal?.showLoginStep?.();
-      setMode('profile');
-      setFieldError('name', 'Tên này đã có người dùng');
-      focusFirstInvalid(['name']);
-      return;
+      popup(viError(error), 3600);
+    } finally {
+      creatingProfile = false;
     }
-    portal?.showLoginStep?.();
-    popup(viError(error), 3600);
   }
 
   async function afterAuth(user) {
+    authExpiredHandled = false;
     try {
-      const cachedRaw = localStorage.getItem(`kv_me_cache_v2_${user.id}`);
+      const cachedRaw = localStorage.getItem(`kv_me_cache_v3_${user.id}`);
       if (cachedRaw) {
         const cached = JSON.parse(cachedRaw);
         if (cached && cached.id === user.id && cached.name) {
@@ -498,7 +518,7 @@ if (form) {
         if (error) throw error;
         verifyJustSent = true;
         syncVerifySubtitle();
-        popup('Đã gửi lại email xác nhận. Vui lòng kiểm tra hộp thư đến hoặc thư rác.', 3400);
+        popup('Đã gửi lại email xác nhận. Kiểm tra hộp thư đến hoặc thư rác.', 3400);
         return startCooldown(60);
       }
       if (mode === 'reset') {
@@ -551,7 +571,7 @@ if (form) {
         pass2El.value = '';
         setMode('verify', { animate: true });
         startCooldown(60);
-        return popup('Đã gửi email xác nhận. Vui lòng kiểm tra hộp thư đến hoặc thư rác.', 3400);
+        return popup('Đã gửi email xác nhận. Kiểm tra hộp thư đến hoặc thư rác.', 3400);
       }
       portal?.clearModeChosen?.();
       await createProfile(data.user, nm);
@@ -568,7 +588,7 @@ if (form) {
       toggleBtn.disabled = true;
       manualSignOut = true;
       try {
-        await sb.auth.signOut();
+        await sb.auth.signOut({ scope: 'local' });
       } finally {
         manualSignOut = false;
         toggleBtn.disabled = false;
@@ -622,7 +642,7 @@ if (form) {
       portal?.clearModeChosen?.();
       manualSignOut = true;
       try {
-        await sb.auth.signOut();
+        await sb.auth.signOut({ scope: 'local' });
       } finally {
         manualSignOut = false;
       }
@@ -673,6 +693,51 @@ if (form) {
     },
   };
 
+  async function verifyAndRecoverExpiredSession() {
+    if (checkingAuthExpiry || authExpiredHandled || manualSignOut || resetting) return;
+    checkingAuthExpiry = true;
+    try {
+      const { data: sData } = await sb.auth.getSession();
+      let sessionDead = !sData?.session?.access_token;
+
+      if (!sessionDead) {
+        const { data: uData, error: uErr } = await sb.auth.getUser();
+        if (uData?.user) return;
+        const status = Number(uErr?.status || 0);
+        const msg = String(uErr?.message || '');
+        const isNetworkIssue =
+          status >= 500 ||
+          uErr?.name === 'AuthRetryableFetchError' ||
+          /failed to fetch|networkerror|load failed/i.test(msg);
+        if (isNetworkIssue) return;
+        sessionDead = true;
+      }
+
+      if (!sessionDead) return;
+      authExpiredHandled = true;
+      popup('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.', 4200);
+      manualSignOut = true;
+      try {
+        await sb.auth.signOut({ scope: 'local' }).catch(() => {});
+      } finally {
+        manualSignOut = false;
+      }
+      window.dispatchEvent(new CustomEvent('kv:auth', { detail: null }));
+      portal?.clearModeChosen?.();
+      window.setTimeout(() => {
+        portal?.onRemoteSignOut?.();
+      }, 950);
+    } catch {
+      // Không đăng xuất nhầm khi mất mạng tạm thời
+    } finally {
+      checkingAuthExpiry = false;
+    }
+  }
+
+  window.addEventListener('kv:auth-expired', () => {
+    verifyAndRecoverExpiredSession();
+  });
+
   sb.auth.onAuthStateChange((event) => {
     if (event === 'SIGNED_OUT') {
       window.dispatchEvent(new CustomEvent('kv:auth', { detail: null }));
@@ -706,7 +771,7 @@ if (form) {
 
     const startupError = linkHasError
       ? linkErrorCode === 'otp_expired'
-        ? 'Liên kết đã hết hạn hoặc đã được sử dụng. Vui lòng gửi yêu cầu mới.'
+        ? 'Liên kết đã hết hạn hoặc đã được sử dụng. Hãy gửi yêu cầu mới.'
         : 'Đăng nhập không thành công, hãy thử lại.'
       : '';
     if (linkHasError) cleanUrl();
@@ -728,7 +793,7 @@ if (form) {
         if (startupError) {
           popup(startupError, 4000);
         } else if (hasOAuthCode) {
-          popup('Không thể hoàn tất đăng nhập. Vui lòng mở liên kết trên cùng trình duyệt đã gửi yêu cầu.', 4200);
+          popup('Không thể hoàn tất đăng nhập. Hãy mở liên kết trên cùng trình duyệt đã gửi yêu cầu.', 4200);
         }
       }
     } catch (err) {

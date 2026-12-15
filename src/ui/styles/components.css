@@ -55,6 +55,8 @@
   font-size: 15px;
   font-weight: 700;
   color: var(--text, #eef1f6);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .kv-app-desc {
@@ -91,6 +93,7 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
+  max-width: 100%;
   min-height: 44px;
   padding: 9px 16px;
   border-radius: var(--radius-sm, 12px);
@@ -98,7 +101,18 @@
   font-size: 13.5px;
   font-weight: 680;
   line-height: 1.2;
+  text-align: center;
   transition: background 0.15s var(--kv-ease-out), border-color 0.15s var(--kv-ease-out), transform 0.1s var(--kv-ease-out), opacity 0.15s ease;
+}
+
+.kv-pill-row {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.kv-chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .kv-app-btn:active:not(:disabled) { transform: scale(0.97); }
@@ -387,8 +401,35 @@ h4 + .kv-app-state.is-empty {
 
 .kv-inline-form .kv-app-input,
 .kv-inline-form .kv-app-select {
-  flex: 1;
-  min-width: 160px;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.kv-inline-form.is-nowrap-desktop {
+  flex-wrap: nowrap;
+}
+
+.kv-inline-form.is-nowrap-desktop > .kv-app-btn {
+  flex-shrink: 0;
+}
+
+@media (max-width: 540px) {
+  .kv-inline-form.is-nowrap-desktop {
+    flex-wrap: wrap;
+  }
+}
+
+.kv-shell-search-box.is-inline {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.kv-shell-search-box.is-inline[hidden] {
+  display: none;
+}
+
+.kv-shell-search-box.is-inline .kv-shell-search-input {
+  border-radius: 12px !important;
 }
 
 .kv-compact-list {
@@ -435,15 +476,31 @@ h4 + .kv-app-state.is-empty {
 .kv-compact-row > :first-child {
   min-width: 0;
   flex: 1 1 0;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .kv-compact-row > :last-child:not(:first-child) {
   flex-shrink: 0;
+  max-width: 100%;
 }
 
 .kv-compact-row.is-multi-action {
   flex-wrap: wrap;
+}
+
+@media (max-width: 540px) {
+  .kv-compact-row {
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+  .kv-contrib-card {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .kv-contrib-right {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 
 @media (max-width: 900px) {
@@ -474,14 +531,17 @@ h4 + .kv-app-state.is-empty {
 .kv-row-main-flex {
   min-width: 0;
   flex: 1 1 0;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .kv-row-actions-flex {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
   flex-shrink: 0;
+  max-width: 100%;
 }
 
 .kv-meta-lines {
@@ -784,5 +844,90 @@ h4 + .kv-app-state.is-empty {
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+/* Action Toast nổi góc trên (có nút "Chuyển ngay" khi được duyệt vào Trường/Lớp) */
+.kv-action-toast {
+  position: fixed;
+  top: max(16px, var(--safe-top, 14px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 125;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: min(560px, calc(100vw - 24px));
+  padding: 10px 12px 10px 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: #141418;
+  color: #f4f4f5;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  pointer-events: auto;
+}
+
+.kv-action-toast-text {
+  font-size: 13.5px;
+  font-weight: 560;
+  line-height: 1.4;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: break-word;
+}
+
+.kv-action-toast-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.kv-action-toast-btn {
+  border: 0;
+  border-radius: 10px;
+  padding: 7px 12px;
+  min-height: 34px;
+  background: #f4f4f5;
+  color: #09090b;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 100ms var(--kv-ease-out), opacity 140ms ease;
+}
+
+.kv-action-toast-btn:active {
+  transform: scale(0.96);
+}
+
+.kv-action-toast-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d4d8;
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+@media (max-width: 480px) {
+  .kv-action-toast {
+    flex-wrap: wrap;
+    width: calc(100vw - 24px);
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .kv-action-toast-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 

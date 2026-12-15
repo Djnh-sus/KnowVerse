@@ -1,10 +1,18 @@
-// src/features/profile/personal-notifications.js — Quản lý thông báo realtime & tab "Thông báo".
+// src/features/profile/personal-notifications.js — Quản lý thông báo realtime, tự đồng bộ phạm vi Trường/Lớp tức thì & tab "Thông báo".
 import { isMissingSchemaError } from '../../app/capabilities.js';
+import { refreshSession } from '../../app/session.js';
+import { reloadScopes, setScope } from '../../app/scope.js';
+import { invalidateDataCache, loadForCurrentState } from '../../app/study-data-adapter.js';
 import { h, clearEl, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
-import { showToast } from '../../ui/toast.js';
+import { showToast, showActionToast } from '../../ui/toast.js';
 
 let unreadCount = 0;
 let realtimeChannel = null;
+let realtimeUserId = null;
+let membershipRefreshTimer = 0;
+let pendingMembershipHint = null;
+let lastAnnouncementKey = '';
+let lastAnnouncementAt = 0;
 
 export function getUnreadCount() {
   return unreadCount;
@@ -91,6 +99,9 @@ export async function refreshUnreadNotifications(me, { announceReview = false } 
 }
 
 export function teardownRealtimeNotifications() {
+  clearTimeout(membershipRefreshTimer);
+  membershipRefreshTimer = 0;
+  pendingMembershipHint = null;
   if (realtimeChannel && window.KV_SB) {
     try {
       window.KV_SB.removeChannel(realtimeChannel);
@@ -99,12 +110,77 @@ export function teardownRealtimeNotifications() {
     }
   }
   realtimeChannel = null;
+  realtimeUserId = null;
+}
+
+function shouldDedupeAnnouncement(key) {
+  const now = Date.now();
+  if (key && key === lastAnnouncementKey && now - lastAnnouncementAt < 4000) {
+    return true;
+  }
+  lastAnnouncementKey = key || '';
+  lastAnnouncementAt = now;
+  return false;
+}
+
+async function applyLiveMembershipRefresh(hint) {
+  try {
+    await refreshSession();
+    await reloadScopes();
+    invalidateDataCache();
+    loadForCurrentState({ force: true });
+    window.KnowVersePortal?.refreshAccountOverlay?.();
+  } catch (err) {
+    console.warn('[KV_NOTIF] Không tự làm mới được phạm vi Trường/Lớp:', err?.message || err);
+  }
+
+  if (!hint?.targetScope?.type) return;
+  const dedupeKey = `${hint.targetScope.type}:${hint.targetScope.id || ''}`;
+  if (shouldDedupeAnnouncement(dedupeKey)) return;
+
+  const text =
+    hint.message ||
+    (hint.targetScope.type === 'class'
+      ? 'Bạn vừa được duyệt vào lớp mới. Phạm vi lớp đã sẵn sàng.'
+      : 'Bạn vừa được duyệt vào trường mới. Phạm vi trường đã sẵn sàng.');
+
+  showActionToast(text, {
+    actionLabel: 'Chuyển ngay',
+    duration: 8000,
+    onAction: () => {
+      setScope(hint.targetScope);
+      if (window.KV_SHELL?.getActivePageId?.()) {
+        window.KV_SHELL.closePage?.();
+      }
+    },
+  });
+}
+
+function scheduleLiveMembershipRefresh(hint = null) {
+  if (hint?.targetScope) {
+    pendingMembershipHint = {
+      ...(pendingMembershipHint || {}),
+      ...hint,
+      message: hint.message || pendingMembershipHint?.message || '',
+    };
+  }
+  clearTimeout(membershipRefreshTimer);
+  membershipRefreshTimer = window.setTimeout(() => {
+    const snap = pendingMembershipHint;
+    pendingMembershipHint = null;
+    applyLiveMembershipRefresh(snap);
+  }, 240);
 }
 
 export function setupRealtimeNotifications(me) {
-  teardownRealtimeNotifications();
   const sb = window.KV_SB;
-  if (!sb || !me?.id) return;
+  if (!sb || !me?.id) {
+    teardownRealtimeNotifications();
+    return;
+  }
+  if (realtimeChannel && realtimeUserId === me.id) return;
+  teardownRealtimeNotifications();
+  realtimeUserId = me.id;
 
   realtimeChannel = sb
     .channel(`kv-notifs-${me.id}`)
@@ -118,8 +194,26 @@ export function setupRealtimeNotifications(me) {
       },
       (payload) => {
         const row = payload?.new;
-        if (row && !row.is_read) {
+        if (!row) return;
+        if (!row.is_read) {
           updateNotifBadge(unreadCount + 1);
+        }
+
+        const ref = row.link_ref && typeof row.link_ref === 'object' ? row.link_ref : null;
+        if (row.kind === 'join_result' && ref?.approved === true && (ref.type === 'school' || ref.type === 'class')) {
+          const targetId = ref.type === 'class' ? ref.class_id || null : ref.school_id || null;
+          scheduleLiveMembershipRefresh({
+            targetScope: { type: ref.type, id: targetId },
+            message: row.title || (ref.type === 'class' ? 'Bạn đã được duyệt vào lớp mới.' : 'Bạn đã được duyệt vào trường mới.'),
+          });
+          return;
+        }
+
+        if (row.kind === 'class_post') {
+          invalidateDataCache();
+        }
+
+        if (!row.is_read) {
           if (row.kind === 'review_result' && row.id) {
             const shown = readShownNotifIds(me.id);
             shown.add(row.id);
@@ -129,6 +223,74 @@ export function setupRealtimeNotifications(me) {
           } else if (row.title) {
             showToast(row.title, 3600);
           }
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'class_members',
+        filter: `student_id=eq.${me.id}`,
+      },
+      (payload) => {
+        const classId = payload?.new?.class_id || null;
+        scheduleLiveMembershipRefresh(
+          classId
+            ? {
+                targetScope: { type: 'class', id: classId },
+                message: 'Bạn vừa được thêm vào một lớp học mới.',
+              }
+            : null
+        );
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'DELETE',
+        schema: 'public',
+        table: 'class_members',
+        filter: `student_id=eq.${me.id}`,
+      },
+      () => {
+        scheduleLiveMembershipRefresh(null);
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'school_join_requests',
+        filter: `user_id=eq.${me.id}`,
+      },
+      (payload) => {
+        const row = payload?.new;
+        if (row?.status === 'approved' && row.school_id) {
+          scheduleLiveMembershipRefresh({
+            targetScope: { type: 'school', id: row.school_id },
+            message: 'Yêu cầu vào trường của bạn đã được duyệt.',
+          });
+        }
+      }
+    )
+    .on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'class_join_requests',
+        filter: `user_id=eq.${me.id}`,
+      },
+      (payload) => {
+        const row = payload?.new;
+        if (row?.status === 'approved' && row.class_id) {
+          scheduleLiveMembershipRefresh({
+            targetScope: { type: 'class', id: row.class_id },
+            message: 'Yêu cầu vào lớp của bạn đã được duyệt.',
+          });
         }
       }
     )

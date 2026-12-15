@@ -3,6 +3,7 @@ import { probeSchema05b } from '../../app/capabilities.js';
 import { translateError } from '../../app/errors.js';
 import { buildShareUrl, copyTextToClipboard } from '../../app/content-router.js';
 import { triggerMailOutbox } from '../../app/mail-trigger.js';
+import { triggerPushOutbox } from '../../app/push-client.js';
 import { invalidateDataCache, loadForCurrentState } from '../../app/study-data-adapter.js';
 import { sanitizeDoc, renderArtifact } from './doc.js';
 import { createContributionOnServer } from './contribution-helpers.js';
@@ -17,7 +18,7 @@ import { showToast } from '../../ui/toast.js';
 
 function getRevisionKindLabel(kind) {
   if (kind === 'quiz') return 'Bộ đề tự luyện';
-  if (kind === 'artifact') return 'File HTML tương tác';
+  if (kind === 'artifact') return 'Tệp HTML tương tác';
   if (kind === 'summary') return 'Tóm tắt & Công thức';
   return 'Bài kiến thức';
 }
@@ -121,7 +122,7 @@ function mountArtifactWorkspace(workspaceEl, { initialHtml, onBodyChange }) {
     if (!f) return;
     const txt = await f.text();
     if (txt.length > 200000) {
-      showToast('File HTML vượt quá 200.000 ký tự.');
+      showToast('Tệp HTML vượt quá 200.000 ký tự.');
       return;
     }
     htmlArea.value = txt;
@@ -179,7 +180,9 @@ export function openRevisionEditor({
     Number.isInteger(Number(initialBody?.session_question_count)) && Number(initialBody.session_question_count) > 0
       ? Number(initialBody.session_question_count)
       : null;
+  let currentTypeQuotas = initialBody?.type_quotas && typeof initialBody.type_quotas === 'object' ? initialBody.type_quotas : null;
   let currentShuffleQuestions = initialBody?.shuffle_questions !== false;
+  let currentShuffleOptions = initialBody?.shuffle_options !== false;
   let currentQuestions = Array.isArray(initialQuestions) ? initialQuestions : [];
   let dirty = Boolean(!activeRevisionId);
   let saving = false;
@@ -224,7 +227,7 @@ export function openRevisionEditor({
               ? buildShareUrl(kind, activeContributionId, { accessCode })
               : buildShareUrl(kind, activeContributionId);
             const ok = await copyTextToClipboard(url);
-            showToast(ok ? 'Đã sao chép liên kết bài viết.' : 'Không sao chép được liên kết. Vui lòng thử lại.');
+            showToast(ok ? 'Đã sao chép liên kết bài viết.' : 'Không sao chép được liên kết. Hãy thử lại.');
           },
         },
         'Sao chép liên kết'
@@ -307,7 +310,9 @@ export function openRevisionEditor({
           content: [{ type: 'paragraph', content: [{ type: 'text', text: currentTitle.trim() }] }],
           ...(currentTimeLimitSec > 0 ? { time_limit_sec: currentTimeLimitSec } : {}),
           ...(fixedCount ? { session_question_count: fixedCount } : {}),
+          ...(fixedCount && currentTypeQuotas ? { type_quotas: currentTypeQuotas } : {}),
           shuffle_questions: Boolean(currentShuffleQuestions),
+          shuffle_options: Boolean(currentShuffleOptions),
         };
       }
 
@@ -389,7 +394,7 @@ export function openRevisionEditor({
           return true;
         } catch (err) {
           statusText.textContent = 'Lưu nháp thất bại';
-          if (!silent) showToast(translateError(err));
+          showToast(translateError(err), 4200);
           return false;
         } finally {
           saving = false;
@@ -402,7 +407,7 @@ export function openRevisionEditor({
       submitBtn.addEventListener('click', async () => {
         const validation = runValidationUI();
         if (validation.hasErrors) {
-          showToast('Vui lòng sửa hết các lỗi đỏ trước khi gửi duyệt.');
+          showToast('Cần sửa hết các lỗi đỏ trước khi gửi duyệt.');
           return;
         }
         submitBtn.disabled = true;
@@ -427,7 +432,10 @@ export function openRevisionEditor({
             .maybeSingle();
 
           const autoApproved = checkRow?.published_revision_id === activeRevisionId;
-          if (!autoApproved) triggerMailOutbox();
+          if (!autoApproved) {
+            triggerMailOutbox();
+            triggerPushOutbox();
+          }
 
           const okMsg =
             visibility === 'private'
@@ -493,8 +501,14 @@ export function openRevisionEditor({
               if (Number.isInteger(Number(revRow.body?.session_question_count)) && Number(revRow.body.session_question_count) > 0) {
                 currentSessionQuestionCount = Number(revRow.body.session_question_count);
               }
+              if (revRow.body?.type_quotas && typeof revRow.body.type_quotas === 'object') {
+                currentTypeQuotas = revRow.body.type_quotas;
+              }
               if (typeof revRow.body?.shuffle_questions === 'boolean') {
                 currentShuffleQuestions = revRow.body.shuffle_questions;
+              }
+              if (typeof revRow.body?.shuffle_options === 'boolean') {
+                currentShuffleOptions = revRow.body.shuffle_options;
               }
             }
             if (qRows) currentQuestions = qRows;
@@ -517,12 +531,16 @@ export function openRevisionEditor({
             quizSettingsCtrl = mountQuizAuthorSettings(settingsHost, {
               timeLimitSec: currentTimeLimitSec,
               sessionQuestionCount: currentSessionQuestionCount,
+              typeQuotas: currentTypeQuotas,
               shuffleQuestions: currentShuffleQuestions,
-              totalQuestions: currentQuestions.length,
+              shuffleOptions: currentShuffleOptions,
+              questions: currentQuestions,
               onChange: (cfg) => {
                 currentTimeLimitSec = cfg.timeLimitSec;
                 currentSessionQuestionCount = cfg.sessionQuestionCount;
+                currentTypeQuotas = cfg.typeQuotas;
                 currentShuffleQuestions = cfg.shuffleQuestions;
+                currentShuffleOptions = cfg.shuffleOptions;
                 dirty = true;
                 runValidationUI();
               },
@@ -532,7 +550,7 @@ export function openRevisionEditor({
               onChange: (qs) => {
                 currentQuestions = qs;
                 dirty = true;
-                quizSettingsCtrl?.setTotalQuestions(qs.length);
+                quizSettingsCtrl?.setQuestionPool(qs);
                 runValidationUI();
               },
             });

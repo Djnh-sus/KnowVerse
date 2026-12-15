@@ -17,6 +17,7 @@ import { createUserPicker } from '../../ui/user-picker.js';
 import { animateSubviewSwap } from '../../ui/list-rows.js';
 import { h, clearEl, slugifyVi, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
 import { openConfirmDialog } from '../../ui/modal.js';
+import { pushNavLayer, removeNavLayer, NAV_PRIORITIES } from '../../app/nav-stack.js';
 import { showToast } from '../../ui/toast.js';
 
 export function groupSubjectsBySlug(rows) {
@@ -194,7 +195,7 @@ function buildCreateSystemSubjectDrawer(sb, getCachedSubs, onCreated) {
     h(
       'p',
       { className: 'kv-app-meta', style: { margin: 0 } },
-      'Hệ thống tự động gợi ý biểu tượng 2D và vệ tinh 3D theo tên môn học.'
+      'Tự động gợi ý biểu tượng 2D và vệ tinh 3D theo tên môn học.'
     ),
     h('div', { className: 'kv-app-actions-end' }, createSubBtn)
   );
@@ -765,18 +766,28 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
     detailCleanup = null;
   };
 
-  const onEscBack = (e) => {
-    if (e.key === 'Escape' && activeSubjectSlug) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      activeSubjectSlug = null;
-      renderView(-1);
+  const DETAIL_NAV_ID = 'kv-admin-subject-detail';
+
+  const syncDetailNavLayer = (isDetailOpen) => {
+    if (isDetailOpen) {
+      pushNavLayer({
+        id: DETAIL_NAV_ID,
+        priority: NAV_PRIORITIES.SUBVIEW,
+        trackHistory: false,
+        isOpen: () => Boolean(activeSubjectSlug && bodyHost.isConnected),
+        onBack: () => {
+          if (!activeSubjectSlug) return;
+          activeSubjectSlug = null;
+          renderView(-1);
+        },
+      });
+    } else {
+      removeNavLayer(DETAIL_NAV_ID);
     }
   };
-  document.addEventListener('keydown', onEscBack, true);
 
   setSubCleanup(() => {
-    document.removeEventListener('keydown', onEscBack, true);
+    removeNavLayer(DETAIL_NAV_ID);
     runDetailCleanup();
   });
 
@@ -949,7 +960,7 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
         },
       },
       iconArrowLeft(),
-      'Quay lại'
+      'Quay về'
     );
 
     ws.setTopBar({ title: `Môn ${group.fullName}` });
@@ -1020,7 +1031,6 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
           badgeEl: h(
             'div',
             { className: 'kv-pill-row' },
-            group.fullName !== group.name ? h('span', { className: 'kv-chip' }, `3D: ${group.name}`) : null,
             h('span', { className: 'kv-chip' }, `Mã: ${group.slug}`)
           ),
         })
@@ -1039,11 +1049,13 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
       const target = groups.find((g) => g.slug === activeSubjectSlug);
       if (target) {
         renderDetailView(target);
+        syncDetailNavLayer(true);
         if (dir !== 0) animateSubviewSwap(bodyHost, dir);
         return;
       }
       activeSubjectSlug = null;
     }
+    syncDetailNavLayer(false);
     renderListView();
     if (dir !== 0) animateSubviewSwap(bodyHost, dir);
   }

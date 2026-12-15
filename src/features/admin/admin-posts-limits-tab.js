@@ -1,7 +1,9 @@
 // src/features/admin/admin-posts-limits-tab.js — Các tab "Bài đã đăng", "Hạn mức" và "Góp ý & Báo cáo" của Admin.
 import { translateError } from '../../app/errors.js';
+import { triggerMailOutbox } from '../../app/mail-trigger.js';
 import { openContributionReader, openPublicProfileCard } from '../content/reader-view.js';
 import { openQuizRunner } from '../content/quiz-runner.js';
+import { callWithPasswordConfirm } from '../editor/confirm-action.js';
 import { renderReportsPanel } from './reports-panel.js';
 import { createSlidingTabs } from '../../ui/select.js';
 import { createMiniAvatar } from '../../ui/list-rows.js';
@@ -153,9 +155,12 @@ function buildAdminPostRow(c, { sb, subNameMap, onReload }) {
               confirmText: 'Xóa bài',
               danger: true,
               onConfirm: async () => {
-                const { error: dErr } = await sb.rpc('delete_contribution', { p_contribution: c.id });
-                if (dErr) {
-                  showToast(translateError(dErr));
+                const res = await callWithPasswordConfirm(() =>
+                  sb.rpc('delete_contribution', { p_contribution: c.id })
+                );
+                if (res?.cancelled) return false;
+                if (res?.error) {
+                  showToast(translateError(res.error));
                   return false;
                 }
                 showToast('Đã xóa bài viết.');
@@ -330,8 +335,65 @@ export async function renderAdminLimitsTab({ sb, bodyHost, ws }) {
     }
   });
 
+  const mailStatusEl = h(
+    'p',
+    { className: 'kv-app-meta', style: { margin: 0 } },
+    'Gửi tự động khi có bài gửi duyệt hoặc có kết quả duyệt.'
+  );
+  const flushMailBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-app-btn is-ghost is-sm',
+      onClick: async () => {
+        flushMailBtn.disabled = true;
+        mailStatusEl.textContent = 'Đang xử lý hàng đợi email...';
+        try {
+          const res = await triggerMailOutbox({ force: true });
+          if (!res?.ok) {
+            const msg =
+              res?.error === 'server_misconfigured'
+                ? 'Thiếu cấu hình SUPABASE_SERVICE_ROLE_KEY hoặc SMTP/RESEND trên máy chủ.'
+                : `Không gửi được email (${res?.error || 'lỗi kết nối'}).`;
+            mailStatusEl.textContent = msg;
+            showToast(msg, 4200);
+            return;
+          }
+          const sent = Number(res.sent || 0);
+          const failed = Number(res.failed || 0);
+          const skipped = Number(res.skipped || 0);
+          const summary =
+            sent > 0 || failed > 0
+              ? `Đã gửi ${sent} email, lỗi ${failed}, bỏ qua ${skipped}.`
+              : 'Hàng đợi hiện không có email chờ gửi.';
+          mailStatusEl.textContent = summary;
+          showToast(summary, 3600);
+        } finally {
+          flushMailBtn.disabled = false;
+        }
+      },
+    },
+    'Gửi hàng đợi email'
+  );
+
+  const mailCard = h(
+    'div',
+    { className: 'kv-app-card kv-app-stack' },
+    h(
+      'div',
+      { className: 'kv-setting-row' },
+      h(
+        'div',
+        { className: 'kv-setting-meta' },
+        h('h4', { className: 'kv-setting-name' }, 'Hàng đợi email duyệt bài'),
+        mailStatusEl
+      ),
+      flushMailBtn
+    )
+  );
+
   await swapLoadingToContent(bodyHost, () => {
-    bodyHost.appendChild(form);
+    bodyHost.append(form, mailCard);
   });
 }
 
@@ -461,32 +523,78 @@ export async function renderAdminFeedbackAndReportsTab({ sb, bodyHost, ws, setSu
     },
   });
 
-  const fbStatusTabs = createSlidingTabs({
-    ariaLabel: 'Trạng thái góp ý',
-    activeKey: fbStatus,
-    items: [
-      { key: 'open', label: 'Đang chờ' },
-      { key: 'resolved', label: 'Đã xử lý' },
-      { key: 'dismissed', label: 'Không xử lý' },
-    ],
-    onChange: (key) => {
-      fbStatus = key;
-      loadFeedback();
-    },
-  });
+  let cancelled = false;
+  let repDestroy = null;
+  let fbStatusTabs = null;
 
-  bodyHost.append(
-    h('h3', { className: 'kv-app-card-title' }, 'Góp ý từ người dùng'),
-    h('div', null, fbStatusTabs.element),
-    fbHost,
-    h('h3', { className: 'kv-app-card-title', style: { marginTop: '16px' } }, 'Báo lỗi câu hỏi và bài viết'),
-    repHost
-  );
-
-  loadFeedback();
-  const repDestroy = renderReportsPanel(repHost, { schoolId: null, classId: null });
   setSubCleanup(() => {
-    fbStatusTabs.destroy();
+    cancelled = true;
+    fbStatusTabs?.destroy?.();
     repDestroy?.();
   });
+
+  clearEl(bodyHost);
+  bodyHost.appendChild(renderStateBox('loading', 'Đang tải góp ý và báo lỗi...'));
+
+  (async () => {
+    try {
+      const [fbRes, repRpcRes] = await Promise.all([
+        sb
+          .from('feedback')
+          .select('id, user_id, kind, message, page, status, admin_note, created_at, profiles!feedback_user_id_fkey(display_name, avatar_path)')
+          .eq('status', fbStatus)
+          .order('created_at', { ascending: false })
+          .range(0, 49),
+        sb.rpc('list_reports', { p_status: 'open', p_school: null, p_class: null }),
+      ]);
+      if (cancelled) return;
+
+      cachedFeedback = fbRes.error ? [] : fbRes.data || [];
+      const initialReportsData =
+        !repRpcRes.error && Array.isArray(repRpcRes.data)
+          ? { rows: repRpcRes.data, usedRpc: true, needsMigration: false }
+          : null;
+
+      fbStatusTabs = createSlidingTabs({
+        ariaLabel: 'Trạng thái góp ý',
+        activeKey: fbStatus,
+        items: [
+          { key: 'open', label: 'Đang chờ' },
+          { key: 'resolved', label: 'Đã xử lý' },
+          { key: 'dismissed', label: 'Không xử lý' },
+        ],
+        onChange: (key) => {
+          fbStatus = key;
+          loadFeedback();
+        },
+      });
+
+      await swapLoadingToContent(bodyHost, () => {
+        if (cancelled) return;
+        bodyHost.append(
+          h('h3', { className: 'kv-app-card-title' }, 'Góp ý từ người dùng'),
+          h('div', null, fbStatusTabs.element),
+          fbHost,
+          h('h3', { className: 'kv-app-card-title', style: { marginTop: '16px' } }, 'Báo lỗi câu hỏi và bài viết'),
+          repHost
+        );
+
+        clearEl(fbHost);
+        if (fbRes.error) {
+          fbHost.appendChild(renderStateBox('error', translateError(fbRes.error)));
+        } else {
+          populateFeedback();
+        }
+        repDestroy = renderReportsPanel(repHost, {
+          schoolId: null,
+          classId: null,
+          initialData: initialReportsData,
+        });
+      });
+    } catch (err) {
+      if (cancelled) return;
+      clearEl(bodyHost);
+      bodyHost.appendChild(renderStateBox('error', translateError(err, 'Không tải được mục góp ý và báo lỗi.')));
+    }
+  })();
 }

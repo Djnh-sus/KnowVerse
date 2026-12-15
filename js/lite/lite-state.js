@@ -173,16 +173,29 @@
     document.documentElement.style.setProperty('--sbw', `${actualGutter}px`);
   }
 
+  let lockedScrollY = null;
+
   function lockScroll() {
     if (document.body.classList.contains('scroll-locked')) return;
+    lockedScrollY = Math.max(0, global.scrollY || 0);
     updateScrollLockVar();
-    document.body.classList.add('scroll-locked');
     global.LiteMotionFX?.stopPageLenis?.();
+    document.body.classList.add('scroll-locked');
   }
 
   function unlockScroll() {
     document.body.classList.remove('scroll-locked');
     document.documentElement.style.removeProperty('--sbw');
+    const restoreY = typeof lockedScrollY === 'number' ? lockedScrollY : null;
+    lockedScrollY = null;
+    if (
+      restoreY !== null &&
+      !document.body.classList.contains('kv-modal-open') &&
+      !document.body.classList.contains('kv-shell-open') &&
+      Math.abs((global.scrollY || 0) - restoreY) > 1
+    ) {
+      global.LiteMotionFX?.scrollPageInstant?.(restoreY);
+    }
     global.LiteMotionFX?.startPageLenis?.();
   }
 

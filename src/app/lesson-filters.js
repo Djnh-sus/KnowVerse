@@ -121,30 +121,49 @@ export function buildContributionSectionItem(entry, subjectMeta, index, formatDa
 export function buildQuizHeaderActions(subjectMeta, lessons = []) {
   if (!subjectMeta?.subjectId) return [];
   const lessonRefs = (Array.isArray(lessons) ? lessons : []).map((l) => ({ id: l.id, title: l.title }));
+  const subject = subjectMeta.subjectName || '';
+  const subjectId = subjectMeta.subjectId;
+  const gradeId = subjectMeta.gradeId ?? null;
   return [
     {
-      key: 'pool',
-      icon: '★',
-      label: 'Ngân hàng đề',
-      title: 'Ngân hàng câu hỏi chung',
-      ref: {
-        type: 'subject_pool',
-        ...subjectMeta,
-        lessons: lessonRefs,
-        sectionKey: 'tu-luyen',
-      },
-    },
-    {
-      key: 'wrong',
-      icon: '↺',
-      label: 'Ôn câu sai',
-      title: 'Ôn lại câu từng làm sai',
-      ref: {
-        type: 'wrong_review',
-        ...subjectMeta,
-        lessons: lessonRefs,
-        sectionKey: 'tu-luyen',
-      },
+      key: 'study-bank-card',
+      layout: 'expandable-card',
+      label: 'Ngân hàng đề & Ôn câu sai',
+      subLabel: 'Kho đề chuẩn hệ thống · Tự động gom câu sai',
+      parts: [
+        {
+          key: 'bank',
+          label: 'Ngân hàng đề',
+          subLabel: 'Kho đề chuẩn · lọc theo bài & kỳ',
+          icon: 'bank',
+          ref: {
+            type: 'system_bank',
+            ...subjectMeta,
+            subject,
+            subjectId,
+            gradeId,
+            initialTab: 'bank',
+            lessons: lessonRefs,
+            sectionKey: 'tu-luyen',
+          },
+        },
+        {
+          key: 'wrong',
+          label: 'Ôn câu sai',
+          subLabel: 'Tự động gom câu sai để ôn lại',
+          icon: 'wrong',
+          ref: {
+            type: 'wrong_review',
+            ...subjectMeta,
+            subject,
+            subjectId,
+            gradeId,
+            initialTab: 'wrong',
+            lessons: lessonRefs,
+            sectionKey: 'tu-luyen',
+          },
+        },
+      ],
     },
   ];
 }

@@ -1,4 +1,5 @@
-// src/features/upload/html-cleaner.js — Bộ làm sạch HTML an toàn (KHÔNG dùng innerHTML), chuyển thẻ HTML phổ biến sang Markdown/Unicode sạch và bảo toàn bất đẳng thức toán học (<, >).
+// src/features/upload/html-cleaner.js — Chuẩn hóa chuỗi HTML/entity an toàn, giữ nguyên thẻ HTML literal trong đề môn Tin học (<div>, <p>, <a>...),
+// bảo toàn định dạng **đậm**, *nghiêng*, ++gạch chân++, ~sub~, ^sup^ (kể cả khi inline: true) và bất đẳng thức toán học.
 import { sanitizeDoc } from '../editor/doc.js';
 
 const SUP_MAP = {
@@ -12,45 +13,12 @@ const SUB_MAP = {
 };
 
 const NAMED_ENTITIES = {
-  nbsp: ' ',
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  ndash: '–',
-  mdash: '—',
-  hellip: '…',
-  lsquo: '‘',
-  rsquo: '’',
-  ldquo: '“',
-  rdquo: '”',
-  times: '×',
-  divide: '÷',
-  plusmn: '±',
-  le: '≤',
-  ge: '≥',
-  ne: '≠',
-  approx: '≈',
-  infin: '∞',
-  deg: '°',
-  pi: 'π',
-  alpha: 'α',
-  beta: 'β',
-  gamma: 'γ',
-  delta: 'δ',
-  Delta: 'Δ',
-  omega: 'ω',
-  Omega: 'Ω',
-  mu: 'μ',
-  lambda: 'λ',
-  rarr: '→',
-  larr: '←',
-  harr: '↔',
-  rArr: '⇒',
-  hArr: '⇔',
-  bull: '•',
-  middot: '·',
+  nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
+  ndash: '–', mdash: '—', hellip: '…', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”',
+  times: '×', divide: '÷', plusmn: '±', le: '≤', ge: '≥', ne: '≠', approx: '≈',
+  infin: '∞', deg: '°', pi: 'π', alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', Delta: 'Δ',
+  omega: 'ω', Omega: 'Ω', mu: 'μ', lambda: 'λ', rarr: '→', larr: '←', harr: '↔',
+  rArr: '⇒', hArr: '⇔', bull: '•', middot: '·',
 };
 
 const HTML_TAG_NAMES =
@@ -66,6 +34,8 @@ const ENCODED_HTML_HINT_RE = new RegExp(
   'i'
 );
 
+const INFORMATICS_CONTEXT_RE = /(?:thẻ|tag|phần tử|element|thuộc tính|attribute|đoạn mã|mã\s+html|cú pháp|trang web|html|css|dom)/i;
+
 function mapUnicodeScript(text, map) {
   const clean = String(text || '').trim();
   if (!clean || clean.length > 8) return null;
@@ -75,6 +45,16 @@ function mapUnicodeScript(text, map) {
     out += map[ch];
   }
   return out;
+}
+
+function wrapInlineHoistingSpaces(rawInner, openMark, closeMark = openMark) {
+  const s = String(rawInner || '');
+  const m = s.match(/^(\s*)([\s\S]*?)(\s*)$/);
+  const lead = m ? m[1] : '';
+  const core = m ? m[2] : s;
+  const trail = m ? m[3] : '';
+  if (!core) return s;
+  return `${lead}${openMark}${core}${closeMark}${trail}`;
 }
 
 export function decodeHtmlEntities(input) {
@@ -96,76 +76,159 @@ export function decodeHtmlEntities(input) {
   });
 }
 
+function protectCodeSpans(str) {
+  const slots = [];
+  const masked = str.replace(/```[\s\S]*?```|`[^`\n]+`/g, (match) => {
+    const idx = slots.push(match) - 1;
+    return `@@KVCODE_${idx}@@`;
+  });
+  return { masked, slots };
+}
+
+function restoreCodeSpans(str, slots) {
+  if (!slots.length) return str;
+  return str.replace(/@@KVCODE_(\d+)@@/g, (_, idx) => slots[Number(idx)] ?? '');
+}
+
+function convertSafeInlineFormatting(str, inline) {
+  let s = str;
+  s = s.replace(/<sup\b[^>]*>([\s\S]*?)<\/sup>/gi, (_, inner) => {
+    const plain = String(inner || '').replace(KNOWN_TAG_RE, '').trim();
+    if (!plain) return '';
+    if (!/\s/.test(plain) && plain.length <= 24) return `^${plain}^`;
+    const mapped = mapUnicodeScript(plain, SUP_MAP);
+    return mapped || `^(${plain})`;
+  });
+  s = s.replace(/<sub\b[^>]*>([\s\S]*?)<\/sub>/gi, (_, inner) => {
+    const plain = String(inner || '').replace(KNOWN_TAG_RE, '').trim();
+    if (!plain) return '';
+    if (!/\s/.test(plain) && plain.length <= 24) return `~${plain}~`;
+    const mapped = mapUnicodeScript(plain, SUB_MAP);
+    return mapped || `_${plain}`;
+  });
+  // Giữ trọn **đậm**, ++gạch chân++, *nghiêng* cả khi inline: true (an toàn XSS vì doc.js dùng createTextNode)
+  s = s.replace(/<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, (_, inner) =>
+    wrapInlineHoistingSpaces(inner, '**')
+  );
+  s = s.replace(/<u\b[^>]*>([\s\S]*?)<\/u>/gi, (_, inner) =>
+    wrapInlineHoistingSpaces(inner, '++')
+  );
+  s = s.replace(/<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, (_, inner) =>
+    wrapInlineHoistingSpaces(inner, '*')
+  );
+  s = s.replace(/<br\s*\/?>/gi, inline ? ' ' : '\n');
+  return s;
+}
+
+function convertOptionLabelHtmlHints(str, inline) {
+  let s = str;
+  if (!inline) {
+    // Đổi thẻ <u> bọc riêng nhãn lựa chọn (vd: <u>C.</u> hoặc <u>a)</u>) thành dấu ++ để nhận manh mối gạch chân
+    s = s.replace(/<u\b[^>]*>(\s*(?:[A-F][.)]|[a-d][.):])\s*)<\/u>/g, (_, lbl) => `++${lbl.trim()}++`);
+  }
+  if (!INFORMATICS_CONTEXT_RE.test(s)) {
+    // Chuyển công thức hóa/toán dạng H<sub>2</sub>O hoặc x<sup>2</sup> đứng liền sau chữ/số sang ~sub~ / ^sup^
+    s = s.replace(/([A-Za-z0-9)\]])<sup\b[^>]*>([^<>\s]{1,12})<\/sup>/gi, (_, prev, inner) => `${prev}^${inner}^`);
+    s = s.replace(/([A-Za-z0-9)\]])<sub\b[^>]*>([^<>\s]{1,12})<\/sub>/gi, (_, prev, inner) => `${prev}~${inner}~`);
+  }
+  return s;
+}
+
+function convertHtmlTablesToGfm(htmlStr) {
+  return htmlStr.replace(/<table\b[^>]*>([\s\S]*?)<\/table>/gi, (_, inner) => {
+    const rows = [];
+    const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+    let trm;
+    while ((trm = trRe.exec(inner)) !== null) {
+      const cells = [];
+      const cellRe = /<(t[dh])\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+      let cm;
+      while ((cm = cellRe.exec(trm[1])) !== null) {
+        const attrs = cm[2] || '';
+        const csM = attrs.match(/\bcolspan\s*=\s*["']?(\d+)/i);
+        const colspan = Math.max(1, Math.min(20, Number(csM?.[1]) || 1));
+        const body = convertSafeInlineFormatting(cm[3], true)
+          .replace(KNOWN_TAG_RE, '')
+          .replace(/\s+/g, ' ')
+          .replace(/\|/g, '\\|')
+          .trim();
+        cells.push(body);
+        for (let k = 1; k < colspan; k += 1) cells.push('');
+      }
+      if (cells.length) rows.push(cells);
+    }
+    if (!rows.length) return '';
+    const maxCols = Math.min(20, rows.reduce((mx, r) => Math.max(mx, r.length), 0));
+    if (maxCols < 2) {
+      return `\n${rows.map((r) => r[0] || '').filter(Boolean).join('\n')}\n`;
+    }
+    const pad = (r) => {
+      const out = r.slice(0, maxCols);
+      while (out.length < maxCols) out.push('');
+      return out;
+    };
+    const outLines = [`| ${pad(rows[0]).join(' | ')} |`, `| ${pad(rows[0]).map(() => '---').join(' | ')} |`];
+    for (let i = 1; i < rows.length; i += 1) {
+      outLines.push(`| ${pad(rows[i]).join(' | ')} |`);
+    }
+    return `\n\n${outLines.join('\n')}\n\n`;
+  });
+}
+
+function stripAllHtmlMarkup(str, inline) {
+  let s = str
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
+
+  if (!inline && /<table\b/i.test(s)) {
+    s = convertHtmlTablesToGfm(s);
+  }
+
+  s = convertSafeInlineFormatting(s, inline);
+
+  s = s.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, inner) => {
+    const t = String(inner || '').trim();
+    return t ? `\`${t}\`` : '';
+  });
+
+  s = s
+    .replace(/<li\b[^>]*>/gi, inline ? ' ' : '\n- ')
+    .replace(/<\/(?:td|th)\s*>/gi, ' | ')
+    .replace(/<\/(?:p|div|li|tr|h[1-6]|blockquote|section|article|pre)\s*>/gi, inline ? ' ' : '\n')
+    .replace(KNOWN_TAG_RE, '');
+
+  return s;
+}
+
 /**
- * Làm sạch chuỗi chứa thẻ HTML / HTML entity sang Markdown (hoặc plain inline cho phương án đáp án).
- * Bảo toàn nguyên vẹn bất đẳng thức toán học (vd: `x < 5`, `a < b > c`) và công thức `$LaTeX$`.
+ * Làm sạch chuỗi sang Markdown/inline text an toàn.
+ * Mặc định (`stripAllHtml = false`): GIỮ NGUYÊN thẻ HTML literal trong đề môn Tin học (<div>, <p>, <a>, <b>...),
+ * chỉ giải mã HTML entity và bảo toàn manh mối nhãn gạch chân (<u>C.</u>) cùng dấu **, *, ++, ~, ^.
+ * Khi `stripAllHtml = true`: dùng riêng cho nguồn tài liệu HTML thật (file .html hoặc xuất từ Mammoth),
+ * bảo toàn bảng GFM và định dạng **đậm**, *nghiêng*, ++gạch chân++, ~sub~, ^sup^ trước khi giải mã &lt;div&gt; -> <div>.
  */
-export function cleanHtmlToMarkdown(input, { inline = false } = {}) {
+export function cleanHtmlToMarkdown(input, { inline = false, stripAllHtml = false } = {}) {
   let s = String(input ?? '');
   if (!s) return '';
 
-  // Giải mã trước 1 nhịp nếu nguồn bị double-encode kiểu `&lt;p&gt;...&lt;/p&gt;`
-  if (ENCODED_HTML_HINT_RE.test(s)) {
-    s = decodeHtmlEntities(s);
-  }
+  const { masked, slots } = protectCodeSpans(s);
+  s = masked;
 
-  const hasHtml = KNOWN_TAG_RE.test(s) || /<!--[\s\S]*?-->/.test(s);
-  KNOWN_TAG_RE.lastIndex = 0;
-
-  if (hasHtml) {
-    // Bỏ hoàn toàn script, style, comment
-    s = s
-      .replace(/<!--[\s\S]*?-->/g, '')
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
-
-    // Chỉ số trên/dưới (giữ ngữ nghĩa hóa học/toán học: H₂O, x², 10⁻³)
-    s = s.replace(/<sup\b[^>]*>([\s\S]*?)<\/sup>/gi, (_, inner) => {
-      const plain = String(inner || '').replace(KNOWN_TAG_RE, '').trim();
-      const mapped = mapUnicodeScript(plain, SUP_MAP);
-      if (mapped) return mapped;
-      return plain ? `^(${plain})` : '';
-    });
-    s = s.replace(/<sub\b[^>]*>([\s\S]*?)<\/sub>/gi, (_, inner) => {
-      const plain = String(inner || '').replace(KNOWN_TAG_RE, '').trim();
-      const mapped = mapUnicodeScript(plain, SUB_MAP);
-      if (mapped) return mapped;
-      return plain ? `_${plain}` : '';
-    });
-
-    // Giữ in đậm / in nghiêng / gạch chân / code ở chế độ markdown (câu hỏi & lời giải), phẳng hóa ở chế độ inline (đáp án)
-    if (!inline) {
-      s = s
-        .replace(/<(?:strong|b)\b[^>]*>([\s\S]*?)<\/(?:strong|b)>/gi, (_, inner) => {
-          const t = String(inner || '').trim();
-          return t ? `**${t}**` : '';
-        })
-        .replace(/<u\b[^>]*>([\s\S]*?)<\/u>/gi, (_, inner) => {
-          const t = String(inner || '').trim();
-          return t ? `++${t}++` : '';
-        })
-        .replace(/<(?:em|i)\b[^>]*>([\s\S]*?)<\/(?:em|i)>/gi, (_, inner) => {
-          const t = String(inner || '').trim();
-          return t ? `*${t}*` : '';
-        })
-        .replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, inner) => {
-          const t = String(inner || '').trim();
-          return t ? `\`${t}\`` : '';
-        });
+  if (stripAllHtml) {
+    const hasHtml = KNOWN_TAG_RE.test(s) || /<!--[\s\S]*?-->/.test(s);
+    KNOWN_TAG_RE.lastIndex = 0;
+    if (hasHtml) {
+      s = stripAllHtmlMarkup(s, inline);
+    } else if (ENCODED_HTML_HINT_RE.test(s)) {
+      s = decodeHtmlEntities(s);
     }
-
-    // Xuống dòng / cấu trúc khối
-    s = s
-      .replace(/<br\s*\/?>/gi, inline ? ' ' : '\n')
-      .replace(/<li\b[^>]*>/gi, inline ? ' ' : '\n- ')
-      .replace(/<\/(?:td|th)\s*>/gi, ' | ')
-      .replace(/<\/(?:p|div|li|tr|h[1-6]|blockquote|section|article|pre)\s*>/gi, inline ? ' ' : '\n');
-
-    // Gỡ toàn bộ thẻ HTML hợp lệ còn lại (KHÔNG đụng x < 5 hay a < b > c)
-    s = s.replace(KNOWN_TAG_RE, '');
+  } else {
+    s = convertOptionLabelHtmlHints(s, inline);
   }
 
   s = decodeHtmlEntities(s);
+  s = restoreCodeSpans(s, slots);
   s = s.replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\n');
 
   if (inline) {
@@ -174,14 +237,20 @@ export function cleanHtmlToMarkdown(input, { inline = false } = {}) {
 
   return s
     .split('\n')
-    .map((line) => line.replace(/[ \t]+/g, ' ').replace(/\s*\|\s*$/, '').trim())
+    .map((line) => {
+      const t = line.replace(/[ \t]+/g, ' ').trim();
+      // Không cắt dấu `|` cuối trên dòng bảng GFM (`| a | b |`)
+      if (t.startsWith('|') && t.endsWith('|')) return t;
+      return t.replace(/\s*\|\s*$/, '').trim();
+    })
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
 /**
- * Làm sạch đệ quy các node text trong TipTap Doc JSON nếu nguồn JSON nhúng sẵn thẻ HTML trong text.
+ * Chuẩn hóa nhẹ node text trong TipTap Doc JSON mà KHÔNG xóa thẻ HTML literal (<p>, <div>...).
+ * Bảo vệ XSS được đảm bảo tuyệt đối ở tầng render (doc.js dùng createTextNode, không bao giờ dùng innerHTML).
  */
 export function cleanTipTapDocHtml(doc) {
   if (!doc || typeof doc !== 'object') return sanitizeDoc(doc);
@@ -189,7 +258,7 @@ export function cleanTipTapDocHtml(doc) {
   const walk = (node) => {
     if (!node || typeof node !== 'object') return node;
     if (node.type === 'text' && typeof node.text === 'string') {
-      const cleaned = cleanHtmlToMarkdown(node.text, { inline: true });
+      const cleaned = decodeHtmlEntities(node.text).replace(/\u00a0/g, ' ');
       return { ...node, text: cleaned };
     }
     if (Array.isArray(node.content)) {

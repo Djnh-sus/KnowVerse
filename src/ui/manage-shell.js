@@ -13,8 +13,10 @@ import {
 } from './dom.js';
 import { closeAllOverlays, attachScopedLenis, prefersReducedMotion } from './modal.js';
 import { openShellPage, iconShellBackChevron } from './shell/full-page.js';
+import { pushNavLayer, removeNavLayer, NAV_PRIORITIES } from '../app/nav-stack.js';
 
 const sectionRenderers = new Map();
+const MANAGE_MENU_NAV_ID = 'kv-manage-mobile-menu';
 let pendingReviewCount = 0;
 
 export function registerManageTab(key, renderer) {
@@ -169,7 +171,7 @@ function moveNavThumb(listEl, thumbEl, activeBtn, animate = true) {
  */
 export function createManageWorkspace(
   container,
-  { title = '', tabs = [], activeTab = null, onTabChange = null, onClose = null } = {}
+  { title = '', mobileTitle = '', tabs = [], activeTab = null, onTabChange = null, onClose = null } = {}
 ) {
   clearEl(container);
 
@@ -191,7 +193,8 @@ export function createManageWorkspace(
   const sidebar = h('aside', { className: 'kv-mws-sidebar' }, sidebarTitleEl, sidebarExtraDesktopHost, sidebarNavBox);
 
   // Mobile header (<= 900px)
-  const mobileTitleEl = h('span', { className: 'kv-mws-mobile-title' }, title);
+  const resolvedMobileTitle = mobileTitle || title;
+  const mobileTitleEl = h('span', { className: 'kv-mws-mobile-title', title: resolvedMobileTitle }, resolvedMobileTitle);
   const mobileSubEl = h('span', { className: 'kv-mws-mobile-sub' }, '');
   const menuBtn = h(
     'button',
@@ -233,18 +236,20 @@ export function createManageWorkspace(
         {
           type: 'button',
           className: 'kv-mws-back-pill is-mobile',
-          'aria-label': 'Quay về Quản lý',
+          'aria-label': 'Quay về',
+          title: 'Quay về',
           onClick: () => onClose?.(),
         },
-        h('span', { className: 'kv-shell-back-icon', 'aria-hidden': 'true' }, iconShellBackChevron()),
-        h('span', null, 'Quay về')
+        h('span', { className: 'kv-shell-back-icon kv-back-icon-chevron', 'aria-hidden': 'true' }, iconShellBackChevron()),
+        h('span', { className: 'kv-shell-back-label' }, 'Quay về'),
+        h('span', { className: 'kv-shell-back-close', 'aria-hidden': 'true' }, iconClose())
       )
     : h(
         'button',
         {
           type: 'button',
           className: 'kv-close-btn kv-mws-close',
-          'aria-label': 'Quay lại Quản lý',
+          'aria-label': 'Quay về Quản lý',
           hidden: hideCloseBtn,
           onClick: () => onClose?.(),
         },
@@ -290,18 +295,20 @@ export function createManageWorkspace(
         {
           type: 'button',
           className: 'kv-mws-back-pill kv-mws-desktop-close',
-          'aria-label': 'Quay về Quản lý',
+          'aria-label': 'Quay về',
+          title: 'Quay về',
           onClick: () => onClose?.(),
         },
-        h('span', { className: 'kv-shell-back-icon', 'aria-hidden': 'true' }, iconShellBackChevron()),
-        h('span', null, 'Quay về')
+        h('span', { className: 'kv-shell-back-icon kv-back-icon-chevron', 'aria-hidden': 'true' }, iconShellBackChevron()),
+        h('span', { className: 'kv-shell-back-label' }, 'Quay về'),
+        h('span', { className: 'kv-shell-back-close', 'aria-hidden': 'true' }, iconClose())
       )
     : h(
         'button',
         {
           type: 'button',
           className: 'kv-close-btn kv-mws-close kv-mws-desktop-close',
-          'aria-label': 'Quay lại Quản lý',
+          'aria-label': 'Quay về Quản lý',
           hidden: hideCloseBtn,
           onClick: () => onClose?.(),
         },
@@ -420,6 +427,13 @@ export function createManageWorkspace(
     popover.hidden = false;
     menuBtn.setAttribute('aria-expanded', 'true');
     menuBtn.classList.add('is-active');
+    pushNavLayer({
+      id: MANAGE_MENU_NAV_ID,
+      priority: NAV_PRIORITIES.POPOVER,
+      trackHistory: false,
+      isOpen: () => popoverOpen && root.isConnected,
+      onBack: () => closePopover(),
+    });
     requestAnimationFrame(() => {
       moveNavThumb(popoverNavList, popoverThumb, popoverBtns.get(currentTabKey) || null, false);
     });
@@ -436,6 +450,7 @@ export function createManageWorkspace(
   function closePopover(immediate = false) {
     if (!popoverOpen) return;
     popoverOpen = false;
+    removeNavLayer(MANAGE_MENU_NAV_ID);
     menuBtn.setAttribute('aria-expanded', 'false');
     menuBtn.classList.remove('is-active');
     if (immediate || !window.gsap || prefersReducedMotion()) {
@@ -487,16 +502,7 @@ export function createManageWorkspace(
     closePopover();
   };
 
-  const onDocKeyDown = (e) => {
-    if (e.key === 'Escape' && popoverOpen) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      closePopover();
-    }
-  };
-
   document.addEventListener('pointerdown', onDocPointerDown, true);
-  document.addEventListener('keydown', onDocKeyDown, true);
 
   searchInput.addEventListener('input', () => {
     if (!searchCallback) return;
@@ -563,6 +569,7 @@ export function createManageWorkspace(
 
       // Khi tab có thanh tìm kiếm: bỏ dòng tiêu đề thừa để thanh tìm kiếm nằm ngang 1 hàng với nút X
       topTitleEl.textContent = barTitle || '';
+      topTitleEl.title = barTitle || '';
       topTitleEl.hidden = hasSearchHandler || !barTitle;
 
       clearEl(topExtraHost);
@@ -598,7 +605,7 @@ export function createManageWorkspace(
       ro?.disconnect();
       bodyHost.removeEventListener('kv:content-revealed', onBodyRevealed);
       document.removeEventListener('pointerdown', onDocPointerDown, true);
-      document.removeEventListener('keydown', onDocKeyDown, true);
+      removeNavLayer(MANAGE_MENU_NAV_ID);
       if (typeof mq.removeEventListener === 'function') mq.removeEventListener('change', onMqChange);
       else if (typeof mq.removeListener === 'function') mq.removeListener(onMqChange);
       lenisCtrl?.destroy?.();
@@ -821,7 +828,9 @@ export function initManageShell() {
       return;
     }
     window.KV_SHELL?.syncDock?.(me);
-    if (me?.canReview && window.KV_SB) {
+    if (typeof me?.pendingReviewCount === 'number') {
+      setReviewBadgeCount(me.pendingReviewCount);
+    } else if (me?.canReview && window.KV_SB && !me._fromCache) {
       window.KV_SB.rpc('my_review_queue')
         .then(({ data, error }) => {
           if (!error && Array.isArray(data)) {
@@ -829,7 +838,7 @@ export function initManageShell() {
           }
         })
         .catch(() => {});
-    } else {
+    } else if (!me?.canReview) {
       setReviewBadgeCount(0);
     }
   });

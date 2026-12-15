@@ -51,13 +51,23 @@ export function buildDraftMetaKey({ subjectId, lessonId, kind, scope, classId, v
 
 export async function createContributionOnServer(
   sb,
-  { subjectId, lessonId = null, kind = 'knowledge', title = 'Bản nháp mới', scope = 'public', classId = null, visibility = 'scope', has05b = true }
+  {
+    subjectId,
+    lessonId = null,
+    kind = 'knowledge',
+    title = 'Bản nháp mới',
+    scope = 'public',
+    classId = null,
+    visibility = 'scope',
+    isClassAssignment = false,
+    has05b = true,
+  }
 ) {
   const cleanTitle = String(title || '').trim() || 'Bản nháp mới';
   const cleanLesson = lessonId || null;
 
   if (subjectId) {
-    const v2 = await sb.rpc('create_contribution_v2', {
+    let v2 = await sb.rpc('create_contribution_v2', {
       p_subject: subjectId,
       p_lesson: cleanLesson,
       p_kind: kind,
@@ -65,7 +75,19 @@ export async function createContributionOnServer(
       p_scope: has05b ? scope : 'public',
       p_class: has05b && scope === 'class' ? classId || null : null,
       p_visibility: has05b ? visibility : 'scope',
+      p_is_class_assignment: Boolean(isClassAssignment),
     });
+    if (v2.error && isMissingSchemaError(v2.error)) {
+      v2 = await sb.rpc('create_contribution_v2', {
+        p_subject: subjectId,
+        p_lesson: cleanLesson,
+        p_kind: kind,
+        p_title: cleanTitle,
+        p_scope: has05b ? scope : 'public',
+        p_class: has05b && scope === 'class' ? classId || null : null,
+        p_visibility: has05b ? visibility : 'scope',
+      });
+    }
     if (!v2.error) {
       return Array.isArray(v2.data) ? v2.data[0] : v2.data;
     }

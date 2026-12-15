@@ -60,6 +60,7 @@ function handleDockNavigate(key) {
   if (key === 'home') {
     setBottomDockActive('home');
     if (currentId) closeShellPage();
+    else window.LiteMotionFX?.startPageLenis?.();
     return;
   }
 
@@ -72,20 +73,42 @@ function handleDockNavigate(key) {
 
   setBottomDockActive(key);
 
+  const openDockTarget = (opener) => {
+    const isLiteFromHome = !currentId && document.body.classList.contains('lite');
+    if (isLiteFromHome) {
+      window.LiteMotionFX?.stopPageLenis?.();
+    }
+    const result = typeof opener === 'function' ? opener() : null;
+    if (!isLiteFromHome) return;
+    const resumeIfNotOpened = () => {
+      if (!getActiveShellPageId()) {
+        window.LiteMotionFX?.startPageLenis?.();
+      }
+    };
+    if (result && typeof result.then === 'function') {
+      result.then(resumeIfNotOpened, (err) => {
+        resumeIfNotOpened();
+        console.error('[KV_SHELL] open dock page error:', err);
+      });
+    } else {
+      resumeIfNotOpened();
+    }
+  };
+
   if (key === 'classes') {
-    window.KV_PERSONAL?.openClasses?.();
+    openDockTarget(() => window.KV_PERSONAL?.openClasses?.());
     return;
   }
   if (key === 'manage') {
-    window.KV_MANAGE?.open?.();
+    openDockTarget(() => window.KV_MANAGE?.open?.());
     return;
   }
   if (key === 'notifications') {
-    window.KV_PERSONAL?.openNotifications?.();
+    openDockTarget(() => window.KV_PERSONAL?.openNotifications?.());
     return;
   }
   if (key === 'profile') {
-    window.KV_PERSONAL?.openProfile?.();
+    openDockTarget(() => window.KV_PERSONAL?.openProfile?.());
   }
 }
 
@@ -96,14 +119,16 @@ export function initShellCoordinator() {
   initBottomDock({ onNavigate: handleDockNavigate });
 
   setShellLifecycleHooks({
-    onDepthChange({ depth, dockKey }) {
+    onDepthChange({ depth, dockKey, hideDock }) {
       setBottomDockSuppressed('subview', depth > 1);
-      if (depth >= 1 && dockKey) {
+      setBottomDockSuppressed('non-dock-page', Boolean(hideDock));
+      if (depth >= 1 && dockKey && !hideDock) {
         setBottomDockActive(dockKey);
       }
     },
     onClose() {
       setBottomDockSuppressed('subview', false);
+      setBottomDockSuppressed('non-dock-page', false);
       setBottomDockActive('home');
     },
   });
@@ -128,7 +153,12 @@ export function initShellCoordinator() {
     openClasses: () => handleDockNavigate('classes'),
     openManage: (sec) => {
       setBottomDockActive('manage');
+      const leavingHome = !getActiveShellPageId() && document.body.classList.contains('lite');
+      if (leavingHome) window.LiteMotionFX?.stopPageLenis?.();
       window.KV_MANAGE?.open?.(sec || null);
+      if (leavingHome && !getActiveShellPageId()) {
+        window.LiteMotionFX?.startPageLenis?.();
+      }
     },
   };
 }

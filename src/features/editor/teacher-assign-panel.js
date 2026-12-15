@@ -1,9 +1,19 @@
 // src/features/editor/teacher-assign-panel.js — Khối tùy chỉnh Giáo viên (Giao bài cho lớp) gắn gọn trong trình đăng bài thống nhất.
 import { isMissingSchemaError } from '../../app/capabilities.js';
+import { triggerPushOutbox } from '../../app/push-client.js';
 import { sanitizeDoc } from './doc.js';
 import { createCustomSelect, createCheckPill } from '../../ui/select.js';
+import { createCustomDateTimePicker } from '../../ui/datetime-picker.js';
 import { buildSegmentedControl } from './editor-helpers.js';
 import { h, clearEl } from '../../ui/dom.js';
+
+const MAX_ATTEMPTS_OPTIONS = [
+  { value: '', label: 'Không giới hạn' },
+  { value: '1', label: 'Tối đa 1 lượt' },
+  { value: '2', label: 'Tối đa 2 lượt' },
+  { value: '3', label: 'Tối đa 3 lượt' },
+  { value: '5', label: 'Tối đa 5 lượt' },
+];
 
 export const TEACHER_SECTION_CHOICES = [
   { value: 'ly-thuyet', label: 'Lý thuyết', defaultKind: 'knowledge', postKind: 'notice' },
@@ -25,15 +35,9 @@ export function toDatetimeLocalValue(iso) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function canUseTeacherAssignment(me, ctx = {}) {
-  if (ctx.editClassPost || ctx.teacherAssignMode) return true;
-  if (!me) return false;
-  if (me.isAdmin) return true;
-  if (Array.isArray(me.managedSchoolIds) && me.managedSchoolIds.length > 0) return true;
-  if (Array.isArray(me.managedClasses) && me.managedClasses.length > 0) return true;
-  return (me.classes || []).some(
-    (c) => c && !c.is_archived && (c.my_role === 'homeroom' || c.my_role === 'subject_teacher')
-  );
+export function canUseTeacherAssignment(_me, ctx = {}) {
+  // Cô lập tuyệt đối: chỉ hiện khung Giao bài khi mở từ nút "+ Giao bài" (phạm vi Lớp -> tab Giáo viên hoặc Quản lý Lớp) hay khi sửa bài giao lớp
+  return Boolean(ctx.editClassPost || ctx.teacherAssignMode);
 }
 
 /**
@@ -114,8 +118,15 @@ export async function fetchEligibleTeacherClasses(sb, me, customList, subjectId,
 /**
  * Tải danh sách bộ đề đã duyệt của môn (bao gồm cả bộ đề chung của môn có lesson_id IS NULL).
  */
-export async function loadAttachableQuizzesForSubject(sb, subjectId, classId) {
+export async function loadAttachableQuizzesForSubject(sb, subjectId, classIds) {
   if (!sb || !subjectId) return [];
+  const selectedIds = Array.isArray(classIds)
+    ? classIds.filter(Boolean)
+    : classIds instanceof Set
+      ? Array.from(classIds).filter(Boolean)
+      : classIds
+        ? [classIds]
+        : [];
   try {
     let qRes = await sb
       .from('contributions')
@@ -144,7 +155,11 @@ export async function loadAttachableQuizzesForSubject(sb, subjectId, classId) {
         .limit(80);
     }
 
-    const rows = (qRes.data || []).filter((c) => c.scope !== 'class' || !classId || c.class_id === classId);
+    const singleClassId = selectedIds.length === 1 ? selectedIds[0] : null;
+    const rows = (qRes.data || []).filter((c) => {
+      if (c.scope !== 'class') return true;
+      return Boolean(singleClassId && c.class_id === singleClassId);
+    });
     return rows.map((c) => {
       const rev = (c.revisions || []).find((r) => r.id === c.published_revision_id);
       const scopeTag = c.scope === 'class' ? 'Lớp' : c.scope === 'school' ? 'Trường' : 'Chung';
@@ -170,6 +185,7 @@ export function mountTeacherAssignPanel({
   onModeChanged,
   onSectionChanged,
   onAttachModeChanged,
+  onOpenQuestionBank,
 }) {
   const isEditPost = Boolean(state.editClassPost?.id);
   const root = h('div', { className: 'kv-up-teacher-box' });
@@ -216,15 +232,45 @@ export function mountTeacherAssignPanel({
     },
   });
 
-  const dueInp = h('input', {
-    type: 'datetime-local',
-    className: 'kv-app-input',
+  const duePicker = createCustomDateTimePicker({
     value: state.assignDueAt || '',
-    onInput: (e) => {
-      state.assignDueAt = e.target.value;
+    placeholder: 'Không giới hạn hạn nộp',
+    ariaLabel: 'Chọn hạn nộp bài',
+    onChange: (localVal) => {
+      state.assignDueAt = localVal || '';
       state.dirty = true;
     },
   });
+  cleanups.push(() => duePicker.destroy());
+
+  const maxAttemptsSel = createCustomSelect({
+    options: MAX_ATTEMPTS_OPTIONS,
+    value: state.assignMaxAttempts ? String(state.assignMaxAttempts) : '',
+    searchable: false,
+    ariaLabel: 'Giới hạn số lượt làm bài',
+    style: { minWidth: '0', width: '100%' },
+    onChange: (val) => {
+      state.assignMaxAttempts = val ? Number(val) : null;
+      state.dirty = true;
+    },
+  });
+  cleanups.push(() => maxAttemptsSel.destroy());
+
+  const bankBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-app-btn is-ghost is-sm',
+      onClick: () => onOpenQuestionBank?.(),
+    },
+    'Chọn từ ngân hàng đề'
+  );
+  const bankRow = h(
+    'div',
+    { className: 'kv-up-setting-row', hidden: true },
+    h('span', { className: 'kv-up-setting-label' }, 'Ngân hàng câu hỏi'),
+    h('div', { className: 'kv-up-setting-ctrl' }, bankBtn)
+  );
 
   const attachSel = createCustomSelect({
     options: [{ value: '', label: 'Đang tải bộ đề đã duyệt...' }],
@@ -255,10 +301,9 @@ export function mountTeacherAssignPanel({
     h(
       'div',
       { className: 'kv-up-teacher-head' },
-      h('span', { className: 'kv-up-setting-label' }, isEditPost ? 'Đang sửa bài giao lớp' : 'Tùy chọn giáo viên'),
-      h('span', { className: 'kv-chip' }, 'GV')
-    ),
-    h('div', { className: 'kv-up-setting-ctrl is-w-lg' }, modeSeg.element)
+      h('span', { className: 'kv-up-setting-label' }, isEditPost ? 'Đang sửa bài giao lớp' : 'Thiết lập giao bài lớp'),
+      h('span', { className: 'kv-chip' }, 'Giáo viên')
+    )
   );
 
   const sectionRow = h(
@@ -279,14 +324,22 @@ export function mountTeacherAssignPanel({
     'div',
     { className: 'kv-up-setting-row' },
     h('span', { className: 'kv-up-setting-label' }, 'Hạn nộp (tùy chọn)'),
-    h('div', { className: 'kv-up-setting-ctrl is-w-lg' }, dueInp)
+    h('div', { className: 'kv-up-setting-ctrl is-w-lg' }, duePicker.el)
   );
 
-  assignBody.append(sectionRow, sourceRow, attachWrap, dueRow, classesWrap);
+  const attemptsRow = h(
+    'div',
+    { className: 'kv-up-setting-row' },
+    h('span', { className: 'kv-up-setting-label' }, 'Số lượt làm tối đa'),
+    h('div', { className: 'kv-up-setting-ctrl is-w-lg' }, maxAttemptsSel.element)
+  );
+
+  assignBody.append(sectionRow, sourceRow, bankRow, attachWrap, dueRow, attemptsRow, classesWrap);
   root.append(headerRow, assignBody);
 
   let eligibleClasses = [];
-  let loadedQuizzesForSubject = null;
+  let loadedQuizzesKey = null;
+  let quizReqSeq = 0;
 
   function renderClassCheckPills() {
     clearEl(classesWrap);
@@ -302,9 +355,14 @@ export function mountTeacherAssignPanel({
       return;
     }
 
+    const doneSet = state.assignedClassIdsDone instanceof Set ? state.assignedClassIdsDone : new Set();
+
     // Dọn các lớp không còn hợp lệ theo môn/khối mới
     for (const id of Array.from(state.assignClassIds)) {
       if (!eligibleClasses.some((c) => c.class_id === id)) state.assignClassIds.delete(id);
+    }
+    for (const doneId of doneSet) {
+      if (eligibleClasses.some((c) => c.class_id === doneId)) state.assignClassIds.add(doneId);
     }
     if (state.assignClassIds.size === 0) {
       const preferred = ctx.classId || ctx.defaultClassId || state.selectedClassId;
@@ -317,8 +375,14 @@ export function mountTeacherAssignPanel({
     const pillCtrls = [];
 
     const syncPillsUI = () => {
-      countMeta.textContent = `Gửi tới ${state.assignClassIds.size}/${eligibleClasses.length} lớp`;
-      pillCtrls.forEach(({ id, ctrl }) => ctrl.setChecked(state.assignClassIds.has(id)));
+      const doneCount = eligibleClasses.filter((c) => doneSet.has(c.class_id)).length;
+      countMeta.textContent =
+        doneCount > 0
+          ? `Gửi tới ${state.assignClassIds.size}/${eligibleClasses.length} lớp (đã giao ${doneCount})`
+          : `Gửi tới ${state.assignClassIds.size}/${eligibleClasses.length} lớp`;
+      pillCtrls.forEach(({ id, ctrl }) => {
+        ctrl.checked = state.assignClassIds.has(id);
+      });
     };
 
     const toggleAllBtn =
@@ -331,12 +395,18 @@ export function mountTeacherAssignPanel({
               onClick: () => {
                 const allOn = eligibleClasses.every((c) => state.assignClassIds.has(c.class_id));
                 state.assignClassIds.clear();
+                for (const doneId of doneSet) {
+                  if (eligibleClasses.some((c) => c.class_id === doneId)) state.assignClassIds.add(doneId);
+                }
                 if (allOn) {
-                  state.assignClassIds.add(eligibleClasses[0].class_id);
+                  if (state.assignClassIds.size === 0) {
+                    state.assignClassIds.add(eligibleClasses[0].class_id);
+                  }
                 } else {
                   eligibleClasses.forEach((c) => state.assignClassIds.add(c.class_id));
                 }
                 syncPillsUI();
+                refreshQuizzes();
               },
             },
             'Chọn tất cả / 1 lớp'
@@ -345,23 +415,31 @@ export function mountTeacherAssignPanel({
 
     const grid = h('div', { className: 'kv-check-pill-grid' });
     for (const cls of eligibleClasses) {
+      const isDone = doneSet.has(cls.class_id);
       const ctrl = createCheckPill({
-        label: `Lớp ${cls.name}`,
-        sub: `Khối ${cls.grade_id}`,
-        checked: state.assignClassIds.has(cls.class_id),
+        label: isDone ? `Lớp ${cls.name} · Đã giao` : `Lớp ${cls.name}`,
+        checked: isDone || state.assignClassIds.has(cls.class_id),
         onChange: (checked) => {
+          if (isDone) {
+            ctrl.checked = true;
+            return;
+          }
           if (checked) {
             state.assignClassIds.add(cls.class_id);
           } else {
             if (state.assignClassIds.size <= 1) {
-              ctrl.setChecked(true);
+              ctrl.checked = true;
               return;
             }
             state.assignClassIds.delete(cls.class_id);
           }
           syncPillsUI();
+          refreshQuizzes();
         },
       });
+      if (isDone) {
+        ctrl.element.disabled = true;
+      }
       pillCtrls.push({ id: cls.class_id, ctrl });
       grid.appendChild(ctrl.element);
     }
@@ -381,12 +459,25 @@ export function mountTeacherAssignPanel({
   async function refreshQuizzes() {
     if (isEditPost || !state.isClassAssignment || state.attachMode !== 'attach') return;
     const subId = state.selectedSubject?.id;
-    if (!subId || loadedQuizzesForSubject === subId) return;
-    loadedQuizzesForSubject = subId;
-    const primaryCls = Array.from(state.assignClassIds)[0] || ctx.classId || state.selectedClassId;
-    const opts = await loadAttachableQuizzesForSubject(sb, subId, primaryCls);
+    if (!subId) return;
+    const selectedIds = Array.from(state.assignClassIds || []).filter(Boolean);
+    const effectiveIds = selectedIds.length
+      ? selectedIds
+      : [ctx.classId || state.selectedClassId].filter(Boolean);
+    const cacheKey = `${subId}::${[...effectiveIds].sort().join(',')}`;
+    if (loadedQuizzesKey === cacheKey) return;
+
+    const mySeq = ++quizReqSeq;
+    const opts = await loadAttachableQuizzesForSubject(sb, subId, effectiveIds);
+    if (mySeq !== quizReqSeq) return;
+    loadedQuizzesKey = cacheKey;
+
+    const emptyLabel =
+      effectiveIds.length > 1
+        ? 'Chưa có bộ đề chung hoặc cấp trường đã duyệt để gắn nhiều lớp'
+        : 'Chưa có bộ đề đã duyệt của môn này';
     attachSel.setOptions([
-      { value: '', label: opts.length ? 'Chọn một bộ đề đã duyệt...' : 'Chưa có bộ đề đã duyệt của môn này' },
+      { value: '', label: opts.length ? 'Chọn một bộ đề đã duyệt...' : emptyLabel },
       ...opts,
     ]);
     if (state.attachedContributionId && opts.some((o) => o.value === state.attachedContributionId)) {
@@ -409,11 +500,26 @@ export function mountTeacherAssignPanel({
       ctx.classId || ctx.defaultClassId || state.selectedClassId
     );
     renderClassCheckPills();
+    refreshQuizzes();
   }
 
   function syncPanelVisibility() {
     assignBody.hidden = !state.isClassAssignment;
     attachWrap.hidden = !(state.isClassAssignment && !isEditPost && state.attachMode === 'attach');
+    bankRow.hidden = !(
+      state.isClassAssignment &&
+      !isEditPost &&
+      state.attachMode === 'create' &&
+      state.assignSection === 'tu-luyen' &&
+      typeof onOpenQuestionBank === 'function'
+    );
+    const showAttempts =
+      state.isClassAssignment &&
+      state.assignSection === 'tu-luyen' &&
+      (isEditPost
+        ? Boolean(state.editClassPost?.contribution_id && state.editClassPost?.kind !== 'notice')
+        : state.attachMode !== 'notice');
+    attemptsRow.hidden = !showAttempts;
     sourceRow.hidden = isEditPost;
     modeSeg.setValue(state.isClassAssignment ? 'assign' : 'normal');
     secSeg.setValue(state.assignSection);
@@ -443,22 +549,45 @@ export function mountTeacherAssignPanel({
 /**
  * Lưu / tạo các bản ghi class_posts cho giáo viên (hỗ trợ cả tạo mới nhiều lớp lẫn sửa bài cũ).
  */
-export async function saveTeacherClassPostRecords({ sb, state, bodyDoc, contributionId = null }) {
+export async function saveTeacherClassPostRecords({
+  sb,
+  state,
+  bodyDoc,
+  contributionId = null,
+  excludeClassIds = null,
+}) {
   const title = state.currentTitle.trim();
   const dueIso = state.assignDueAt ? new Date(state.assignDueAt).toISOString() : null;
   const secCfg = TEACHER_SECTION_CHOICES.find((s) => s.value === state.assignSection) || TEACHER_SECTION_CHOICES[0];
   const safeBody = sanitizeDoc(bodyDoc);
 
+  const maxAtt =
+    Number.isInteger(Number(state.assignMaxAttempts)) && Number(state.assignMaxAttempts) >= 1
+      ? Number(state.assignMaxAttempts)
+      : null;
+
   if (state.editClassPost?.id) {
-    const { error } = await sb.rpc('update_class_post', {
+    const isNoticeEdit = !state.editClassPost.contribution_id || state.editClassPost.kind === 'notice';
+    const effectiveMaxAtt = !isNoticeEdit && secCfg.value === 'tu-luyen' ? maxAtt : null;
+    let { error } = await sb.rpc('update_class_post', {
       p_post: state.editClassPost.id,
       p_title: title,
       p_body: safeBody,
       p_due: dueIso,
       p_section: secCfg.value,
+      p_max_attempts: effectiveMaxAtt,
     });
+    if (error && isMissingSchemaError(error)) {
+      ({ error } = await sb.rpc('update_class_post', {
+        p_post: state.editClassPost.id,
+        p_title: title,
+        p_body: safeBody,
+        p_due: dueIso,
+        p_section: secCfg.value,
+      }));
+    }
     if (error) throw error;
-    return { updated: true, count: 1 };
+    return { updated: true, count: 1, succeededIds: [], failed: [] };
   }
 
   const targetClassIds = Array.from(state.assignClassIds || []);
@@ -470,19 +599,53 @@ export async function saveTeacherClassPostRecords({ sb, state, bodyDoc, contribu
     throw new Error('Hãy chọn môn học trước khi giao bài.');
   }
 
-  for (const cid of targetClassIds) {
-    const { error } = await sb.rpc('create_class_post', {
+  const doneSet = excludeClassIds instanceof Set ? excludeClassIds : null;
+  const pendingClassIds = doneSet ? targetClassIds.filter((cid) => !doneSet.has(cid)) : targetClassIds;
+  if (!pendingClassIds.length) {
+    return { updated: false, count: 0, succeededIds: [], failed: [] };
+  }
+
+  const isNoticeMode = state.attachMode === 'notice';
+  const effectivePostKind = isNoticeMode ? 'notice' : secCfg.postKind;
+  const effectiveContributionId = isNoticeMode ? null : contributionId || null;
+  const effectiveMaxAtt = !isNoticeMode && secCfg.value === 'tu-luyen' ? maxAtt : null;
+
+  const succeededIds = [];
+  const failed = [];
+
+  for (const cid of pendingClassIds) {
+    let { error } = await sb.rpc('create_class_post', {
       p_class: cid,
       p_subject: subjectId,
-      p_kind: secCfg.postKind,
+      p_kind: effectivePostKind,
       p_title: title,
       p_body: safeBody,
       p_due: dueIso,
-      p_contribution: contributionId || null,
+      p_contribution: effectiveContributionId,
       p_section: secCfg.value,
+      p_max_attempts: effectiveMaxAtt,
     });
-    if (error) throw error;
+    if (error && isMissingSchemaError(error)) {
+      ({ error } = await sb.rpc('create_class_post', {
+        p_class: cid,
+        p_subject: subjectId,
+        p_kind: effectivePostKind,
+        p_title: title,
+        p_body: safeBody,
+        p_due: dueIso,
+        p_contribution: effectiveContributionId,
+        p_section: secCfg.value,
+      }));
+    }
+    if (error) {
+      failed.push({ classId: cid, error });
+    } else {
+      succeededIds.push(cid);
+    }
   }
 
-  return { updated: false, count: targetClassIds.length };
+  if (succeededIds.length > 0) {
+    triggerPushOutbox();
+  }
+  return { updated: false, count: succeededIds.length, succeededIds, failed };
 }

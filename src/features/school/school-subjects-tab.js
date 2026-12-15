@@ -2,6 +2,7 @@
 import { isMissingSchemaError } from '../../app/capabilities.js';
 import { refreshSession } from '../../app/session.js';
 import { translateError } from '../../app/errors.js';
+import { pushNavLayer, removeNavLayer, NAV_PRIORITIES } from '../../app/nav-stack.js';
 import { invalidateDataCache, loadForCurrentState } from '../../app/study-data-adapter.js';
 import { renderLessonsManager } from '../admin/lessons-manager.js';
 import {
@@ -1050,18 +1051,28 @@ export async function renderSchoolSubjectsTab({
     detailCleanup = null;
   };
 
-  const onEscBack = (e) => {
-    if (e.key === 'Escape' && activeGroupKey) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      activeGroupKey = null;
-      renderView(-1);
+  const DETAIL_NAV_ID = 'kv-school-subject-detail';
+
+  const syncDetailNavLayer = (isDetailOpen) => {
+    if (isDetailOpen) {
+      pushNavLayer({
+        id: DETAIL_NAV_ID,
+        priority: NAV_PRIORITIES.SUBVIEW,
+        trackHistory: false,
+        isOpen: () => Boolean(activeGroupKey && bodyHost.isConnected),
+        onBack: () => {
+          if (!activeGroupKey) return;
+          activeGroupKey = null;
+          renderView(-1);
+        },
+      });
+    } else {
+      removeNavLayer(DETAIL_NAV_ID);
     }
   };
-  document.addEventListener('keydown', onEscBack, true);
 
   setSubCleanup(() => {
-    document.removeEventListener('keydown', onEscBack, true);
+    removeNavLayer(DETAIL_NAV_ID);
     runDetailCleanup();
   });
 
@@ -1350,10 +1361,10 @@ export async function renderSchoolSubjectsTab({
         },
       },
       iconArrowLeft(),
-      'Quay lại'
+      'Quay về'
     );
 
-    ws.setTopBar({ title: `Môn ${group.fullName}${group.isCustom ? ' (Môn riêng)' : ''}` });
+    ws.setTopBar({ title: `Môn ${group.fullName}` });
     clearEl(bodyHost);
 
     const subStage = h('div', { className: 'kv-app-stack' });
@@ -1425,14 +1436,6 @@ export async function renderSchoolSubjectsTab({
         renderSubjectDetailBadge({
           subject: sample,
           name: group.fullName,
-          badgeEl: h(
-            'div',
-            { className: 'kv-pill-row' },
-            group.fullName !== group.name ? h('span', { className: 'kv-chip' }, `3D: ${group.name}`) : null,
-            group.isCustom
-              ? h('span', { className: 'kv-review-pill is-ok' }, 'Môn riêng của trường')
-              : h('span', { className: 'kv-chip' }, 'Môn hệ thống')
-          ),
         })
       ),
       gradeTabs.element,
@@ -1448,11 +1451,13 @@ export async function renderSchoolSubjectsTab({
       const found = groups.find((g) => g.key === activeGroupKey);
       if (found) {
         renderDetailView(found);
+        syncDetailNavLayer(true);
         if (animDir !== 0) animateSubviewSwap(bodyHost, animDir);
         return;
       }
       activeGroupKey = null;
     }
+    syncDetailNavLayer(false);
     renderListView();
     if (animDir !== 0) animateSubviewSwap(bodyHost, animDir);
   }

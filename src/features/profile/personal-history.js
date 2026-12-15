@@ -1,8 +1,9 @@
-// src/features/profile/personal-history.js — Tab "Lịch sử" (Bài đã xem & Tự luyện đã làm).
+// src/features/profile/personal-history.js — Tab "Lịch sử" (Bài đã xem, Tự luyện đã làm & Điểm mạnh yếu cá nhân).
 import { fetchMyViewHistory, fetchMyQuizAttempts } from '../content/history-store.js';
 import { createSlidingTabs } from '../../ui/select.js';
 import { h, clearEl, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
 import { openSavedContribution } from './personal-favorites.js';
+import { fetchMyLessonMastery, renderPersonalMasteryList } from './personal-mastery-tab.js';
 
 function buildViewHistoryCard(viewItem, modal) {
   return h(
@@ -99,8 +100,12 @@ function buildAttemptHistoryCard(attempt, modal) {
   );
 }
 
-function renderHistoryList(listHost, { mode, query, viewsList, attemptsList, modal }) {
+function renderHistoryList(listHost, { mode, query, viewsList, attemptsList, masteryData, modal }) {
   clearEl(listHost);
+  if (mode === 'mastery') {
+    renderPersonalMasteryList(listHost, masteryData, query);
+    return;
+  }
   const q = query.trim().toLowerCase();
 
   if (mode === 'views') {
@@ -150,6 +155,7 @@ export async function renderHistoryTab({ host, ws, modal, setTabCleanup }) {
   let historyFilter = '';
   let viewsList = [];
   let attemptsList = [];
+  let masteryData = null;
   let loaded = false;
 
   const listHost = h('div', { className: 'kv-app-stack' });
@@ -159,6 +165,7 @@ export async function renderHistoryTab({ host, ws, modal, setTabCleanup }) {
       query: historyFilter,
       viewsList,
       attemptsList,
+      masteryData,
       modal,
     });
 
@@ -166,6 +173,7 @@ export async function renderHistoryTab({ host, ws, modal, setTabCleanup }) {
     items: [
       { key: 'views', label: 'Bài đã xem' },
       { key: 'attempts', label: 'Bài tự luyện đã làm' },
+      { key: 'mastery', label: 'Điểm mạnh & yếu' },
     ],
     activeKey: historyMode,
     ariaLabel: 'Chọn loại lịch sử',
@@ -194,12 +202,14 @@ export async function renderHistoryTab({ host, ws, modal, setTabCleanup }) {
   clearEl(host);
   host.append(h('div', null, slideBar.element), histLoaderWrap);
 
-  const [viewsRes, attRes] = await Promise.all([
+  const [viewsRes, attRes, masteryRes] = await Promise.all([
     Promise.resolve(fetchMyViewHistory()).catch(() => []),
     Promise.resolve(fetchMyQuizAttempts(30)).catch(() => []),
+    Promise.resolve(fetchMyLessonMastery(window.KV_SB)).catch(() => null),
   ]);
   viewsList = Array.isArray(viewsRes) ? viewsRes : [];
   attemptsList = Array.isArray(attRes) ? attRes : [];
+  masteryData = masteryRes;
   loaded = true;
 
   await swapLoadingToContent(histLoaderWrap, () => {

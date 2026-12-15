@@ -105,6 +105,13 @@
       root.classList.add('is-open');
       coreBtn.setAttribute('aria-expanded', 'true');
       picker.hidden = false;
+      global.KV_NAV_STACK?.push?.({
+        id: 'kv-3d-grade-core',
+        priority: 30,
+        trackHistory: false,
+        isOpen: () => isOpen,
+        onBack: () => close(),
+      });
 
       const { ringR, optScale } = computeOptionMetrics();
       optButtons.forEach(({ btn, angleRad }, i) => {
@@ -138,6 +145,7 @@
     function close() {
       if (!isOpen) return;
       isOpen = false;
+      global.KV_NAV_STACK?.remove?.('kv-3d-grade-core');
       root.classList.remove('is-open');
       coreBtn.setAttribute('aria-expanded', 'false');
 

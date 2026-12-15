@@ -270,12 +270,16 @@
       if (subjectWrap) subjectWrap.hidden = false;
       const targetScroll = ctx && typeof ctx.subjectScrollY === 'number' ? ctx.subjectScrollY : 0;
       void subjectWrap?.offsetHeight;
-      fx()?.scrollPageInstant?.(targetScroll);
+      if (Math.abs((global.scrollY || 0) - targetScroll) > 1) {
+        fx()?.scrollPageInstant?.(targetScroll);
+      }
     } else {
       if (subjectWrap) subjectWrap.hidden = true;
       if (homeStage) homeStage.hidden = false;
       void homeStage?.offsetHeight;
-      fx()?.scrollPageInstant?.(homeScrollY);
+      if (Math.abs((global.scrollY || 0) - homeScrollY) > 1) {
+        fx()?.scrollPageInstant?.(homeScrollY);
+      }
     }
 
     stageMorphTl = null;
@@ -334,7 +338,6 @@
     const startHomeRect = !homeStage.hidden ? homeStage.getBoundingClientRect() : null;
 
     fx()?.stopPageLenis?.();
-    if (global.scrollY > 0) fx()?.scrollPageInstant?.(0);
 
     theme().applyTheme(subjectName);
     showBackButton(true);
@@ -348,17 +351,20 @@
       homeStage.hidden = true;
       subjectWrap.classList.remove('lite-stage-outgoing');
       subjectWrap.hidden = false;
+      if (global.scrollY > 0) fx()?.scrollPageInstant?.(0);
       stageDir = null;
       stageSubject = null;
       fx()?.startPageLenis?.();
       return;
     }
 
+    // Khóa homeStage cố định tại đúng tọa độ đã cuộn và hiện subjectWrap TRƯỚC khi đặt scroll về 0 để không sập chiều cao hay nháy lên đầu trang
     homeStage.classList.add('lite-stage-outgoing');
     if (startHomeRect) lockOutgoingWrap(homeStage, startHomeRect);
     unlockOutgoingWrap(subjectWrap);
     subjectWrap.classList.remove('lite-stage-outgoing');
     subjectWrap.hidden = false;
+    if (global.scrollY > 0) fx()?.scrollPageInstant?.(0);
 
     const heroSlot = qs('.lite-hero-slot', subjectWrap);
     const hero = qs('.lite-subject-hero', subjectWrap);
@@ -505,6 +511,7 @@
     lockOutgoingWrap(subjectWrap, startWrapRect);
     unlockOutgoingWrap(homeStage);
     homeStage.classList.remove('lite-stage-outgoing');
+    homeStage.style.visibility = 'hidden';
     homeStage.hidden = false;
 
     const allHomeEls = [qs('.lite-home-banner', homeStage), ...qsa('.lite-subject-card', homeStage)].filter(Boolean);
@@ -513,9 +520,11 @@
 
     void homeStage.offsetHeight;
     fx()?.scrollPageInstant?.(homeScrollY);
+    homeScrollY = Math.max(0, global.scrollY || 0);
 
     const targetCard = global.LiteHome?.getHomeCard?.(prevSubject) || null;
     if (!targetCard) {
+      homeStage.style.visibility = '';
       unlockOutgoingWrap(subjectWrap);
       subjectWrap.hidden = true;
       subjectWrap.classList.remove('lite-stage-outgoing');
@@ -526,6 +535,7 @@
     const morpher = buildHeroCardMorpher(hero, heroSlot, targetCard, startHeroRect, null);
     morpher.applyFrame(1);
     targetCard.style.visibility = 'hidden';
+    homeStage.style.visibility = '';
 
     setStageMorphing(true);
     stageDir = 'close';

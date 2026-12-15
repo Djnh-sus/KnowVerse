@@ -1,11 +1,14 @@
 // src/ui/modal.js — Quản lý overlay dùng chung: đồng bộ portal.js, GSAP GPU-only, Lenis mượt & chặn đóng khi quay về tầng trước.
 import { h, iconClose } from './dom.js';
 import { pushContentRoute } from '../app/content-router.js';
+import { pushNavLayer, removeNavLayer, NAV_PRIORITIES } from '../app/nav-stack.js';
 
 const openStack = [];
 const activeLenis = new Set();
-let escBound = false;
+const lenisByWrapper = new WeakMap();
+let navLayerSeq = 0;
 let lenisTickerBound = false;
+let savedLiteScrollY = null;
 
 export function prefersReducedMotion() {
   if (document.documentElement.dataset.motion === 'fast') return true;
@@ -40,10 +43,14 @@ export function attachScopedLenis(wrapperEl, contentEl) {
       autoRaf: !window.gsap,
     });
     activeLenis.add(instance);
+    lenisByWrapper.set(wrapperEl, instance);
     return {
       instance,
       destroy() {
         activeLenis.delete(instance);
+        if (lenisByWrapper.get(wrapperEl) === instance) {
+          lenisByWrapper.delete(wrapperEl);
+        }
         try {
           instance.destroy();
         } catch {
@@ -63,31 +70,36 @@ function syncBodyOverlayState() {
     return el && !el.hidden;
   });
   const anyOpen = hasAppOpen || hasPortalOpen;
+  const wasOpen = document.body.classList.contains('kv-modal-open');
+  const isLiteHost = document.body.classList.contains('lite') && !document.body.classList.contains('kv-shell-open');
+
+  if (anyOpen && !wasOpen && isLiteHost) {
+    savedLiteScrollY = Math.max(0, window.scrollY || 0);
+    window.LiteMotionFX?.stopPageLenis?.();
+  }
+
   document.body.classList.toggle('kv-modal-open', anyOpen);
   window.KnowVerse3D?.setOverlayOpen?.(anyOpen || document.body.classList.contains('kv-shell-open'));
   window.KV_SHELL?.refreshDockVisibility?.();
-}
 
-function ensureEscListener() {
-  if (escBound) return;
-  escBound = true;
-  document.addEventListener(
-    'keydown',
-    (e) => {
-      if (e.key !== 'Escape' || openStack.length === 0) return;
-      const top = openStack[openStack.length - 1];
-      if (!top || top.locked) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      top.requestClose();
-    },
-    true
-  );
+  if (!anyOpen && wasOpen && isLiteHost && !document.body.classList.contains('scroll-locked')) {
+    const restoreY = typeof savedLiteScrollY === 'number' ? savedLiteScrollY : null;
+    savedLiteScrollY = null;
+    if (restoreY !== null && Math.abs((window.scrollY || 0) - restoreY) > 1) {
+      if (window.LiteMotionFX?.scrollPageInstant) {
+        window.LiteMotionFX.scrollPageInstant(restoreY);
+      } else {
+        window.scrollTo({ top: restoreY, left: 0, behavior: 'instant' });
+      }
+    }
+    window.LiteMotionFX?.startPageLenis?.();
+  }
 }
 
 export function closeAccountDropdown() {
   const menu = document.querySelector('#menu');
   const avatar = document.querySelector('#avatar');
+  removeNavLayer('kv-portal-menu');
   if (menu) {
     menu._closing = false;
     if (!menu.hidden) {
@@ -115,6 +127,7 @@ function closeOpenPortalModals() {
       el.hidden = true;
       el.style.pointerEvents = '';
       el.classList.remove('is-handoff-out', 'is-handoff-in');
+      if (el.id) removeNavLayer(`kv-portal-${el.id}`);
     }
   });
 }
@@ -139,11 +152,12 @@ function resolveBackdropScrollEl(prevOverlayHandle) {
   if (prevOverlayHandle?.body) {
     return prevOverlayHandle.body.querySelector?.('.kv-manage-scroll, .kv-app-body') || prevOverlayHandle.body;
   }
-  return document.querySelector('#kvShellPage:not([hidden]) .kv-shell-layer:not([hidden]) > .kv-shell-scroll');
+  return document.querySelector(
+    '#kvShellPage:not([hidden]) .kv-shell-layer:not([hidden]):not(.is-obscured) > .kv-shell-scroll'
+  );
 }
 
 export function openOverlay(options = {}) {
-  ensureEscListener();
   closeAccountDropdown();
   if (openStack.length === 0) {
     closeOpenPortalModals();
@@ -157,7 +171,7 @@ export function openOverlay(options = {}) {
     isDialog = false,
     accentVars = null,
     subjectPill = '',
-    backLabel = 'Quay lại',
+    backLabel = 'Quay về',
     routePath = null,
     closeOnBackdrop = size !== 'page',
     onClose = null,
@@ -242,14 +256,19 @@ export function openOverlay(options = {}) {
 
   let closed = false;
   let beforeCloseFn = typeof beforeClose === 'function' ? beforeClose : null;
+  const navId = `kv-overlay-${++navLayerSeq}`;
   const cleanups = [];
   const releaseRoute = routePath ? pushContentRoute(routePath, () => handle.close()) : null;
   if (releaseRoute) cleanups.push(releaseRoute);
 
-  // Ghi nhận vị trí cuộn của overlay hoặc trang toàn màn bên dưới để khôi phục đồng bộ khi đóng
+  // Ghi nhận vị trí cuộn của overlay hoặc trang toàn màn bên dưới và tạm dừng Lenis cha để không trượt/giật khi đóng
   const prevOverlayHandle = openStack.length > 0 ? openStack[openStack.length - 1] : null;
   const prevScrollEl = resolveBackdropScrollEl(prevOverlayHandle);
   const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
+  const prevScrollLenis = prevScrollEl ? lenisByWrapper.get(prevScrollEl) || null : null;
+  if (prevScrollLenis && typeof prevScrollLenis.stop === 'function') {
+    prevScrollLenis.stop();
+  }
 
   const handle = {
     overlay,
@@ -308,12 +327,13 @@ export function openOverlay(options = {}) {
       }
     },
     requestClose() {
-      if (closed || handle.locked) return;
+      if (closed || handle.locked) return false;
       if (beforeCloseFn) {
         const allowClose = beforeCloseFn();
-        if (allowClose === false) return;
+        if (allowClose === false) return false;
       }
       handle.close();
+      return true;
     },
     close(immediate = false) {
       if (closed) return;
@@ -321,6 +341,7 @@ export function openOverlay(options = {}) {
 
       const idx = openStack.indexOf(handle);
       if (idx >= 0) openStack.splice(idx, 1);
+      removeNavLayer(navId);
 
       for (const fn of cleanups) {
         try {
@@ -338,8 +359,26 @@ export function openOverlay(options = {}) {
         if (prevFocus && prevFocus.isConnected && openStack.length === 0) {
           prevFocus.focus({ preventScroll: true });
         }
-        if (prevScrollEl && prevScrollEl.isConnected && Math.abs(prevScrollEl.scrollTop - prevScrollTop) > 1) {
-          prevScrollEl.scrollTop = prevScrollTop;
+        if (prevScrollEl && prevScrollEl.isConnected) {
+          const targetTop = Math.max(0, Number(prevScrollTop) || 0);
+          if (prevScrollLenis && activeLenis.has(prevScrollLenis)) {
+            prevScrollLenis.dimensions?.resize?.();
+            const prevTop = prevScrollEl.scrollTop || 0;
+            prevScrollLenis.scrollTo?.(targetTop, { immediate: true, force: true });
+            if (Math.abs((prevScrollEl.scrollTop || 0) - targetTop) > 1) {
+              prevScrollEl.scrollTop = targetTop;
+            }
+            if (Math.abs((prevScrollEl.scrollTop || 0) - prevTop) > 1) {
+              prevScrollLenis.preventNextNativeScrollEvent?.();
+            }
+            prevScrollLenis.reset?.();
+            prevScrollLenis.start?.();
+            if (Math.abs((prevScrollLenis.targetScroll ?? 0) - (prevScrollEl.scrollTop || 0)) > 1) {
+              prevScrollLenis.reset?.();
+            }
+          } else if (Math.abs((prevScrollEl.scrollTop || 0) - targetTop) > 1) {
+            prevScrollEl.scrollTop = targetTop;
+          }
         }
         try {
           onClose?.();
@@ -372,6 +411,14 @@ export function openOverlay(options = {}) {
   });
 
   openStack.push(handle);
+  pushNavLayer({
+    id: navId,
+    priority: NAV_PRIORITIES.MODAL,
+    trackHistory: !routePath,
+    externalHistory: Boolean(routePath),
+    isOpen: () => !closed && overlay.isConnected,
+    onBack: () => handle.requestClose(),
+  });
   syncBodyOverlayState();
 
   if (typeof renderBody === 'function') {
@@ -472,7 +519,7 @@ export function openConfirmDialog({
               const val = inputEl ? inputEl.value.trim() : true;
               if (inputRequired && !val) {
                 if (errEl) {
-                  errEl.textContent = 'Vui lòng nhập nội dung bắt buộc.';
+                  errEl.textContent = 'Cần nhập nội dung bắt buộc.';
                   errEl.hidden = false;
                 }
                 inputEl?.focus();

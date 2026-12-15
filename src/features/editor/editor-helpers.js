@@ -7,6 +7,13 @@ import { scanRawQuizDeterministically } from '../upload/structure-scanner.js';
 import { createCustomSelect } from '../../ui/select.js';
 import { h, clearEl } from '../../ui/dom.js';
 import { prefersReducedMotion } from '../../ui/modal.js';
+import {
+  countQuestionsByType,
+  normalizeTypeQuotas,
+  sumTypeQuotas,
+  formatTypeQuotaSummary,
+  openQuizTypeQuotaModal,
+} from './quiz-type-quota-modal.js';
 
 export const SECTION_KIND_TABS = [
   { key: 'knowledge', label: 'Lý thuyết' },
@@ -65,8 +72,8 @@ export async function renderQuotaStrip(container) {
 }
 
 export function buildLimitPillText(q) {
-  if (!q) return 'Limit';
-  if (q.is_admin) return 'Admin · Không giới hạn';
+  if (!q) return 'Hạn mức';
+  if (q.is_admin) return 'Quản trị viên · Không giới hạn';
   return `${q.total_used ?? 0}/${q.total_limit ?? 30} bài · Hôm nay ${q.daily_used ?? 0}/${q.daily_limit ?? 10}`;
 }
 
@@ -242,8 +249,8 @@ export function getLessonsForPostingScope(
 /**
  * Bộ phân tích câu hỏi cục bộ thông minh (Tầng 1) — trả về đầy đủ questions + diagnostics.
  */
-export function parseRawQuizDetailed(rawText) {
-  return scanRawQuizDeterministically(rawText);
+export function parseRawQuizDetailed(rawText, opts) {
+  return scanRawQuizDeterministically(rawText, opts);
 }
 
 /**
@@ -394,27 +401,47 @@ export function mountQuizAuthorSettings(
   {
     timeLimitSec = 0,
     sessionQuestionCount = null,
+    typeQuotas = null,
     shuffleQuestions = true,
+    shuffleOptions = true,
     totalQuestions = 0,
+    questions = null,
     onChange = null,
   } = {}
 ) {
   let curTimeLimitSec = Number(timeLimitSec) > 0 ? Number(timeLimitSec) : 0;
-  let curTotal = Math.max(0, Math.floor(Number(totalQuestions) || 0));
-  const initFixed = Number.isInteger(Number(sessionQuestionCount)) && Number(sessionQuestionCount) > 0
-    ? Math.floor(Number(sessionQuestionCount))
-    : null;
+  let curTypeCounts = Array.isArray(questions)
+    ? countQuestionsByType(questions)
+    : { mcq: 0, tf: 0, short: 0, typesCount: 0, total: Math.max(0, Math.floor(Number(totalQuestions) || 0)) };
+  let curTotal = curTypeCounts.total;
+  let curTypeQuotas = curTypeCounts.typesCount >= 2 ? normalizeTypeQuotas(typeQuotas, curTypeCounts) : null;
+  const initFixed =
+    curTypeQuotas
+      ? sumTypeQuotas(curTypeQuotas)
+      : Number.isInteger(Number(sessionQuestionCount)) && Number(sessionQuestionCount) > 0
+        ? Math.floor(Number(sessionQuestionCount))
+        : null;
   let countMode = initFixed ? 'fixed' : 'learner';
   let fixedCount = initFixed || Math.min(20, Math.max(1, curTotal || 10));
   let curShuffle = shuffleQuestions !== false;
+  let curShuffleOptions = shuffleOptions !== false;
 
   const getValues = () => {
-    const safeFixed =
-      curTotal > 0 ? Math.max(1, Math.min(curTotal, Math.floor(Number(fixedCount) || 1))) : Math.max(1, Math.floor(Number(fixedCount) || 1));
+    const activeQuotas =
+      countMode === 'fixed' && curTypeCounts.typesCount >= 2
+        ? normalizeTypeQuotas(curTypeQuotas, curTypeCounts)
+        : null;
+    const safeFixed = activeQuotas
+      ? sumTypeQuotas(activeQuotas)
+      : curTotal > 0
+        ? Math.max(1, Math.min(curTotal, Math.floor(Number(fixedCount) || 1)))
+        : Math.max(1, Math.floor(Number(fixedCount) || 1));
     return {
       timeLimitSec: curTimeLimitSec,
       sessionQuestionCount: countMode === 'fixed' ? safeFixed : null,
+      typeQuotas: activeQuotas,
       shuffleQuestions: curShuffle,
+      shuffleOptions: curShuffleOptions,
     };
   };
 
@@ -452,12 +479,14 @@ export function mountQuizAuthorSettings(
     value: String(fixedCount),
     'aria-label': 'Số câu cố định mỗi lượt làm',
     onInput: () => {
+      curTypeQuotas = null;
       const digitsOnly = countInput.value.replace(/\D+/g, '');
       if (digitsOnly !== countInput.value) {
         countInput.value = digitsOnly;
       }
       if (!digitsOnly) {
         countWarnEl.hidden = true;
+        syncQuotaButton();
         return;
       }
       const num = Math.floor(Number(digitsOnly));
@@ -477,6 +506,7 @@ export function mountQuizAuthorSettings(
         fixedCount = num;
         countWarnEl.hidden = true;
       }
+      syncQuotaButton();
       emit();
     },
     onBlur: () => {
@@ -486,25 +516,72 @@ export function mountQuizAuthorSettings(
       fixedCount = clamped;
       countInput.value = String(clamped);
       countWarnEl.hidden = true;
+      syncQuotaButton();
       emit();
     },
   });
+
+  const quotaBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-app-btn is-ghost is-sm kv-quiz-quota-btn',
+      hidden: true,
+      onClick: () => {
+        if (curTypeCounts.typesCount < 2) return;
+        openQuizTypeQuotaModal({
+          availCounts: curTypeCounts,
+          initialQuotas: curTypeQuotas,
+          onApply: (nextQuotas) => {
+            curTypeQuotas = normalizeTypeQuotas(nextQuotas, curTypeCounts);
+            if (curTypeQuotas) {
+              fixedCount = sumTypeQuotas(curTypeQuotas);
+              countInput.value = String(fixedCount);
+              countWarnEl.hidden = true;
+            }
+            syncQuotaButton();
+            emit();
+          },
+        });
+      },
+    },
+    'Phân bổ dạng câu'
+  );
+
+  const syncQuotaButton = () => {
+    const showBtn = countMode === 'fixed' && curTypeCounts.typesCount >= 2;
+    quotaBtn.hidden = !showBtn;
+    if (!showBtn) return;
+    const summary = curTypeQuotas ? formatTypeQuotaSummary(curTypeQuotas) : '';
+    quotaBtn.textContent = summary ? `Dạng câu: ${summary}` : 'Phân bổ dạng câu';
+    quotaBtn.classList.toggle('is-primary', Boolean(summary));
+    quotaBtn.classList.toggle('is-ghost', !Boolean(summary));
+  };
 
   const fixedSubBox = h(
     'div',
     { className: 'kv-quiz-count-inline', hidden: countMode !== 'fixed' },
     countInput,
-    countCapEl
+    countCapEl,
+    quotaBtn
   );
 
   const syncCountUI = () => {
     const isFixed = countMode === 'fixed';
     fixedSubBox.hidden = !isFixed;
+    if (curTypeQuotas) {
+      curTypeQuotas = curTypeCounts.typesCount >= 2 ? normalizeTypeQuotas(curTypeQuotas, curTypeCounts) : null;
+      if (curTypeQuotas) {
+        fixedCount = sumTypeQuotas(curTypeQuotas);
+        countInput.value = String(fixedCount);
+      }
+    }
     if (curTotal > 0 && fixedCount > curTotal) {
       fixedCount = curTotal;
       countInput.value = String(curTotal);
     }
     countCapEl.textContent = curTotal > 0 ? `/ ${curTotal} câu` : 'câu';
+    syncQuotaButton();
   };
 
   const countModeSeg = buildSegmentedControl({
@@ -532,7 +609,7 @@ export function mountQuizAuthorSettings(
 
   const shuffleSeg = buildSegmentedControl({
     items: [
-      { value: 'on', label: 'Bật', title: 'Xáo trộn thứ tự câu hỏi và phương án mỗi lượt làm' },
+      { value: 'on', label: 'Bật', title: 'Xáo trộn thứ tự câu hỏi mỗi lượt làm' },
       { value: 'off', label: 'Tắt', title: 'Giữ đúng thứ tự câu hỏi gốc' },
     ],
     value: curShuffle ? 'on' : 'off',
@@ -540,6 +617,20 @@ export function mountQuizAuthorSettings(
     ariaLabel: 'Xáo trộn câu hỏi',
     onChange: (val) => {
       curShuffle = val === 'on';
+      emit();
+    },
+  });
+
+  const shuffleOptSeg = buildSegmentedControl({
+    items: [
+      { value: 'on', label: 'Bật', title: 'Xáo trộn phương án A/B/C/D và ý a/b/c/d mỗi lượt làm' },
+      { value: 'off', label: 'Tắt', title: 'Giữ nguyên thứ tự phương án gốc' },
+    ],
+    value: curShuffleOptions ? 'on' : 'off',
+    fullWidth: true,
+    ariaLabel: 'Xáo trộn phương án',
+    onChange: (val) => {
+      curShuffleOptions = val === 'on';
       emit();
     },
   });
@@ -570,6 +661,12 @@ export function mountQuizAuthorSettings(
       { className: 'kv-up-setting-row' },
       h('span', { className: 'kv-up-setting-label' }, 'Xáo trộn câu hỏi'),
       h('div', { className: 'kv-up-setting-ctrl is-w-sm' }, shuffleSeg.element)
+    ),
+    h(
+      'div',
+      { className: 'kv-up-setting-row' },
+      h('span', { className: 'kv-up-setting-label' }, 'Xáo trộn phương án'),
+      h('div', { className: 'kv-up-setting-ctrl is-w-sm' }, shuffleOptSeg.element)
     )
   );
 
@@ -583,8 +680,19 @@ export function mountQuizAuthorSettings(
     setTotalQuestions(nextTotal) {
       const prevFixed = fixedCount;
       curTotal = Math.max(0, Math.floor(Number(nextTotal) || 0));
+      curTypeCounts = { ...curTypeCounts, total: curTotal };
       syncCountUI();
       if (countMode === 'fixed' && curTotal > 0 && prevFixed !== fixedCount) {
+        emit();
+      }
+    },
+    setQuestionPool(nextQuestions) {
+      const prevFixed = fixedCount;
+      const prevQuotasJson = JSON.stringify(curTypeQuotas);
+      curTypeCounts = countQuestionsByType(nextQuestions);
+      curTotal = curTypeCounts.total;
+      syncCountUI();
+      if (countMode === 'fixed' && (prevFixed !== fixedCount || prevQuotasJson !== JSON.stringify(curTypeQuotas))) {
         emit();
       }
     },

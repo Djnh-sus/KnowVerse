@@ -1,6 +1,7 @@
 // src/features/classroom/class-roster-tab.js — Tab "Danh sách học sinh" (mã mời, duyệt yêu cầu, sĩ số).
 import { isMissingSchemaError } from '../../app/capabilities.js';
 import { translateError } from '../../app/errors.js';
+import { triggerPushOutbox } from '../../app/push-client.js';
 import { openPublicProfileCard } from '../content/reader-view.js';
 import { createUserPicker } from '../../ui/user-picker.js';
 import { createMiniAvatar } from '../../ui/list-rows.js';
@@ -130,6 +131,7 @@ function buildPendingRequestsCard(sb, pendingReqs, onReload) {
       });
       if (hErr) showToast(translateError(hErr));
       else {
+        triggerPushOutbox();
         showToast(approve ? 'Đã duyệt học sinh vào lớp.' : 'Đã từ chối yêu cầu.');
         onReload();
       }

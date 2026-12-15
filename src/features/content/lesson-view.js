@@ -7,6 +7,7 @@ import {
   buildSubjectAccentVars,
   openContributionReader,
   openClassPostReader,
+  openClassPostDirect,
   openClassPostById,
   openPublicProfileCard,
   openContributionById,
@@ -14,6 +15,7 @@ import {
   openContributionByCodeDialog,
 } from './reader-view.js';
 import { openQuizRunner } from './quiz-runner.js';
+import { openStudyBankHub } from './study-bank-hub.js';
 import { h, clearEl, formatDate, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
 import { openOverlay, attachScopedLenis } from '../../ui/modal.js';
 import { showToast } from '../../ui/toast.js';
@@ -124,35 +126,16 @@ export function openLessonContributionsModal(ref) {
               type: 'button',
               className: 'kv-app-btn is-ghost is-sm',
               onClick: () =>
-                openQuizRunner({
-                  title: `Ngân hàng câu hỏi · ${lessonTitle}`,
+                openStudyBankHub({
+                  subject: subjectName,
                   subjectId,
-                  subjectName,
-                  lessonTitle,
-                  lessonId: lessonId || null,
-                  source: 'pool',
-                  mode: 'pool',
+                  gradeId,
+                  initialTab: 'bank',
+                  presetLessonId: lessonId || null,
+                  presetLessonTitle: lessonId ? lessonTitle : '',
                 }),
             },
-            lessonId ? 'Ngân hàng bài này' : 'Ngân hàng môn này'
-          ),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'kv-app-btn is-ghost is-sm',
-              onClick: () =>
-                openQuizRunner({
-                  title: `Ôn câu sai · ${lessonTitle}`,
-                  subjectId,
-                  subjectName,
-                  lessonTitle,
-                  lessonId: lessonId || null,
-                  source: 'pool',
-                  mode: 'wrong',
-                }),
-            },
-            'Ôn câu sai'
+            lessonId ? 'Luyện câu bài này trong Ngân hàng đề →' : 'Luyện trong Ngân hàng đề →'
           )
         );
       }
@@ -352,7 +335,7 @@ export function handleSectionItemSelect({ subject, section, source, item }) {
   }
 
   if (ref.type === 'class_post' && ref.post) {
-    openClassPostReader(ref.post, subject);
+    openClassPostDirect(ref.post, subject);
     return;
   }
 
@@ -386,26 +369,14 @@ export function handleSectionItemSelect({ subject, section, source, item }) {
     return;
   }
 
-  if (ref.type === 'subject_pool') {
-    openQuizRunner({
-      title: `Ngân hàng câu hỏi · Môn ${subject}`,
+  if (ref.type === 'system_bank' || ref.type === 'subject_pool' || ref.type === 'wrong_review') {
+    openStudyBankHub({
+      subject: ref.subject || ref.subjectName || subject || '',
       subjectId: ref.subjectId || null,
-      subjectName: subject,
-      lessons: ref.lessons || [],
-      source: 'pool',
-      mode: 'pool',
-    });
-    return;
-  }
-
-  if (ref.type === 'wrong_review') {
-    openQuizRunner({
-      title: `Ôn câu sai · Môn ${subject}`,
-      subjectId: ref.subjectId || null,
-      subjectName: subject,
-      lessons: ref.lessons || [],
-      source: 'pool',
-      mode: 'wrong',
+      gradeId: ref.gradeId ?? null,
+      initialTab: ref.initialTab || (ref.type === 'wrong_review' ? 'wrong' : 'bank'),
+      presetLessonId: ref.lessonId || null,
+      presetLessonTitle: ref.lessonTitle || '',
     });
     return;
   }
@@ -461,6 +432,7 @@ export function initContentFeature() {
     openClassPostById,
     openQuiz: (opts) => openQuizRunner(opts),
     openQuizSet: (opts) => openQuizRunner({ source: 'set', mode: 'set', ...opts }),
+    openStudyBank: (opts) => openStudyBankHub(opts),
     openPublicProfile: openPublicProfileCard,
     openById: openContributionById,
     openByCode: openContributionByCode,

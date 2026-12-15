@@ -4,8 +4,11 @@ import { translateError } from '../../app/errors.js';
 import { isMissingSchemaError } from '../../app/capabilities.js';
 import { buildSubjectPageVars } from '../../app/subject-backdrop.js';
 import { buildContentRoutePath, buildShareUrl, copyTextToClipboard } from '../../app/content-router.js';
+import { pushNavLayer, removeNavLayer, NAV_PRIORITIES } from '../../app/nav-stack.js';
 import { renderDoc, renderArtifact, resolveStorageSignedUrl } from '../editor/doc.js';
+import { callWithPasswordConfirm } from '../editor/confirm-action.js';
 import { recordLocalView, isLocalFavorite, checkFavoriteStatus, toggleFavoriteContribution } from './history-store.js';
+import { openCenteredCodeEntryDialog } from './code-entry-view.js';
 import { h, clearEl, svgEl, formatDate, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
 import { openOverlay, openConfirmDialog, attachScopedLenis } from '../../ui/modal.js';
 import { showToast } from '../../ui/toast.js';
@@ -167,31 +170,23 @@ export function createContributionRatingWidget({
       popover.style.top = `${Math.round(top)}px`;
     };
 
+    const ratingNavId = 'kv-reader-rating-popover';
     const onDocDown = (e) => {
       if (!popOpen) return;
       if (compactTriggerBtn.contains(e.target) || popover.contains(e.target)) return;
       closePop();
-    };
-    const onDocKey = (e) => {
-      if (!popOpen) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        closePop();
-        compactTriggerBtn.focus({ preventScroll: true });
-      }
     };
     const onViewport = () => positionPopover();
 
     const closePop = () => {
       if (!popOpen) return;
       popOpen = false;
+      removeNavLayer(ratingNavId);
       popover.hidden = true;
       popover.remove();
       compactTriggerBtn.classList.remove('is-open');
       compactTriggerBtn.setAttribute('aria-expanded', 'false');
       document.removeEventListener('pointerdown', onDocDown, true);
-      document.removeEventListener('keydown', onDocKey, true);
       window.removeEventListener('resize', onViewport);
       window.removeEventListener('scroll', onViewport, true);
     };
@@ -206,9 +201,18 @@ export function createContributionRatingWidget({
       compactTriggerBtn.setAttribute('aria-expanded', 'true');
       positionPopover();
       document.addEventListener('pointerdown', onDocDown, true);
-      document.addEventListener('keydown', onDocKey, true);
       window.addEventListener('resize', onViewport, { passive: true });
       window.addEventListener('scroll', onViewport, true);
+      pushNavLayer({
+        id: ratingNavId,
+        priority: NAV_PRIORITIES.POPOVER,
+        trackHistory: false,
+        isOpen: () => popOpen && compactTriggerBtn.isConnected,
+        onBack: () => {
+          closePop();
+          compactTriggerBtn.focus({ preventScroll: true });
+        },
+      });
     };
 
     compactTriggerBtn.addEventListener('click', (e) => {
@@ -277,7 +281,7 @@ export function createShareActionButton({
       onClick: async () => {
         const ok = await copyTextToClipboard(shareUrl);
         if (!ok) {
-          showToast('Không sao chép được liên kết. Vui lòng thử lại.');
+          showToast('Không sao chép được liên kết. Hãy thử lại.');
           return;
         }
         if (!isClassPost && visibility === 'unlisted' && accessCode) {
@@ -434,7 +438,12 @@ export async function openPublicProfileCard(userId, fallbackName = 'Thành viên
   });
 }
 
-export function openReportContributionDialog({ contributionId = null, questionId = null, title = '' }) {
+export function openReportContributionDialog({
+  contributionId = null,
+  questionId = null,
+  systemQuestionId = null,
+  title = '',
+}) {
   const me = getMe();
   const sb = window.KV_SB;
   if (!me?.id || !sb) {
@@ -442,9 +451,11 @@ export function openReportContributionDialog({ contributionId = null, questionId
     return;
   }
 
+  const isQuestionReport = Boolean(questionId || systemQuestionId);
+
   openConfirmDialog({
-    title: questionId ? 'Báo lỗi câu hỏi' : 'Báo lỗi / báo cáo bài viết',
-    message: title ? `Nội dung: ${title}` : 'Mô tả ngắn gọn lỗi kiến thức, công thức hỏng hoặc nội dung không phù hợp (1–1000 ký tự).',
+    title: isQuestionReport ? 'Báo lỗi câu hỏi' : 'Báo lỗi / báo cáo bài viết',
+    message: title ? `Nội dung: ${title}` : 'Mô tả ngắn gọn lỗi kiến thức, công thức hỏng hoặc nội dung không phù hợp (từ 1 đến 1000 ký tự).',
     confirmText: 'Gửi báo cáo',
     inputLabel: 'Lý do báo lỗi',
     inputPlaceholder: 'Ví dụ: Công thức ở mục 2 sai dấu, đáp án câu 3 bị nhầm...',
@@ -454,8 +465,9 @@ export function openReportContributionDialog({ contributionId = null, questionId
       const payload = {
         reporter_id: me.id,
         reason: clean,
-        contribution_id: questionId ? null : contributionId,
-        question_id: questionId || null,
+        contribution_id: isQuestionReport ? null : contributionId,
+        question_id: systemQuestionId ? null : (questionId || null),
+        system_question_id: systemQuestionId || null,
       };
       const { error } = await sb.from('reports').insert(payload);
       if (error) {
@@ -573,7 +585,7 @@ function buildArtifactFloatBar(modal) {
         className: 'kv-app-btn is-ghost is-sm',
         onClick: () => modal.requestClose(),
       },
-      '← Quay lại'
+      '← Quay về'
     ),
     h(
       'button',
@@ -860,11 +872,12 @@ export function openContributionReader(cardInfo, context = {}) {
                       confirmText: 'Xóa bài',
                       danger: true,
                       onConfirm: async () => {
-                        const { error: dErr } = await sb.rpc('delete_contribution', {
-                          p_contribution: contributionId,
-                        });
-                        if (dErr) {
-                          showToast(translateError(dErr));
+                        const res = await callWithPasswordConfirm(() =>
+                          sb.rpc('delete_contribution', { p_contribution: contributionId })
+                        );
+                        if (res?.cancelled) return false;
+                        if (res?.error) {
+                          showToast(translateError(res.error));
                           return false;
                         }
                         showToast('Đã xóa bài viết.');
@@ -987,7 +1000,7 @@ export function openContributionReader(cardInfo, context = {}) {
           });
 
           await swapLoadingToContent(host, () => {
-            host.append(metaBar, tocSlot, articleEl, ratingBar);
+            host.append(...[metaBar, tocSlot, articleEl, ratingBar].filter(Boolean));
             lenisCtrl = attachScopedLenis(scrollWrap, host);
           });
         } catch (err) {
@@ -1060,10 +1073,17 @@ export function openClassPostReader(post, subjectName = '') {
                     window.KV_CONTENT?.openQuizSet?.({
                       contributionId: data.id,
                       revisionId: data.published_revision_id,
-                      subjectId: data.subject_id || null,
+                      subjectId: data.subject_id || post.subject_id || null,
                       lessonId: data.lesson_id,
                       title: post.title,
                       subjectName,
+                      classPostMeta: {
+                        postId: post.id,
+                        dueAt: post.due_at || null,
+                        maxAttempts: post.max_attempts ?? null,
+                        createdAt: post.created_at || null,
+                        body: post.body || null,
+                      },
                     });
                   } else {
                     openContributionReader(
@@ -1095,24 +1115,96 @@ export function openClassPostReader(post, subjectName = '') {
   });
 }
 
+export async function openClassPostDirect(post, subjectName = '') {
+  if (!post) return false;
+  if (!post.contribution_id) {
+    openClassPostReader(post, subjectName);
+    return true;
+  }
+
+  const sb = window.KV_SB;
+  if (!sb) {
+    openClassPostReader(post, subjectName);
+    return true;
+  }
+
+  try {
+    const { data, error } = await sb
+      .from('contributions')
+      .select('id, subject_id, lesson_id, kind, published_revision_id, author_id')
+      .eq('id', post.contribution_id)
+      .maybeSingle();
+
+    if (error || !data?.published_revision_id) {
+      openClassPostReader(post, subjectName);
+      return true;
+    }
+
+    if (data.kind === 'quiz') {
+      window.KV_CONTENT?.openQuizSet?.({
+        contributionId: data.id,
+        revisionId: data.published_revision_id,
+        subjectId: data.subject_id || post.subject_id || null,
+        lessonId: data.lesson_id || null,
+        title: post.title || 'Bài tập lớp',
+        subjectName,
+        classPostMeta: {
+          postId: post.id,
+          dueAt: post.due_at || null,
+          maxAttempts: post.max_attempts ?? null,
+          createdAt: post.created_at || null,
+          body: post.body || null,
+        },
+      });
+      return true;
+    }
+
+    openContributionReader(
+      {
+        contribution_id: data.id,
+        revision_id: data.published_revision_id,
+        author_id: data.author_id || null,
+        title: post.title || 'Bài giảng lớp',
+        kind: data.kind,
+      },
+      {
+        subjectId: data.subject_id || post.subject_id || null,
+        subjectName,
+        kind: data.kind,
+      }
+    );
+    return true;
+  } catch {
+    openClassPostReader(post, subjectName);
+    return true;
+  }
+}
+
 export async function openClassPostById(postId) {
   const sb = window.KV_SB;
   const cleanId = String(postId || '').trim();
   if (!sb || !cleanId) return false;
   try {
-    const { data, error } = await sb
+    let res = await sb
       .from('class_posts')
-      .select('id, class_id, subject_id, author_id, kind, section, title, body, due_at, contribution_id, state, created_at, subjects(name)')
+      .select('id, class_id, subject_id, author_id, kind, section, title, body, due_at, max_attempts, contribution_id, state, created_at, subjects(name)')
       .eq('id', cleanId)
       .maybeSingle();
+    if (res.error && isMissingSchemaError(res.error)) {
+      res = await sb
+        .from('class_posts')
+        .select('id, class_id, subject_id, author_id, kind, section, title, body, due_at, contribution_id, state, created_at, subjects(name)')
+        .eq('id', cleanId)
+        .maybeSingle();
+    }
+    const { data, error } = res;
     if (error || !data) {
       window.__kvPendingDeepRoute = null;
       showToast(translateError(error, 'Không tìm thấy bài giao lớp hoặc bạn không có quyền xem.'));
       return false;
     }
     const subName = data.subjects?.name || '';
-    openClassPostReader(data, subName);
-    return true;
+    return openClassPostDirect(data, subName);
   } catch (err) {
     showToast(translateError(err, 'Không mở được bài giao lớp này.'));
     return false;
@@ -1226,55 +1318,7 @@ export async function openContributionByCode(rawCode) {
 }
 
 export function openContributionByCodeDialog() {
-  openOverlay({
-    id: 'kvOpenByCodeOverlay',
-    title: 'Mở bài bằng mã chia sẻ',
-    subtitle: 'Nhập mã 8 ký tự do tác giả cung cấp để mở bài không công khai',
-    size: 'medium',
-    renderBody(body, modal) {
-      const inp = h('input', {
-        type: 'text',
-        className: 'kv-app-input',
-        maxLength: 16,
-        placeholder: 'Ví dụ: AB12CD34',
-        style: { textTransform: 'uppercase' },
-      });
-      const errEl = h('p', { className: 'kv-app-err', hidden: true });
-      const openBtn = h('button', { type: 'submit', className: 'kv-app-btn is-primary' }, 'Mở bài');
-      const form = h(
-        'form',
-        {
-          className: 'kv-app-stack',
-          onSubmit: async (e) => {
-            e.preventDefault();
-            errEl.hidden = true;
-            const code = inp.value.trim().toUpperCase();
-            if (!code) {
-              errEl.textContent = 'Hãy nhập mã bài.';
-              errEl.hidden = false;
-              inp.focus();
-              return;
-            }
-            openBtn.disabled = true;
-            try {
-              const ok = await openContributionByCode(code);
-              if (ok) modal.close(true);
-            } finally {
-              openBtn.disabled = false;
-            }
-          },
-        },
-        h('label', { className: 'kv-app-field' }, h('span', { className: 'kv-app-label' }, 'Mã bài chia sẻ'), inp),
-        errEl,
-        h(
-          'div',
-          { className: 'kv-app-actions-end' },
-          h('button', { type: 'button', className: 'kv-app-btn is-ghost', onClick: () => modal.close() }, 'Hủy'),
-          openBtn
-        )
-      );
-      body.appendChild(form);
-      requestAnimationFrame(() => inp.focus());
-    },
+  openCenteredCodeEntryDialog({
+    onSubmitCode: (code) => openContributionByCode(code),
   });
 }
