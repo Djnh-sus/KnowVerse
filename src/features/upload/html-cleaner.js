@@ -1,6 +1,7 @@
 // src/features/upload/html-cleaner.js — Chuẩn hóa chuỗi HTML/entity an toàn, giữ nguyên thẻ HTML literal trong đề môn Tin học (<div>, <p>, <a>...),
 // bảo toàn định dạng **đậm**, *nghiêng*, ++gạch chân++, ~sub~, ^sup^ (kể cả khi inline: true) và bất đẳng thức toán học.
 import { sanitizeDoc } from '../editor/doc.js';
+import { buildGfmTableLines } from './shared/quiz-tokens.js';
 
 const SUP_MAP = {
   '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹',
@@ -158,18 +159,9 @@ function convertHtmlTablesToGfm(htmlStr) {
       if (cells.length) rows.push(cells);
     }
     if (!rows.length) return '';
-    const maxCols = Math.min(20, rows.reduce((mx, r) => Math.max(mx, r.length), 0));
-    if (maxCols < 2) {
+    const outLines = buildGfmTableLines(rows, { maxCols: 20 });
+    if (!outLines.length) {
       return `\n${rows.map((r) => r[0] || '').filter(Boolean).join('\n')}\n`;
-    }
-    const pad = (r) => {
-      const out = r.slice(0, maxCols);
-      while (out.length < maxCols) out.push('');
-      return out;
-    };
-    const outLines = [`| ${pad(rows[0]).join(' | ')} |`, `| ${pad(rows[0]).map(() => '---').join(' | ')} |`];
-    for (let i = 1; i < rows.length; i += 1) {
-      outLines.push(`| ${pad(rows[i]).join(' | ')} |`);
     }
     return `\n\n${outLines.join('\n')}\n\n`;
   });

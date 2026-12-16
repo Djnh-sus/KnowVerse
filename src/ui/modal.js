@@ -1,7 +1,12 @@
 // src/ui/modal.js — Quản lý overlay dùng chung: đồng bộ portal.js, GSAP GPU-only, Lenis mượt & chặn đóng khi quay về tầng trước.
 import { h, iconClose } from './dom.js';
+import { createSvgIcon } from './icons.js';
+import { prefersReducedMotion, getGsap, EASE_OUT, EASE_SPRING } from './motion.js';
+import { syncScrollWithLenis, restoreLiteHostScroll } from './shell/shell-scroll-sync.js';
 import { pushContentRoute } from '../app/content-router.js';
 import { pushNavLayer, removeNavLayer, NAV_PRIORITIES } from '../app/nav-stack.js';
+
+export { prefersReducedMotion };
 
 const openStack = [];
 const activeLenis = new Set();
@@ -11,28 +16,36 @@ let navLayerSeq = 0;
 let lenisTickerBound = false;
 let savedLiteScrollY = null;
 
-export function prefersReducedMotion() {
-  if (document.documentElement.dataset.motion === 'fast') return true;
-  if (document.documentElement.dataset.motion === 'full') return false;
-  return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+function tickScopedLenis(time) {
+  const ms = time * 1000;
+  for (const inst of activeLenis) {
+    inst.raf(ms);
+  }
 }
 
-function ensureLenisTicker() {
-  if (lenisTickerBound || !window.gsap) return;
-  lenisTickerBound = true;
-  window.gsap.ticker.add((time) => {
-    if (!activeLenis.size) return;
-    const ms = time * 1000;
-    for (const inst of activeLenis) {
-      inst.raf(ms);
-    }
-  });
+function addScopedLenis(inst) {
+  const gsap = getGsap();
+  if (!inst) return;
+  activeLenis.add(inst);
+  if (gsap && !lenisTickerBound) {
+    gsap.ticker.add(tickScopedLenis);
+    lenisTickerBound = true;
+  }
+}
+
+function removeScopedLenis(inst) {
+  if (!inst) return;
+  activeLenis.delete(inst);
+  if (lenisTickerBound && activeLenis.size === 0) {
+    const gsap = getGsap();
+    gsap?.ticker?.remove?.(tickScopedLenis);
+    lenisTickerBound = false;
+  }
 }
 
 export function attachScopedLenis(wrapperEl, contentEl) {
   if (!window.Lenis || !wrapperEl || prefersReducedMotion()) return null;
   try {
-    ensureLenisTicker();
     const instance = new window.Lenis({
       wrapper: wrapperEl,
       content: contentEl || wrapperEl.firstElementChild || wrapperEl,
@@ -43,7 +56,7 @@ export function attachScopedLenis(wrapperEl, contentEl) {
       allowNestedScroll: true,
       autoRaf: !window.gsap,
     });
-    activeLenis.add(instance);
+    addScopedLenis(instance);
     lenisByWrapper.set(wrapperEl, instance);
     let destroyed = false;
     let paused = false;
@@ -52,7 +65,7 @@ export function attachScopedLenis(wrapperEl, contentEl) {
       pause() {
         if (destroyed || paused) return;
         paused = true;
-        activeLenis.delete(instance);
+        removeScopedLenis(instance);
         try {
           instance.stop?.();
         } catch {
@@ -62,7 +75,7 @@ export function attachScopedLenis(wrapperEl, contentEl) {
       resume() {
         if (destroyed || !paused) return;
         paused = false;
-        activeLenis.add(instance);
+        addScopedLenis(instance);
         try {
           instance.start?.();
         } catch {
@@ -76,7 +89,7 @@ export function attachScopedLenis(wrapperEl, contentEl) {
         if (destroyed) return;
         destroyed = true;
         paused = false;
-        activeLenis.delete(instance);
+        removeScopedLenis(instance);
         if (lenisByWrapper.get(wrapperEl) === instance) {
           lenisByWrapper.delete(wrapperEl);
         }
@@ -119,14 +132,7 @@ function syncBodyOverlayState() {
   if (!anyOpen && wasOpen && isLiteHost && !document.body.classList.contains('scroll-locked')) {
     const restoreY = typeof savedLiteScrollY === 'number' ? savedLiteScrollY : null;
     savedLiteScrollY = null;
-    if (restoreY !== null && Math.abs((window.scrollY || 0) - restoreY) > 1) {
-      if (window.LiteMotionFX?.scrollPageInstant) {
-        window.LiteMotionFX.scrollPageInstant(restoreY);
-      } else {
-        window.scrollTo({ top: restoreY, left: 0, behavior: 'instant' });
-      }
-    }
-    window.LiteMotionFX?.startPageLenis?.();
+    restoreLiteHostScroll(restoreY, { startLenis: true });
   }
 }
 
@@ -167,19 +173,7 @@ function closeOpenPortalModals() {
 }
 
 function iconBackArrow() {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2.1');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  const p = document.createElementNS(ns, 'path');
-  p.setAttribute('d', 'M15 18l-6-6 6-6');
-  svg.appendChild(p);
-  return svg;
+  return createSvgIcon([{ d: 'M15 18l-6-6 6-6' }], { strokeWidth: 2.1 });
 }
 
 function resolveBackdropScrollEl(prevOverlayHandle) {
@@ -390,7 +384,10 @@ export function openOverlay(options = {}) {
       }
       cleanups.length = 0;
 
+      let finished = false;
       const finish = () => {
+        if (finished) return;
+        finished = true;
         if (window.gsap) window.gsap.killTweensOf([overlay, panel]);
         overlay.remove();
         syncBodyOverlayState();
@@ -403,24 +400,8 @@ export function openOverlay(options = {}) {
           if (ctrlStillAlive && pausedByOverlay) {
             prevScrollCtrl.resume();
           }
-          if (prevScrollLenis && activeLenis.has(prevScrollLenis)) {
-            prevScrollLenis.dimensions?.resize?.();
-            const prevTop = prevScrollEl.scrollTop || 0;
-            prevScrollLenis.scrollTo?.(targetTop, { immediate: true, force: true });
-            if (Math.abs((prevScrollEl.scrollTop || 0) - targetTop) > 1) {
-              prevScrollEl.scrollTop = targetTop;
-            }
-            if (Math.abs((prevScrollEl.scrollTop || 0) - prevTop) > 1) {
-              prevScrollLenis.preventNextNativeScrollEvent?.();
-            }
-            prevScrollLenis.reset?.();
-            prevScrollLenis.start?.();
-            if (Math.abs((prevScrollLenis.targetScroll ?? 0) - (prevScrollEl.scrollTop || 0)) > 1) {
-              prevScrollLenis.reset?.();
-            }
-          } else if (Math.abs((prevScrollEl.scrollTop || 0) - targetTop) > 1) {
-            prevScrollEl.scrollTop = targetTop;
-          }
+          const activeTargetLenis = prevScrollLenis && activeLenis.has(prevScrollLenis) ? prevScrollLenis : null;
+          syncScrollWithLenis(prevScrollEl, activeTargetLenis, targetTop, { resumeStart: Boolean(activeTargetLenis) });
         }
         try {
           onClose?.();
@@ -429,19 +410,20 @@ export function openOverlay(options = {}) {
         }
       };
 
-      if (immediate || !window.gsap || prefersReducedMotion()) {
+      const gsap = getGsap();
+      if (immediate || !gsap || prefersReducedMotion()) {
         finish();
         return;
       }
 
       overlay.style.pointerEvents = 'none';
-      window.gsap.killTweensOf([overlay, panel]);
+      gsap.killTweensOf([overlay, panel]);
       if (isPage) {
-        window.gsap.to(panel, { opacity: 0, duration: 0.16, ease: 'power2.out' });
-        window.gsap.to(overlay, { opacity: 0, duration: 0.18, ease: 'power2.out', onComplete: finish });
+        gsap.to(panel, { opacity: 0, duration: 0.16, ease: 'power2.out' });
+        gsap.to(overlay, { opacity: 0, duration: 0.18, ease: 'power2.out', onComplete: finish, onInterrupt: finish });
       } else {
-        window.gsap.to(panel, { opacity: 0, y: 14, scale: 0.92, duration: 0.2, ease: 'power3.out' });
-        window.gsap.to(overlay, { opacity: 0, duration: 0.2, ease: 'power2.out', onComplete: finish });
+        gsap.to(panel, { opacity: 0, y: 14, scale: 0.92, duration: 0.2, ease: EASE_OUT });
+        gsap.to(overlay, { opacity: 0, duration: 0.2, ease: 'power2.out', onComplete: finish, onInterrupt: finish });
       }
     },
   };
@@ -467,21 +449,22 @@ export function openOverlay(options = {}) {
     renderBody(body, handle);
   }
 
-  if (window.gsap && !prefersReducedMotion()) {
-    window.gsap.killTweensOf([overlay, panel]);
+  const gsap = getGsap();
+  if (gsap && !prefersReducedMotion()) {
+    gsap.killTweensOf([overlay, panel]);
     if (isPage) {
-      window.gsap.fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.2, ease: 'power2.out', clearProps: 'opacity' });
-      window.gsap.fromTo(
+      gsap.fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.2, ease: 'power2.out', clearProps: 'opacity' });
+      gsap.fromTo(
         panel,
         { opacity: 0 },
         { opacity: 1, duration: 0.22, ease: 'power2.out', clearProps: 'opacity' }
       );
     } else {
-      window.gsap.fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.22, ease: 'power2.out', clearProps: 'opacity' });
-      window.gsap.fromTo(
+      gsap.fromTo(overlay, { opacity: 0 }, { opacity: 1, duration: 0.22, ease: 'power2.out', clearProps: 'opacity' });
+      gsap.fromTo(
         panel,
         { opacity: 0, y: 18, scale: 0.91 },
-        { opacity: 1, y: 0, scale: 1, duration: 0.34, ease: 'back.out(1.25)', clearProps: 'transform,opacity' }
+        { opacity: 1, y: 0, scale: 1, duration: 0.34, ease: EASE_SPRING, clearProps: 'transform,opacity' }
       );
     }
   }

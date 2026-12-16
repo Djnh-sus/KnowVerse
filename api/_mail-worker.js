@@ -12,6 +12,17 @@ const KIND_VI = {
 
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
+const BATCH_CONCURRENCY = 5;
+
+async function runInBatches(items, concurrency, workerFn) {
+  const results = [];
+  for (let i = 0; i < items.length; i += concurrency) {
+    const batch = items.slice(i, i + concurrency);
+    const settled = await Promise.allSettled(batch.map((item) => workerFn(item)));
+    results.push(...settled);
+  }
+  return results;
+}
 
 function getMailConfig() {
   const smtpUser = (process.env.SMTP_USER || process.env.GMAIL_USER || '').trim();
@@ -34,6 +45,8 @@ function getMailConfig() {
 
 function createTransporter(cfg) {
   return nodemailer.createTransport({
+    pool: true,
+    maxConnections: BATCH_CONCURRENCY,
     host: cfg.host,
     port: cfg.port,
     secure: cfg.secure,
@@ -88,9 +101,12 @@ async function resolveRecipients(admin, toUserId) {
   // to_user_id null -> gửi tới danh sách admin
   const { data: admins } = await admin.from('profiles').select('id').eq('role', 'admin').limit(10);
   const emails = new Set();
-  for (const row of admins || []) {
-    const { data } = await admin.auth.admin.getUserById(row.id);
-    if (data?.user?.email) emails.add(data.user.email);
+  const settledAdmins = await runInBatches(admins || [], BATCH_CONCURRENCY, (row) =>
+    admin.auth.admin.getUserById(row.id)
+  );
+  for (const res of settledAdmins) {
+    const email = res.status === 'fulfilled' ? res.value?.data?.user?.email : null;
+    if (email) emails.add(email);
   }
   return Array.from(emails);
 }
@@ -269,7 +285,7 @@ export async function processMailOutbox(admin, { maxBatch = 10, siteUrl = 'https
   let sent = 0;
   let failed = 0;
 
-  for (const row of rows) {
+  const processRow = async (row) => {
     // Khóa lạc quan tránh 2 request song song gửi trùng 1 mail
     const nextAttempt = Number(row.attempts || 0) + 1;
     const { data: claimed } = await admin
@@ -280,8 +296,9 @@ export async function processMailOutbox(admin, { maxBatch = 10, siteUrl = 'https
       .eq('attempts', row.attempts)
       .select('id');
 
-    if (!Array.isArray(claimed) || claimed.length === 0) continue;
-    processed += 1;
+    if (!Array.isArray(claimed) || claimed.length === 0) {
+      return { claimed: false, sent: false };
+    }
 
     try {
       const recipients = await resolveRecipients(admin, row.to_user_id);
@@ -290,8 +307,7 @@ export async function processMailOutbox(admin, { maxBatch = 10, siteUrl = 'https
           .from('mail_outbox')
           .update({ status: 'failed', last_error: 'no_recipient_email' })
           .eq('id', row.id);
-        failed += 1;
-        continue;
+        return { claimed: true, sent: false };
       }
 
       const message = await buildEmailMessage(admin, row, siteUrl);
@@ -301,7 +317,7 @@ export async function processMailOutbox(admin, { maxBatch = 10, siteUrl = 'https
         .from('mail_outbox')
         .update({ status: 'sent', sent_at: new Date().toISOString(), last_error: null })
         .eq('id', row.id);
-      sent += 1;
+      return { claimed: true, sent: true };
     } catch (err) {
       const errMsg = String(err?.code || err?.message || 'send_failed').slice(0, 280);
       await admin
@@ -311,6 +327,19 @@ export async function processMailOutbox(admin, { maxBatch = 10, siteUrl = 'https
           last_error: errMsg,
         })
         .eq('id', row.id);
+      return { claimed: true, sent: false };
+    }
+  };
+
+  const settledRows = await runInBatches(rows, BATCH_CONCURRENCY, processRow);
+  for (const r of settledRows) {
+    if (r.status === 'fulfilled') {
+      if (!r.value?.claimed) continue;
+      processed += 1;
+      if (r.value.sent) sent += 1;
+      else failed += 1;
+    } else {
+      processed += 1;
       failed += 1;
     }
   }

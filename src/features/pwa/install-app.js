@@ -1,6 +1,7 @@
 // src/features/pwa/install-app.js
 // Mục "Cài app" nằm trong menu avatar (id="installApp" trong index.html, ngay trên Đăng xuất).
-// Chỉ bật/tắt mục menu, đăng ký Service Worker và xử lý khi người dùng bấm cài.
+// Bật/tắt mục menu, tái sử dụng bộ đăng ký Service Worker dùng chung và xử lý khi người dùng bấm cài.
+import { registerKnowVerseServiceWorker } from '../../app/push-client.js';
 
 const IOS_HINT = 'Bấm nút Chia sẻ rồi chọn "Thêm vào MH chính"';
 
@@ -31,20 +32,10 @@ function closeAvatarMenu() {
   if (window.gsap) window.gsap.set(menu, { clearProps: 'transform,opacity' });
 }
 
-function registerServiceWorkerNow() {
-  navigator.serviceWorker.register('/sw.js').catch((err) => {
-    console.warn('[KV_PWA] Không đăng ký được Service Worker:', err);
-  });
-}
-
 function registerServiceWorker() {
   if (window.location.protocol === 'file:') return;
   if (!('serviceWorker' in navigator)) return;
-  if (document.readyState === 'complete') {
-    registerServiceWorkerNow();
-    return;
-  }
-  window.addEventListener('load', registerServiceWorkerNow, { once: true });
+  registerKnowVerseServiceWorker();
 }
 
 function bindIosInstallAction(item) {

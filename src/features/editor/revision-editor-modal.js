@@ -2,151 +2,23 @@
 import { probeSchema05b } from '../../app/capabilities.js';
 import { translateError } from '../../app/errors.js';
 import { buildShareUrl, copyTextToClipboard } from '../../app/content-router.js';
-import { triggerMailOutbox } from '../../app/mail-trigger.js';
-import { triggerPushOutbox } from '../../app/push-client.js';
-import { invalidateDataCache, loadForCurrentState } from '../../app/study-data-adapter.js';
-import { sanitizeDoc, renderArtifact } from './doc.js';
+import { sanitizeDoc } from './doc.js';
 import { createContributionOnServer } from './contribution-helpers.js';
 import { mountRichEditor } from './tiptap-editor.js';
 import { mountQuizBuilder } from './quiz-builder.js';
 import { validateContributionDraft } from './validator.js';
-import { callWithPasswordConfirm } from './confirm-action.js';
 import { renderQuotaStrip, mountQuizAuthorSettings } from './editor-helpers.js';
+import { buildQuizBodyPayload, submitRevisionFlow } from './composer/submit-flow.js';
+import { bindBeforeUnloadGuard } from './composer/draft-autosave.js';
+import {
+  getRevisionKindLabel,
+  renderRevisionValidation,
+  fetchRevisionInitialData,
+  mountArtifactWorkspace,
+} from './composer/revision-helpers.js';
 import { h, clearEl, renderStateBox } from '../../ui/dom.js';
 import { openOverlay, attachScopedLenis } from '../../ui/modal.js';
 import { showToast } from '../../ui/toast.js';
-
-function getRevisionKindLabel(kind) {
-  if (kind === 'quiz') return 'Bộ đề luyện tập';
-  if (kind === 'artifact') return 'Tệp HTML tương tác';
-  if (kind === 'summary') return 'Tóm tắt & Công thức';
-  return 'Bài kiến thức';
-}
-
-function renderRevisionValidation(validationBox, res, { quizCtrl, submitBtn }) {
-  quizCtrl?.setInvalidKeys?.(res.invalidQuestionKeys);
-  clearEl(validationBox);
-  if (!res.items.length) {
-    validationBox.hidden = true;
-    submitBtn.disabled = false;
-    return res;
-  }
-
-  validationBox.hidden = false;
-  const errors = res.items.filter((i) => i.severity === 'error');
-  const warnings = res.items.filter((i) => i.severity === 'warning');
-  submitBtn.disabled = errors.length > 0;
-
-  if (errors.length) {
-    const box = h('div', { className: 'kv-banner-err kv-app-stack' });
-    box.appendChild(h('strong', null, `Cần sửa ${errors.length} lỗi trước khi gửi duyệt:`));
-    errors.slice(0, 8).forEach((er) => {
-      const line = h(
-        'div',
-        { style: { display: 'flex', justifyContent: 'space-between', gap: '8px', alignItems: 'center' } },
-        h('span', null, `• ${er.message}`)
-      );
-      if (er.question_key && quizCtrl?.scrollToQuestion) {
-        line.appendChild(
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'kv-tb-btn',
-              onClick: () => quizCtrl.scrollToQuestion(er.question_key),
-            },
-            'Đi tới'
-          )
-        );
-      }
-      box.appendChild(line);
-    });
-    validationBox.appendChild(box);
-  }
-
-  if (warnings.length) {
-    const wBox = h('div', { className: 'kv-banner-warn' });
-    wBox.textContent = warnings.map((w) => `• ${w.message}`).join('  ');
-    validationBox.appendChild(wBox);
-  }
-  return res;
-}
-
-async function fetchRevisionInitialData(sb, revisionId, kind) {
-  const { data: revRow } = await sb
-    .from('revisions')
-    .select('id, title, body, validation')
-    .eq('id', revisionId)
-    .maybeSingle();
-
-  let qRows = null;
-  if (kind === 'quiz') {
-    const { data } = await sb
-      .from('questions')
-      .select('id, question_key, position, qtype, content, options, answer, explain, no_shuffle')
-      .eq('revision_id', revisionId)
-      .order('position', { ascending: true });
-    if (Array.isArray(data) && data.length) qRows = data;
-  }
-  return { revRow, qRows };
-}
-
-function mountArtifactWorkspace(workspaceEl, { initialHtml, onBodyChange }) {
-  let artifactCleanup = null;
-  const fInput = h('input', { type: 'file', accept: '.html,.htm,text/html', hidden: true });
-  const charCount = h('span', { className: 'kv-app-meta' }, `${initialHtml.length}/200.000 ký tự`);
-  const htmlArea = h('textarea', {
-    className: 'kv-app-textarea',
-    rows: 10,
-    placeholder: 'Dán mã HTML tương tác (tối đa 200.000 ký tự)...',
-    value: initialHtml,
-  });
-  const previewBox = h('div', { className: 'kv-app-stack' });
-
-  const refreshArtifactPreview = () => {
-    const raw = htmlArea.value;
-    charCount.textContent = `${raw.length.toLocaleString('vi-VN')}/200.000 ký tự`;
-    artifactCleanup?.();
-    artifactCleanup = null;
-    clearEl(previewBox);
-    if (raw.trim()) {
-      artifactCleanup = renderArtifact({ html: raw }, previewBox);
-    }
-    onBodyChange({ html: raw });
-  };
-
-  htmlArea.addEventListener('input', refreshArtifactPreview);
-  fInput.addEventListener('change', async () => {
-    const f = fInput.files?.[0];
-    fInput.value = '';
-    if (!f) return;
-    const txt = await f.text();
-    if (txt.length > 200000) {
-      showToast('Tệp HTML vượt quá 200.000 ký tự.');
-      return;
-    }
-    htmlArea.value = txt;
-    refreshArtifactPreview();
-  });
-
-  workspaceEl.append(
-    h(
-      'div',
-      { className: 'kv-lesson-toolbar' },
-      h('button', { type: 'button', className: 'kv-app-btn is-ghost is-sm', onClick: () => fInput.click() }, 'Chọn tệp .html'),
-      charCount,
-      fInput
-    ),
-    htmlArea,
-    previewBox
-  );
-  if (initialHtml) refreshArtifactPreview();
-
-  return () => {
-    artifactCleanup?.();
-    artifactCleanup = null;
-  };
-}
 
 export function openRevisionEditor({
   contributionId = null,
@@ -171,27 +43,32 @@ export function openRevisionEditor({
   const sb = window.KV_SB;
   if (!sb) return;
 
-  let activeContributionId = contributionId;
-  let activeRevisionId = revisionId;
-  let currentTitle = String(title || '');
-  let currentBody = kind === 'artifact' ? { html: String(initialBody?.html || '') } : sanitizeDoc(initialBody);
-  let currentTimeLimitSec = Number(initialBody?.time_limit_sec) > 0 ? Number(initialBody.time_limit_sec) : 0;
-  let currentSessionQuestionCount =
-    Number.isInteger(Number(initialBody?.session_question_count)) && Number(initialBody.session_question_count) > 0
-      ? Number(initialBody.session_question_count)
-      : null;
-  let currentTypeQuotas = initialBody?.type_quotas && typeof initialBody.type_quotas === 'object' ? initialBody.type_quotas : null;
-  let currentShuffleQuestions = initialBody?.shuffle_questions !== false;
-  let currentShuffleOptions = initialBody?.shuffle_options !== false;
-  let currentQuestions = Array.isArray(initialQuestions) ? initialQuestions : [];
-  let dirty = Boolean(!activeRevisionId);
-  let saving = false;
-  let submittedDone = false;
+  const st = {
+    contributionId,
+    revisionId,
+    title: String(title || ''),
+    body: kind === 'artifact' ? { html: String(initialBody?.html || '') } : sanitizeDoc(initialBody),
+    timeLimitSec: Number(initialBody?.time_limit_sec) > 0 ? Number(initialBody.time_limit_sec) : 0,
+    sessionQuestionCount:
+      Number.isInteger(Number(initialBody?.session_question_count)) && Number(initialBody.session_question_count) > 0
+        ? Number(initialBody.session_question_count)
+        : null,
+    typeQuotas: initialBody?.type_quotas && typeof initialBody.type_quotas === 'object' ? initialBody.type_quotas : null,
+    shuffleQuestions: initialBody?.shuffle_questions !== false,
+    shuffleOptions: initialBody?.shuffle_options !== false,
+    questions: Array.isArray(initialQuestions) ? initialQuestions : [],
+    dirty: Boolean(!revisionId),
+    saving: false,
+    submitting: false,
+    submittedDone: false,
+  };
+
   let editorCtrl = null;
   let quizCtrl = null;
   let quizSettingsCtrl = null;
   let artifactCleanup = null;
   let autoSaveTimer = 0;
+  let unbindBeforeUnload = null;
 
   openOverlay({
     id: 'kvRevisionEditorOverlay',
@@ -201,6 +78,8 @@ export function openRevisionEditor({
     closeOnBackdrop: false,
     onClose: () => {
       if (autoSaveTimer) clearInterval(autoSaveTimer);
+      unbindBeforeUnload?.();
+      unbindBeforeUnload = null;
       artifactCleanup?.();
       artifactCleanup = null;
       quizSettingsCtrl?.destroy?.();
@@ -208,24 +87,25 @@ export function openRevisionEditor({
       editorCtrl?.destroy?.();
     },
     renderBody(body, modal) {
+      unbindBeforeUnload = bindBeforeUnloadGuard(() => Boolean(st.dirty && !st.submittedDone));
       const quotaBar = h('div', { className: 'kv-quota-bar', hidden: true });
       renderQuotaStrip(quotaBar);
 
       const statusText = h(
         'span',
         { className: 'kv-app-meta', style: { margin: 0 } },
-        activeRevisionId ? 'Sẵn sàng soạn thảo' : 'Chưa lưu nháp lên máy chủ'
+        st.revisionId ? 'Sẵn sàng soạn thảo' : 'Chưa lưu nháp lên máy chủ'
       );
       const copyLinkBtn = h(
         'button',
         {
           type: 'button',
           className: 'kv-app-btn is-ghost is-sm',
-          hidden: !activeContributionId,
+          hidden: !st.contributionId,
           onClick: async () => {
             const url = accessCode
-              ? buildShareUrl(kind, activeContributionId, { accessCode })
-              : buildShareUrl(kind, activeContributionId);
+              ? buildShareUrl(kind, st.contributionId, { accessCode })
+              : buildShareUrl(kind, st.contributionId);
             const ok = await copyTextToClipboard(url);
             showToast(ok ? 'Đã sao chép liên kết bài viết.' : 'Không sao chép được liên kết. Hãy thử lại.');
           },
@@ -245,7 +125,6 @@ export function openRevisionEditor({
         h('div', { className: 'kv-pill-row' }, statusText),
         h('div', { className: 'kv-pill-row' }, copyLinkBtn, saveBtn, submitBtn)
       );
-
       const scrollWrap = h('div', { className: 'kv-manage-scroll', 'data-lenis-prevent': '' });
       const host = h('div', { className: 'kv-app-stack' });
       scrollWrap.appendChild(host);
@@ -254,26 +133,21 @@ export function openRevisionEditor({
       let lenisCtrl = null;
       modal.onCleanup(() => {
         if (autoSaveTimer) clearInterval(autoSaveTimer);
-        if (dirty && activeRevisionId && !submittedDone) {
-          performSave({ silent: true });
-        }
+        unbindBeforeUnload?.();
+        unbindBeforeUnload = null;
+        quizCtrl?.flush?.();
+        if (st.dirty && st.revisionId && !st.submittedDone && !st.submitting) performSave({ silent: true });
         lenisCtrl?.destroy?.();
       });
 
       if (aiNotice) {
         host.appendChild(
-          h(
-            'div',
-            { className: 'kv-banner-warn' },
-            'Nội dung do AI chuyển đổi, hãy kiểm tra lại công thức, chính tả và đáp án trước khi lưu hoặc gửi duyệt.'
-          )
+          h('div', { className: 'kv-banner-warn' }, 'Nội dung do AI chuyển đổi, hãy kiểm tra lại công thức, chính tả và đáp án trước khi lưu hoặc gửi duyệt.')
         );
       }
-
       if (Array.isArray(aiWarnings) && aiWarnings.length > 0) {
         const warnBox = h('div', { className: 'kv-banner-warn' });
-        warnBox.appendChild(h('strong', null, `Lưu ý khi nhập (${aiWarnings.length}): `));
-        warnBox.appendChild(document.createTextNode(aiWarnings.join(' · ')));
+        warnBox.append(h('strong', null, `Lưu ý khi nhập (${aiWarnings.length}): `), document.createTextNode(aiWarnings.join(' · ')));
         host.appendChild(warnBox);
       }
 
@@ -282,205 +156,143 @@ export function openRevisionEditor({
         className: 'kv-app-input',
         maxLength: 200,
         placeholder: 'Tiêu đề bài...',
-        value: currentTitle,
+        value: st.title,
         onInput: (e) => {
-          currentTitle = e.target.value;
-          dirty = true;
+          st.title = e.target.value;
+          st.dirty = true;
           runValidationUI();
         },
       });
-      host.appendChild(
-        h('label', { className: 'kv-app-field' }, h('span', { className: 'kv-app-label' }, 'Tiêu đề'), titleInput)
-      );
-
       const validationBox = h('div', { className: 'kv-app-stack', hidden: true });
       const workspaceEl = h('div', { className: 'kv-app-stack' });
-      host.append(validationBox, workspaceEl);
+      host.append(
+        h('label', { className: 'kv-app-field' }, h('span', { className: 'kv-app-label' }, 'Tiêu đề'), titleInput),
+        validationBox,
+        workspaceEl
+      );
 
-      function buildQuizRevisionBody() {
-        const fixedCount =
-          Number.isInteger(Number(currentSessionQuestionCount)) && Number(currentSessionQuestionCount) > 0
-            ? Math.min(
-                currentQuestions.length > 0 ? currentQuestions.length : 200,
-                Math.floor(Number(currentSessionQuestionCount))
-              )
-            : null;
-        return {
-          type: 'doc',
-          content: [{ type: 'paragraph', content: [{ type: 'text', text: currentTitle.trim() }] }],
-          ...(currentTimeLimitSec > 0 ? { time_limit_sec: currentTimeLimitSec } : {}),
-          ...(fixedCount ? { session_question_count: fixedCount } : {}),
-          ...(fixedCount && currentTypeQuotas ? { type_quotas: currentTypeQuotas } : {}),
-          shuffle_questions: Boolean(currentShuffleQuestions),
-          shuffle_options: Boolean(currentShuffleOptions),
-        };
-      }
-
-      function collectAndValidate() {
-        if (kind === 'knowledge' || kind === 'summary') {
-          currentBody = editorCtrl ? editorCtrl.getJSON() : sanitizeDoc(currentBody);
-        } else if (kind === 'quiz') {
-          currentQuestions = quizCtrl ? quizCtrl.getQuestions() : currentQuestions;
-        }
-        return validateContributionDraft({
-          kind,
-          title: currentTitle,
-          body: kind === 'quiz' ? buildQuizRevisionBody() : currentBody,
-          questions: currentQuestions,
+      const buildQuizBody = () =>
+        buildQuizBodyPayload({
+          title: st.title,
+          questions: st.questions,
+          timeLimitSec: st.timeLimitSec,
+          sessionQuestionCount: st.sessionQuestionCount,
+          typeQuotas: st.typeQuotas,
+          shuffleQuestions: st.shuffleQuestions,
+          shuffleOptions: st.shuffleOptions,
+          fallbackTitle: '',
         });
-      }
 
-      function runValidationUI() {
-        return renderRevisionValidation(validationBox, collectAndValidate(), { quizCtrl, submitBtn });
-      }
-
-      async function ensureCreatedContribution() {
-        if (activeContributionId && activeRevisionId) return true;
-        if (!lessonId && !subjectId) {
-          showToast('Cần chọn môn học trước khi lưu.');
-          return false;
-        }
-        const has05b = await probeSchema05b(sb);
-        const row = await createContributionOnServer(sb, {
-          subjectId,
-          lessonId: lessonId || null,
+      const runValidationUI = () => {
+        if (kind === 'knowledge' || kind === 'summary') st.body = editorCtrl ? editorCtrl.getJSON() : sanitizeDoc(st.body);
+        else if (kind === 'quiz') st.questions = quizCtrl ? quizCtrl.getQuestions() : st.questions;
+        const val = validateContributionDraft({
           kind,
-          title: currentTitle.trim() || 'Bản nháp mới',
-          scope: scope || 'public',
-          classId: scope === 'class' ? classId || null : null,
-          visibility: visibility || 'scope',
-          has05b,
+          title: st.title,
+          body: kind === 'quiz' ? buildQuizBody() : st.body,
+          questions: st.questions,
         });
-        activeContributionId = row?.contribution_id;
-        activeRevisionId = row?.revision_id;
-        if (activeContributionId) copyLinkBtn.hidden = false;
-        return Boolean(activeContributionId && activeRevisionId);
-      }
+        return renderRevisionValidation(validationBox, val, { quizCtrl, submitBtn, locked: st.submitting });
+      };
 
-      async function performSave({ silent = false } = {}) {
-        if (saving) return false;
+      async function performSave({ silent = false, keepLocked = false } = {}) {
+        if (st.saving || (st.submitting && !keepLocked)) return false;
         const validation = runValidationUI();
-        saving = true;
+        st.saving = true;
         saveBtn.disabled = true;
         statusText.textContent = 'Đang lưu nháp...';
         try {
-          const ok = await ensureCreatedContribution();
-          if (!ok) return false;
+          if (!st.contributionId || !st.revisionId) {
+            if (!lessonId && !subjectId) {
+              showToast('Cần chọn môn học trước khi lưu.');
+              return false;
+            }
+            const has05b = await probeSchema05b(sb);
+            const row = await createContributionOnServer(sb, {
+              subjectId,
+              lessonId: lessonId || null,
+              kind,
+              title: st.title.trim() || 'Bản nháp mới',
+              scope: scope || 'public',
+              classId: scope === 'class' ? classId || null : null,
+              visibility: visibility || 'scope',
+              has05b,
+            });
+            st.contributionId = row?.contribution_id;
+            st.revisionId = row?.revision_id;
+            if (st.contributionId) copyLinkBtn.hidden = false;
+            if (!st.contributionId || !st.revisionId) return false;
+          }
 
           const bodyToSave =
-            kind === 'quiz'
-              ? buildQuizRevisionBody()
-              : kind === 'artifact'
-                ? { html: String(currentBody?.html || '') }
-                : sanitizeDoc(currentBody);
-
+            kind === 'quiz' ? buildQuizBody() : kind === 'artifact' ? { html: String(st.body?.html || '') } : sanitizeDoc(st.body);
           const { error } = await sb.rpc('save_revision', {
-            p_revision: activeRevisionId,
-            p_title: currentTitle.trim() || 'Bản nháp chưa đặt tên',
+            p_revision: st.revisionId,
+            p_title: st.title.trim() || 'Bản nháp chưa đặt tên',
             p_body: bodyToSave,
             p_validation: validation.items,
-            p_questions: kind === 'quiz' ? currentQuestions : [],
+            p_questions: kind === 'quiz' ? st.questions : [],
           });
           if (error) throw error;
-          dirty = false;
-          const nowStr = new Date().toLocaleTimeString('vi-VN', {
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-          });
-          statusText.textContent = `Đã lưu lúc ${nowStr}`;
+          st.dirty = false;
+          statusText.textContent = `Đã lưu lúc ${new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
           if (!silent) showToast('Đã lưu bản nháp.');
-          onSaved?.({ contributionId: activeContributionId, revisionId: activeRevisionId });
+          onSaved?.({ contributionId: st.contributionId, revisionId: st.revisionId });
           return true;
         } catch (err) {
           statusText.textContent = 'Lưu nháp thất bại';
           showToast(translateError(err), 4200);
           return false;
         } finally {
-          saving = false;
-          saveBtn.disabled = false;
+          st.saving = false;
+          if (!keepLocked && !st.submitting) saveBtn.disabled = false;
         }
       }
 
       saveBtn.addEventListener('click', () => performSave({ silent: false }));
-
       submitBtn.addEventListener('click', async () => {
-        const validation = runValidationUI();
-        if (validation.hasErrors) {
+        if (st.submitting) return;
+        if (runValidationUI().hasErrors) {
           showToast('Cần sửa hết các lỗi đỏ trước khi gửi duyệt.');
           return;
         }
+        st.submitting = true;
         submitBtn.disabled = true;
         saveBtn.disabled = true;
         try {
-          const saved = await performSave({ silent: true });
+          const saved = await performSave({ silent: true, keepLocked: true });
           if (!saved) return;
-
-          const res = await callWithPasswordConfirm(() =>
-            sb.rpc('submit_revision', { p_revision: activeRevisionId })
-          );
-          if (res?.cancelled) return;
-          if (res?.error) throw res.error;
-
-          submittedDone = true;
-          dirty = false;
-
-          const { data: checkRow } = await sb
-            .from('contributions')
-            .select('id, published_revision_id')
-            .eq('id', activeContributionId)
-            .maybeSingle();
-
-          const autoApproved = checkRow?.published_revision_id === activeRevisionId;
-          if (!autoApproved) {
-            triggerMailOutbox();
-            triggerPushOutbox();
-          }
-
+          const res = await submitRevisionFlow({ sb, revisionId: st.revisionId, contributionId: st.contributionId, visibility, accessCode });
+          if (res.cancelled) return;
+          st.submittedDone = true;
+          st.dirty = false;
           const okMsg =
             visibility === 'private'
               ? 'Đã lưu bài ở chế độ riêng tư.'
-              : autoApproved && accessCode
-                ? `Đã đăng bài (mã chia sẻ: ${accessCode}).`
-                : autoApproved
+              : res.autoApproved && res.accessCode
+                ? `Đã đăng bài (mã chia sẻ: ${res.accessCode}).`
+                : res.autoApproved
                   ? 'Đã đăng bài thành công.'
                   : 'Đã gửi bài vào hàng đợi duyệt.';
           showToast(okMsg, 3600);
-          invalidateDataCache();
-          loadForCurrentState({ force: true });
-          window.KnowVersePortal?.refreshAccountOverlay?.();
-          onSubmitted?.({ contributionId: activeContributionId, revisionId: activeRevisionId, autoApproved });
+          onSubmitted?.({ contributionId: st.contributionId, revisionId: st.revisionId, autoApproved: res.autoApproved });
           modal.close();
         } catch (err) {
           const msg = translateError(err);
           showToast(msg, 4000);
-          const rawErr = String(err?.message || err?.code || '');
-          if (rawErr.includes('quota_') && window.KV_MY_POSTS?.openModal) {
+          if (String(err?.message || err?.code || '').includes('quota_') && window.KV_MY_POSTS?.openModal) {
             validationBox.hidden = false;
             validationBox.appendChild(
               h(
                 'div',
-                {
-                  className: 'kv-banner-warn',
-                  style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' },
-                },
+                { className: 'kv-banner-warn', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' } },
                 h('span', null, msg),
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'kv-app-btn is-ghost is-sm',
-                    onClick: () => {
-                      modal.close(true);
-                      window.KV_MY_POSTS.openModal();
-                    },
-                  },
-                  'Mở Bài của tôi'
-                )
+                h('button', { type: 'button', className: 'kv-app-btn is-ghost is-sm', onClick: () => { modal.close(true); window.KV_MY_POSTS.openModal(); } }, 'Mở Bài của tôi')
               )
             );
           }
         } finally {
+          st.submitting = false;
           saveBtn.disabled = false;
           runValidationUI();
         }
@@ -488,90 +300,58 @@ export function openRevisionEditor({
 
       (async () => {
         try {
-          if (activeRevisionId && !initialBody && (!initialQuestions || !initialQuestions.length)) {
+          if (st.revisionId && !initialBody && (!initialQuestions || !initialQuestions.length)) {
             workspaceEl.appendChild(renderStateBox('loading', 'Đang tải nội dung bản nháp...'));
-            const { revRow, qRows } = await fetchRevisionInitialData(sb, activeRevisionId, kind);
+            const { revRow, qRows } = await fetchRevisionInitialData(sb, st.revisionId, kind);
             if (revRow) {
-              currentTitle = revRow.title || currentTitle;
-              titleInput.value = currentTitle;
-              currentBody = kind === 'artifact' ? { html: revRow.body?.html || '' } : sanitizeDoc(revRow.body);
-              if (Number(revRow.body?.time_limit_sec) > 0) {
-                currentTimeLimitSec = Number(revRow.body.time_limit_sec);
-              }
+              st.title = revRow.title || st.title;
+              titleInput.value = st.title;
+              st.body = kind === 'artifact' ? { html: revRow.body?.html || '' } : sanitizeDoc(revRow.body);
+              if (Number(revRow.body?.time_limit_sec) > 0) st.timeLimitSec = Number(revRow.body.time_limit_sec);
               if (Number.isInteger(Number(revRow.body?.session_question_count)) && Number(revRow.body.session_question_count) > 0) {
-                currentSessionQuestionCount = Number(revRow.body.session_question_count);
+                st.sessionQuestionCount = Number(revRow.body.session_question_count);
               }
-              if (revRow.body?.type_quotas && typeof revRow.body.type_quotas === 'object') {
-                currentTypeQuotas = revRow.body.type_quotas;
-              }
-              if (typeof revRow.body?.shuffle_questions === 'boolean') {
-                currentShuffleQuestions = revRow.body.shuffle_questions;
-              }
-              if (typeof revRow.body?.shuffle_options === 'boolean') {
-                currentShuffleOptions = revRow.body.shuffle_options;
-              }
+              if (revRow.body?.type_quotas && typeof revRow.body.type_quotas === 'object') st.typeQuotas = revRow.body.type_quotas;
+              if (typeof revRow.body?.shuffle_questions === 'boolean') st.shuffleQuestions = revRow.body.shuffle_questions;
+              if (typeof revRow.body?.shuffle_options === 'boolean') st.shuffleOptions = revRow.body.shuffle_options;
             }
-            if (qRows) currentQuestions = qRows;
+            if (qRows) st.questions = qRows;
             clearEl(workspaceEl);
           }
 
           if (kind === 'knowledge' || kind === 'summary') {
             editorCtrl = await mountRichEditor(workspaceEl, {
-              initialDoc: currentBody,
-              onUpdate: (doc) => {
-                currentBody = doc;
-                dirty = true;
-                runValidationUI();
-              },
+              initialDoc: st.body,
+              onUpdate: (doc) => { st.body = doc; st.dirty = true; runValidationUI(); },
             });
           } else if (kind === 'quiz') {
             const settingsHost = h('div', { className: 'kv-app-stack' });
             const quizHost = h('div', { className: 'kv-app-stack' });
             workspaceEl.append(settingsHost, quizHost);
             quizSettingsCtrl = mountQuizAuthorSettings(settingsHost, {
-              timeLimitSec: currentTimeLimitSec,
-              sessionQuestionCount: currentSessionQuestionCount,
-              typeQuotas: currentTypeQuotas,
-              shuffleQuestions: currentShuffleQuestions,
-              shuffleOptions: currentShuffleOptions,
-              questions: currentQuestions,
-              onChange: (cfg) => {
-                currentTimeLimitSec = cfg.timeLimitSec;
-                currentSessionQuestionCount = cfg.sessionQuestionCount;
-                currentTypeQuotas = cfg.typeQuotas;
-                currentShuffleQuestions = cfg.shuffleQuestions;
-                currentShuffleOptions = cfg.shuffleOptions;
-                dirty = true;
-                runValidationUI();
-              },
+              timeLimitSec: st.timeLimitSec,
+              sessionQuestionCount: st.sessionQuestionCount,
+              typeQuotas: st.typeQuotas,
+              shuffleQuestions: st.shuffleQuestions,
+              shuffleOptions: st.shuffleOptions,
+              questions: st.questions,
+              onChange: (cfg) => { Object.assign(st, cfg); st.dirty = true; runValidationUI(); },
             });
             quizCtrl = mountQuizBuilder(quizHost, {
-              initialQuestions: currentQuestions,
-              onChange: (qs) => {
-                currentQuestions = qs;
-                dirty = true;
-                quizSettingsCtrl?.setQuestionPool(qs);
-                runValidationUI();
-              },
+              initialQuestions: st.questions,
+              onChange: (qs) => { st.questions = qs; st.dirty = true; quizSettingsCtrl?.setQuestionPool(qs); runValidationUI(); },
             });
           } else {
             artifactCleanup = mountArtifactWorkspace(workspaceEl, {
-              initialHtml: currentBody?.html || '',
-              onBodyChange: (nextBody) => {
-                currentBody = nextBody;
-                dirty = true;
-                runValidationUI();
-              },
+              initialHtml: st.body?.html || '',
+              onBodyChange: (nextBody) => { st.body = nextBody; st.dirty = true; runValidationUI(); },
             });
           }
 
           runValidationUI();
           lenisCtrl = attachScopedLenis(scrollWrap, host);
-
           autoSaveTimer = setInterval(() => {
-            if (dirty && activeRevisionId && !saving && !submittedDone) {
-              performSave({ silent: true });
-            }
+            if (st.dirty && st.revisionId && !st.saving && !st.submitting && !st.submittedDone) performSave({ silent: true });
           }, 30000);
         } catch (err) {
           console.error('[KV_EDITOR] Lỗi tải bản nháp:', err);

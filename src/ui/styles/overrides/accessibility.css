@@ -1,0 +1,94 @@
+/* src/ui/styles/overrides/accessibility.css
+ * Quy tắc ưu tiên truy cập: prefers-reduced-motion và prefers-reduced-transparency.
+ */
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-artifact-veil {
+    transition-duration: 0.01ms;
+  }
+
+  .kv-manage-row,
+  .kv-subtab,
+  .kv-app-btn,
+  .kv-mws-nav-item,
+  .kv-mws-icon-btn,
+  .kv-cselect,
+  .kv-cselect-opt,
+  .kv-check-pill,
+  .kv-slide-tab,
+  .kv-sysbank-filter-pill,
+  .kv-sysbank-period-btn,
+  .kv-sysbank-set-card {
+    transition: opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .kv-manage-row:active,
+  .kv-subtab:active,
+  .kv-app-btn:active,
+  .kv-mws-nav-item:active,
+  .kv-mws-icon-btn:active,
+  .kv-cselect:active,
+  .kv-check-pill:active,
+  .kv-slide-tab:active,
+  .kv-sysbank-filter-pill:active,
+  .kv-sysbank-period-btn:active,
+  .kv-shell-back-pill:active,
+  .kv-mws-back-pill:active,
+  .kv-bank-hub-mode-btn:active,
+  .kv-bank-hub-lesson-pill:active,
+  .kv-bank-hub-period-chip:active,
+  .kv-bank-hub-preset-btn:active,
+  .kv-dock-item:active {
+    transform: none;
+  }
+
+  .kv-shell-back-pill,
+  .kv-mws-back-pill,
+  .kv-quiz-nav-btn,
+  .kv-q-flag-btn,
+  .kv-bank-hub-mode-btn,
+  .kv-bank-hub-lesson-pill,
+  .kv-bank-hub-period-chip,
+  .kv-bank-hub-preset-btn {
+    transition: none;
+  }
+
+  .kv-bank-hub-filter-body.is-swap-in {
+    animation: none;
+  }
+
+  .kv-ai-seg.is-active {
+    animation: none;
+    opacity: 0.65;
+  }
+
+  .kv-up-answer-bar,
+  .kv-code-chip,
+  .kv-up-teacher-box,
+  .kv-up-tool-btn,
+  .kv-up-upload-bar,
+  .kv-ai-mode-btn,
+  .kv-ai-status-chip {
+    transition: none !important;
+    transform: none !important;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .kv-app-overlay {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(0, 0, 0, 0.88);
+  }
+
+  .kv-shell-back-pill,
+  .kv-mws-back-pill {
+    background: #14171f;
+  }
+
+  .kv-dock-pill {
+    background: #141417;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}

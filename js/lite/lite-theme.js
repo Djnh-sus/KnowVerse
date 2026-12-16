@@ -13,6 +13,7 @@
   let unsubscribeSubjects = null;
   let currentKey = null;
   let currentSig = null;
+  let rootBaseApplied = false;
 
   function sd() {
     return global.StudyData || {};
@@ -247,20 +248,36 @@
     currentKey = theme.key;
     currentSig = theme.sig;
 
-    const root = document.documentElement;
-    const body = document.body;
-    if (root) {
-      root.style.setProperty('--bg', DEEP_BG);
-      root.style.setProperty('--lite-bg', DEEP_BG);
+    if (!rootBaseApplied || force) {
+      rootBaseApplied = true;
+      const root = document.documentElement;
+      if (root) {
+        root.style.setProperty('--bg', DEEP_BG);
+        root.style.setProperty('--lite-bg', DEEP_BG);
+      }
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', DEEP_BG);
     }
-    if (body) {
-      writeSurfaceVars(body.style, theme);
-      body.style.setProperty('--lite-accent', theme.light);
-      body.style.setProperty('--lite-accent-dark', theme.dark);
-      body.dataset.theme = theme.slug || 'home';
+
+    // Chỉ ghi biến màu lên #liteHeader (~15 node) thay vì document.body để tránh Recalculate Style toàn tài liệu khi mở/đóng môn
+    const header = document.getElementById('liteHeader');
+    if (header) {
+      writeSurfaceVars(header.style, theme);
+      header.style.setProperty('--lite-accent', theme.light);
+      header.style.setProperty('--lite-accent-dark', theme.dark);
+      header.dataset.theme = theme.slug || 'home';
     }
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', DEEP_BG);
+
+    // Ghi 2 biến ánh màu môn trực tiếp lên 1 node lá .lite-bg-layer (0 node con, không gây style recalc toàn trang).
+    // Khi đóng môn về 'home', giữ nguyên màu môn vừa đóng trong 220ms fade-out để không chớp xám trước khi tắt.
+    if (theme.key !== 'home') {
+      const washLayer = document.querySelector('#liteShell .lite-bg-layer');
+      if (washLayer) {
+        const s = theme.surface || computeSurfaceColors(theme.light, theme.dark);
+        washLayer.style.setProperty('--lite-wash-a', s.washA || `rgba(${theme.lightRgb}, 0.10)`);
+        washLayer.style.setProperty('--lite-wash-b', s.washB || `rgba(${theme.darkRgb}, 0.065)`);
+      }
+    }
     return theme;
   }
 

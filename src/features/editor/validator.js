@@ -115,10 +115,6 @@ export function validateContributionDraft({ kind, title, body, questions = [] })
         } else {
           markErr('bad_qtype', 'Loại câu hỏi không hợp lệ.');
         }
-
-        if (q.explain && !extractDocText(sanitizeDoc(q.explain))) {
-          // Không có giải thích thì chỉ nhắc nhẹ nếu cần, không báo lỗi
-        }
       });
 
       const sessionCount = Number(body?.session_question_count);

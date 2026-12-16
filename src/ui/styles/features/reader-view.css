@@ -1,0 +1,393 @@
+/* src/ui/styles/features/reader-view.css
+ * Bộ đọc bài học an toàn (reader-view.js + doc.js), bảng dữ liệu trong bài (Spec 011),
+ * chấm sao & dropdown sao.
+ */
+
+.kv-reader-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  flex-shrink: 0;
+}
+
+.kv-reader-toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.kv-toc-btn,
+.kv-reader-toc-item {
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text, #eef1f6);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.kv-toc-btn.is-h3,
+.kv-reader-toc-item.is-h3 {
+  opacity: 0.82;
+}
+
+.kv-reader-toc-label {
+  font-size: 12px;
+  font-weight: 660;
+  color: var(--muted, #9aa3b2);
+  align-self: center;
+  margin-right: 4px;
+}
+
+.kv-reader-meta-left,
+.kv-reader-meta-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kv-app-btn.is-fav-on {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+}
+
+#me .kv-menu-item > .kv-app-badge {
+  margin-left: auto;
+}
+
+.kv-reader-article {
+  padding: 4px 6px 18px;
+}
+
+.kv-doc-view {
+  color: var(--text, #eef1f6);
+  font-size: 15px;
+  line-height: 1.72;
+  word-break: break-word;
+}
+
+.kv-doc-view h2 {
+  margin: 20px 0 10px;
+  font-size: 19px;
+  font-weight: 740;
+  line-height: 1.3;
+}
+
+.kv-doc-view h3 {
+  margin: 16px 0 8px;
+  font-size: 16.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.kv-doc-view p {
+  margin: 0 0 12px;
+}
+
+.kv-doc-view ul,
+.kv-doc-view ol {
+  margin: 0 0 12px;
+  padding-left: 22px;
+}
+
+.kv-doc-view li {
+  margin-bottom: 4px;
+}
+
+.kv-doc-view blockquote {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--accent, #eef1f6);
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 0 10px 10px 0;
+  color: rgba(238, 241, 246, 0.88);
+}
+
+.kv-doc-view pre {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.kv-doc-view code {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+}
+
+.kv-doc-view pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.kv-doc-view hr {
+  border: 0;
+  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.16));
+  margin: 18px 0;
+}
+
+.kv-doc-link {
+  color: var(--accent, #93c5fd);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.kv-doc-math-block {
+  margin: 14px 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  text-align: center;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.kv-doc-figure {
+  margin: 14px 0;
+  text-align: center;
+}
+
+.kv-doc-img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+/* Bảng dữ liệu trong bài viết & câu hỏi (Spec 011) */
+.kv-doc-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  margin: 12px 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.kv-doc-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+  color: var(--text, #eef1f6);
+}
+
+.kv-doc-table th,
+.kv-doc-table td {
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+.kv-doc-table thead th,
+.kv-doc-table th {
+  font-weight: 680;
+  color: #eef1f6;
+  background: rgba(255, 255, 255, 0.075);
+}
+
+.kv-doc-table tbody tr:nth-child(even) td {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.kv-doc-table th .kv-doc-p,
+.kv-doc-table td .kv-doc-p {
+  margin: 0;
+}
+
+.kv-doc-table th .kv-doc-p + .kv-doc-p,
+.kv-doc-table td .kv-doc-p + .kv-doc-p {
+  margin-top: 6px;
+}
+
+/* Chỉ số dưới / trên gọn dòng trong trình đọc và trình soạn thảo */
+.kv-doc-view sub,
+.kv-doc-view sup,
+.kv-q-opt-body sub,
+.kv-q-opt-body sup,
+.kv-q-preview-opt-body sub,
+.kv-q-preview-opt-body sup,
+.kv-tiptap-wrap .ProseMirror sub,
+.kv-tiptap-wrap .ProseMirror sup {
+  font-size: 0.76em;
+  line-height: 0;
+  position: relative;
+  vertical-align: baseline;
+}
+
+.kv-doc-view sup,
+.kv-q-opt-body sup,
+.kv-q-preview-opt-body sup,
+.kv-tiptap-wrap .ProseMirror sup {
+  top: -0.42em;
+}
+
+.kv-doc-view sub,
+.kv-q-opt-body sub,
+.kv-q-preview-opt-body sub,
+.kv-tiptap-wrap .ProseMirror sub {
+  bottom: -0.2em;
+}
+
+.kv-artifact-notice {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--kv-warn-bg);
+  border: 1px solid var(--kv-warn-border);
+  color: var(--kv-warn-text);
+  font-size: 12.5px;
+  margin-bottom: 10px;
+}
+
+.kv-artifact-frame {
+  width: 100%;
+  min-height: 440px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.16));
+  border-radius: 14px;
+  background: #ffffff;
+}
+
+/* Chấm sao & Dropdown chấm sao */
+.kv-reader-rating-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  margin-top: 10px;
+  border-top: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  flex-shrink: 0;
+}
+
+.kv-star-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.kv-star-pick-btn {
+  min-width: 36px;
+  min-height: 36px;
+  border-radius: 10px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted, #9aa3b2);
+  font-size: 17px;
+  cursor: pointer;
+  transition: transform 0.1s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.kv-star-pick-btn:hover:not(:disabled),
+.kv-star-pick-btn:focus-visible {
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(251, 191, 36, 0.14);
+  transform: translateY(-1px);
+}
+
+.kv-star-pick-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.kv-star-pick-btn.is-active,
+.kv-star-pick-btn.is-lit {
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.12);
+}
+
+.kv-star-dd {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.kv-star-dd-btn {
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.kv-star-dd-btn.is-rated {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+}
+
+.kv-star-dd-chev {
+  font-size: 11px;
+  opacity: 0.78;
+  transition: transform 0.18s ease;
+}
+
+.kv-star-dd-btn.is-open .kv-star-dd-chev {
+  transform: rotate(180deg);
+}
+
+.kv-star-dd-popover {
+  position: fixed;
+  z-index: 95;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #111113;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.62);
+}
+
+.kv-star-dd-popover[hidden] {
+  display: none;
+}
+
+.kv-star-dd-popover > .kv-app-meta {
+  margin: 0;
+  font-size: 12px;
+  text-align: center;
+}
+
+.kv-star-dd-popover .kv-star-picker {
+  justify-content: center;
+}
+
+@media (max-width: 640px) {
+  .kv-doc-table {
+    font-size: 12.5px;
+  }
+  .kv-doc-table th,
+  .kv-doc-table td {
+    padding: 6px 8px;
+  }
+}

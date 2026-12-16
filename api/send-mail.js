@@ -1,15 +1,6 @@
 // api/send-mail.js — Endpoint đẩy hàng đợi mail_outbox (được gọi tự động sau nộp/duyệt bài hoặc qua Cron).
-import crypto from 'node:crypto';
-import { sendJson, isSameOrigin, getSupabaseAdmin, extractBearer, resolveSiteUrl } from './_server-utils.js';
+import { sendJson, getSupabaseAdmin, resolveSiteUrl, authorizeCronOrUser } from './_server-utils.js';
 import { processMailOutbox } from './_mail-worker.js';
-
-function timingSafeEquals(a, b) {
-  if (!a || !b) return false;
-  const bufA = Buffer.from(String(a), 'utf8');
-  const bufB = Buffer.from(String(b), 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -21,23 +12,11 @@ export default async function handler(req, res) {
     return sendJson(res, 500, { error: 'server_misconfigured' });
   }
 
-  const cronSecret = (process.env.MAIL_CRON_SECRET || '').trim();
-  const providedCron = (req.headers?.['x-cron-secret'] || extractBearer(req) || '').trim();
-  const isCronAuthorized = Boolean(cronSecret && providedCron && timingSafeEquals(cronSecret, providedCron));
-
-  if (!isCronAuthorized) {
-    if (!isSameOrigin(req)) {
-      return sendJson(res, 403, { error: 'forbidden_origin' });
-    }
-    const token = extractBearer(req);
-    if (!token) {
-      return sendJson(res, 401, { error: 'unauthorized' });
-    }
-    const { data: who, error: whoErr } = await admin.auth.getUser(token);
-    if (whoErr || !who?.user) {
-      return sendJson(res, 401, { error: 'unauthorized' });
-    }
+  const auth = await authorizeCronOrUser(req, admin);
+  if (!auth.ok) {
+    return sendJson(res, auth.status, { error: auth.error });
   }
+  const { isCronAuthorized } = auth;
 
   try {
     const result = await processMailOutbox(admin, {

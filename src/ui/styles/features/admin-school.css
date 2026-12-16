@@ -1,0 +1,262 @@
+/* src/ui/styles/features/admin-school.css
+ * Quản trị Trường/Lớp/Môn học: Khối-Lớp picker (.kv-grade-class-*), dòng môn trong lớp (.kv-class-sub-*),
+ * thẻ nhóm môn (.kv-subject-group-*, .kv-subject-swatch-*) và thẻ bài giao (.kv-assign-card*).
+ */
+
+/* Khối xếp hàng dọc + khung chọn lớp kế bên (Tạo môn riêng) */
+.kv-grade-class-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.kv-grade-class-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.kv-grade-class-picker {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.kv-grade-class-picker[hidden] {
+  display: none;
+}
+
+.kv-grade-class-picker > .kv-cselect {
+  width: 100%;
+  min-height: 44px;
+}
+
+/* Dòng môn trong Chi tiết lớp */
+.kv-class-sub-row.is-disabled-sub {
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.kv-class-sub-row.is-disabled-sub .kv-subject-swatch-sm {
+  opacity: 0.52;
+  filter: saturate(0.55);
+}
+
+.kv-class-sub-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.kv-class-sub-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.kv-class-sub-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.kv-class-sub-actions > .kv-app-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Thẻ môn học gộp 3 khối (bấm mở trang con) */
+.kv-subject-group-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 15px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.035);
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--kv-ease-out),
+    border-color 160ms var(--kv-ease-out),
+    transform 100ms var(--kv-ease-out);
+}
+
+.kv-subject-group-card:active {
+  transform: scale(0.988);
+}
+
+.kv-subject-group-left {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.kv-subject-swatch-lg {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  flex-shrink: 0;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+
+.kv-subject-swatch-md {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+}
+
+.kv-subject-swatch-sm {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.kv-subject-detail-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.kv-subject-detail-name {
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+  line-height: 1.25;
+}
+
+/* Thẻ bài giao & phân công lớp */
+.kv-assign-card {
+  gap: 12px;
+}
+
+.kv-assign-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+}
+
+.kv-assign-card-head.is-multi-action {
+  flex-wrap: wrap;
+}
+
+.kv-assign-card-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 180px;
+  overflow-wrap: break-word;
+}
+
+.kv-assign-card-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #ffffff;
+  line-height: 1.3;
+  overflow-wrap: break-word;
+}
+
+.kv-assign-card-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: rgba(214, 222, 236, 0.78);
+  overflow-wrap: break-word;
+}
+
+.kv-assign-card-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kv-subject-group-card:hover {
+    background: rgba(255, 255, 255, 0.065);
+    border-color: var(--line-strong, rgba(255, 255, 255, 0.3));
+  }
+}
+
+@media (max-width: 900px) {
+  .kv-class-sub-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  /* Giữ !important để ghi đè inline style width/minWidth/maxWidth do JS gắn trên desktop */
+  .kv-class-sub-actions > .kv-cselect {
+    flex: 1 1 160px;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+  }
+  .kv-assign-card-head:has(> .kv-assign-card-controls),
+  .kv-assign-card-head:has(> .kv-pill-row),
+  .kv-assign-card-head.is-multi-action {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .kv-assign-card-head > .kv-assign-card-info {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .kv-assign-card-controls,
+  .kv-assign-card-head > .kv-pill-row {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+  .kv-assign-card-controls > .kv-cselect {
+    flex: 1 1 180px;
+    min-width: 0 !important;
+    max-width: none !important;
+  }
+  .kv-assign-card-controls > .kv-app-btn,
+  .kv-assign-card-head > .kv-pill-row > .kv-app-btn {
+    flex: 1 1 auto;
+  }
+  .kv-subject-group-card {
+    gap: 10px;
+    padding: 12px 13px;
+  }
+  .kv-subject-group-card > .kv-app-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 600px) {
+  .kv-grade-class-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .kv-check-pill.is-grade-lg {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}

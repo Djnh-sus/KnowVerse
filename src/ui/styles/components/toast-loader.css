@@ -1,0 +1,450 @@
+/* src/ui/styles/components/toast-loader.css
+ * Trạng thái tải / trống / lỗi, Spinner 12 chấm, Action Toast, Banner thông báo,
+ * Thanh tiến độ, Khung lỗi tab (.kv-tab-error-box) và chân phân trang (.kv-load-more-row).
+ */
+
+/* Đảm bảo toast luôn nổi trên cả vỏ trang toàn màn và dock */
+#toast {
+  z-index: 120;
+}
+
+.kv-app-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 20px;
+  border-radius: var(--radius-md, 16px);
+  border: 1px dashed var(--line, rgba(255, 255, 255, 0.18));
+  background: rgba(255, 255, 255, 0.025);
+  text-align: center;
+}
+
+/* Loading toàn cục: bỏ khung xám & chữ, dùng spinner 12 chấm căn giữa hoàn toàn */
+.kv-app-state.is-loading {
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 170px;
+  margin: 0;
+  padding: 24px 16px;
+}
+
+/* Trạng thái trống toàn vùng: không nền, không khung nét đứt */
+.kv-app-state.is-empty {
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  min-height: 200px;
+  padding: 36px 20px;
+}
+
+/* Khi là mục con trống nằm dưới tiêu đề con hoặc gắn cờ is-inline -> giữ khung nét đứt nhỏ gọn */
+.kv-app-state.is-empty.is-inline,
+h3 + .kv-app-state.is-empty,
+h4 + .kv-app-state.is-empty {
+  flex: 0 0 auto;
+  min-height: 0;
+  padding: 24px 18px;
+  border-radius: var(--radius-md, 16px);
+  border: 1px dashed var(--line, rgba(255, 255, 255, 0.16));
+  background: rgba(255, 255, 255, 0.022);
+}
+
+.kv-app-state-msg {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted, #9aa3b2);
+  max-width: 420px;
+}
+
+.kv-app-state.is-error .kv-app-state-msg {
+  color: #fca5a5;
+}
+
+/* Khung lỗi tải dữ liệu tab kèm nút "Thử lại" (Pha 4 — async-tab-controller.js) */
+.kv-tab-error-box {
+  width: 100%;
+  min-height: 168px;
+  padding: 24px 20px;
+  gap: 10px;
+  border-radius: var(--radius-md, 16px);
+  border: 1px solid var(--kv-danger-border);
+  background: rgba(239, 68, 68, 0.08);
+  text-align: center;
+}
+
+.kv-tab-error-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 720;
+  line-height: 1.35;
+  color: var(--kv-danger-text);
+}
+
+.kv-tab-error-msg {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: rgba(254, 202, 202, 0.86);
+  max-width: 460px;
+}
+
+.kv-tab-error-retry {
+  margin-top: 4px;
+  min-height: 44px;
+  padding: 8px 18px;
+  border-color: var(--kv-danger-border);
+  background: rgba(239, 68, 68, 0.14);
+  color: #fff;
+}
+
+.kv-tab-error-retry > svg,
+.kv-portal-overlay .kv-tab-error-retry > svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  display: block;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kv-tab-error-retry:hover:not(:disabled) {
+    background: rgba(239, 68, 68, 0.24);
+    border-color: rgba(248, 113, 113, 0.65);
+  }
+}
+
+/* Chân danh sách phân trang "Tải thêm" (Pha 4 — contribution-row.js & các tab quản lý) */
+.kv-load-more-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  background: var(--kv-surface-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-load-more-row[hidden] {
+  display: none;
+}
+
+.kv-load-more-row > .kv-app-meta {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-load-more-row > .kv-app-btn {
+  min-height: 40px;
+  margin-left: auto;
+}
+
+@media (max-width: 540px) {
+  .kv-load-more-row {
+    flex-direction: column;
+    align-items: stretch;
+    text-align: center;
+  }
+  .kv-load-more-row > .kv-app-btn {
+    width: 100%;
+    min-height: 44px;
+    margin-left: 0;
+  }
+}
+
+/* Loader 12 chấm tròn tái sử dụng */
+.kv-shell-loader {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  width: 100%;
+  padding: 36px 16px;
+}
+
+.kv-shell-loader.is-fullscreen {
+  min-height: calc(100dvh - 240px);
+}
+
+.kv-app-dots,
+.kv-app-state.is-loading > svg.kv-app-dots,
+.kv-portal-overlay .kv-app-state.is-loading > svg.kv-app-dots {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  max-width: 40px;
+  max-height: 40px;
+  display: block;
+  fill: #eef1f6;
+  flex: 0 0 auto;
+  animation: kvSpinnerAppear 0.16s var(--kv-ease-out) 0.045s both;
+}
+
+.kv-app-dots circle {
+  opacity: 0.12;
+  animation: kvDotPulse 1.08s linear infinite;
+  animation-delay: calc(var(--i) * 0.09s - 1.08s);
+}
+
+.kv-app-spinner {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.18);
+  border-top-color: #eef1f6;
+  animation:
+    kvAppSpin 0.72s linear infinite,
+    kvSpinnerAppear 0.16s var(--kv-ease-out) 0.045s both;
+}
+
+@keyframes kvDotPulse {
+  0%   { opacity: 0.12; }
+  12%  { opacity: 1; }
+  45%  { opacity: 0.32; }
+  78%  { opacity: 0.12; }
+  100% { opacity: 0.12; }
+}
+
+@keyframes kvAppSpin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes kvSpinnerAppear {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Banner cảnh báo / lỗi / thành công & thanh tiến độ dùng chung */
+.kv-banner-warn {
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: var(--kv-warn-bg);
+  border: 1px solid var(--kv-warn-border);
+  color: var(--kv-warn-text);
+  font-size: 13px;
+}
+
+.kv-banner-err {
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: var(--kv-danger-bg);
+  border: 1px solid var(--kv-danger-border);
+  color: var(--kv-danger-text);
+  font-size: 13px;
+}
+
+.kv-banner-ok {
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: var(--kv-success-bg);
+  border: 1px solid var(--kv-success-border);
+  color: var(--kv-success-text);
+  font-size: 13px;
+}
+
+.kv-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.kv-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #eef1f6;
+  transition: width 0.25s var(--kv-ease-out);
+}
+
+/* Action Toast nổi góc trên (có nút "Chuyển ngay" khi được duyệt vào Trường/Lớp) */
+.kv-action-toast {
+  position: fixed;
+  top: max(16px, var(--safe-top, 14px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 125;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: min(560px, calc(100vw - 24px));
+  padding: 10px 12px 10px 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: #141418;
+  color: #f4f4f5;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  pointer-events: auto;
+}
+
+.kv-action-toast-text {
+  font-size: 13.5px;
+  font-weight: 560;
+  line-height: 1.4;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: break-word;
+}
+
+.kv-action-toast-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.kv-action-toast-btn {
+  border: 0;
+  border-radius: 10px;
+  padding: 7px 12px;
+  min-height: 34px;
+  background: #f4f4f5;
+  color: #09090b;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 100ms var(--kv-ease-out), opacity 140ms ease;
+}
+
+.kv-action-toast-btn:active {
+  transform: scale(0.96);
+}
+
+.kv-action-toast-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #d4d4d8;
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+@media (max-width: 480px) {
+  .kv-action-toast {
+    flex-wrap: wrap;
+    width: calc(100vw - 24px);
+    padding: 10px 12px;
+    gap: 8px;
+  }
+  .kv-action-toast-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+/* Banner cập nhật Service Worker an toàn (không chen ngang khi đang làm Quiz) */
+.kv-sw-update-banner {
+  position: fixed;
+  left: 50%;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 118;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: min(500px, calc(100vw - 24px));
+  padding: 10px 12px 10px 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(17, 17, 20, 0.92);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  color: var(--text, #eef1f6);
+  box-shadow:
+    0 18px 42px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  animation: kvSwBannerIn 0.24s var(--kv-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+  transition: bottom 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.kv-sw-update-banner-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: #eef1f6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.kv-sw-update-banner-icon > svg {
+  width: 15px;
+  height: 15px;
+}
+
+.kv-sw-update-banner-text {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #eef1f6;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.kv-sw-update-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+@keyframes kvSwBannerIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (max-width: 1180px) {
+  body.kv-has-dock:not(.kv-modal-open) .kv-sw-update-banner {
+    bottom: calc(var(--kv-dock-clearance, 94px) + 6px);
+  }
+}
+
+@media (max-width: 540px) {
+  .kv-sw-update-banner {
+    width: calc(100vw - 24px);
+    flex-wrap: wrap;
+    padding: 11px 12px;
+    gap: 10px;
+  }
+
+  .kv-sw-update-banner-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kv-sw-update-banner {
+    animation: none;
+    transition: none;
+  }
+}

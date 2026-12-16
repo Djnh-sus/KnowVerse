@@ -2,6 +2,17 @@
 import * as webPush from 'web-push';
 
 const MAX_ATTEMPTS = 4;
+const BATCH_CONCURRENCY = 5;
+
+async function runInBatches(items, concurrency, workerFn) {
+  const results = [];
+  for (let i = 0; i < items.length; i += concurrency) {
+    const batch = items.slice(i, i + concurrency);
+    const settled = await Promise.allSettled(batch.map((item) => workerFn(item)));
+    results.push(...settled);
+  }
+  return results;
+}
 
 export function getVapidConfig() {
   const publicKey = (process.env.VAPID_PUBLIC_KEY || '').trim();
@@ -43,7 +54,7 @@ async function deliverToUserSubscriptions(admin, subs, payloadObj) {
   let lastErr = '';
   const staleIds = [];
 
-  for (const sub of subs) {
+  const settled = await runInBatches(subs, BATCH_CONCURRENCY, async (sub) => {
     const pushSub = {
       endpoint: sub.endpoint,
       keys: {
@@ -53,13 +64,22 @@ async function deliverToUserSubscriptions(admin, subs, payloadObj) {
     };
     try {
       await webPush.sendNotification(pushSub, payloadStr, { TTL: 86400 });
-      sentCount += 1;
+      return { ok: true, id: sub.id };
     } catch (err) {
       const statusCode = Number(err?.statusCode || 0);
-      lastErr = String(err?.message || `push_http_${statusCode || 'err'}`).slice(0, 260);
-      if (statusCode === 404 || statusCode === 410) {
-        staleIds.push(sub.id);
-      }
+      const errMsg = String(err?.message || `push_http_${statusCode || 'err'}`).slice(0, 260);
+      return { ok: false, id: sub.id, stale: statusCode === 404 || statusCode === 410, errMsg };
+    }
+  });
+
+  for (const r of settled) {
+    if (r.status === 'fulfilled' && r.value?.ok) {
+      sentCount += 1;
+    } else if (r.status === 'fulfilled') {
+      if (r.value?.errMsg) lastErr = r.value.errMsg;
+      if (r.value?.stale && r.value?.id) staleIds.push(r.value.id);
+    } else {
+      lastErr = String(r.reason?.message || 'push_err').slice(0, 260);
     }
   }
 
@@ -140,7 +160,7 @@ export async function processPushOutbox(admin, { maxBatch = 25 } = {}) {
   let skipped = 0;
   let failed = 0;
 
-  for (const job of jobs) {
+  const processJob = async (job) => {
     // Khóa lạc quan từng bản ghi (giống _mail-worker.js) để 2 request /api/push song song không gửi trùng
     const curAttempts = Number(job.attempts || 0);
     const nextAttempts = curAttempts + 1;
@@ -152,8 +172,9 @@ export async function processPushOutbox(admin, { maxBatch = 25 } = {}) {
       .eq('attempts', curAttempts)
       .select('id');
 
-    if (!Array.isArray(claimed) || claimed.length === 0) continue;
-    processed += 1;
+    if (!Array.isArray(claimed) || claimed.length === 0) {
+      return { claimed: false, outcome: 'none' };
+    }
 
     const subs = subsByUser.get(job.user_id) || [];
     if (subs.length === 0) {
@@ -161,8 +182,7 @@ export async function processPushOutbox(admin, { maxBatch = 25 } = {}) {
         .from('push_outbox')
         .update({ status: 'skipped', last_error: 'no_subscription' })
         .eq('id', job.id);
-      skipped += 1;
-      continue;
+      return { claimed: true, outcome: 'skipped' };
     }
 
     const payload = buildPushPayload({
@@ -183,16 +203,30 @@ export async function processPushOutbox(admin, { maxBatch = 25 } = {}) {
           last_error: null,
         })
         .eq('id', job.id);
-      sent += 1;
+      return { claimed: true, outcome: 'sent' };
+    }
+
+    const exhausted = nextAttempts >= MAX_ATTEMPTS;
+    await admin
+      .from('push_outbox')
+      .update({
+        status: exhausted ? 'failed' : 'pending',
+        last_error: delivery.lastErr || 'delivery_failed',
+      })
+      .eq('id', job.id);
+    return { claimed: true, outcome: 'failed' };
+  };
+
+  const settledJobs = await runInBatches(jobs, BATCH_CONCURRENCY, processJob);
+  for (const r of settledJobs) {
+    if (r.status === 'fulfilled') {
+      if (!r.value?.claimed) continue;
+      processed += 1;
+      if (r.value.outcome === 'sent') sent += 1;
+      else if (r.value.outcome === 'skipped') skipped += 1;
+      else failed += 1;
     } else {
-      const exhausted = nextAttempts >= MAX_ATTEMPTS;
-      await admin
-        .from('push_outbox')
-        .update({
-          status: exhausted ? 'failed' : 'pending',
-          last_error: delivery.lastErr || 'delivery_failed',
-        })
-        .eq('id', job.id);
+      processed += 1;
       failed += 1;
     }
   }

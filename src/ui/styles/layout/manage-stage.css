@@ -1,0 +1,89 @@
+/* src/ui/styles/layout/manage-stage.css
+ * Khung cuộn Lenis nội bộ (.kv-manage-scroll) & vùng nội dung giãn kín (.kv-manage-stage).
+ */
+
+.kv-manage-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  display: block;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 6px 8px 8px 6px;
+}
+
+.kv-manage-home-surface {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.kv-manage-roles {
+  margin-bottom: 14px;
+  flex-shrink: 0;
+}
+
+.kv-manage-row {
+  cursor: pointer;
+  transition: border-color 0.16s var(--kv-ease-out), background 0.16s var(--kv-ease-out), transform 0.1s var(--kv-ease-out);
+}
+
+.kv-manage-row:active {
+  transform: scale(0.985);
+}
+
+/* Khung nội dung con trong Quản lý giãn kín 100% chiều cao xuống sát đáy */
+.kv-manage-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  border-radius: var(--radius-md, 16px);
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.025);
+  overflow: hidden;
+}
+
+/* Khi stage chỉ đang tải dữ liệu, bỏ hẳn viền nét đứt & nền mờ để chỉ còn spinner giữa khung */
+.kv-manage-stage:has(> .kv-manage-scroll > :is(.kv-app-stack, .kv-reader-host, .kv-quiz-host, .kv-manage-detail-host) > .kv-app-state.is-loading:only-child),
+.kv-manage-stage:has(> .kv-manage-scroll > .kv-app-state.is-loading:only-child),
+.kv-manage-stage:has(> .kv-app-state.is-loading:only-child) {
+  border-color: transparent;
+  background: transparent;
+}
+
+.kv-manage-scroll > :is(.kv-app-stack, .kv-reader-host, .kv-quiz-host):has(> .kv-app-state.is-loading:only-child),
+.kv-manage-scroll > :is(.kv-app-stack, .kv-reader-host, .kv-quiz-host):has(> .kv-app-state.is-empty:only-child),
+.kv-manage-scroll > .kv-app-state.is-loading:only-child {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.kv-app-stack:has(> .kv-app-state.is-loading:only-child) {
+  flex: 1 1 auto;
+}
+
+.kv-manage-detail-host {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kv-manage-empty-fill {
+  flex: 1;
+  min-height: 100%;
+  border: 0;
+  background: transparent;
+  padding: 24px 16px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kv-manage-row:hover,
+  .kv-manage-row:focus-visible {
+    border-color: var(--line-strong, rgba(255, 255, 255, 0.32));
+    background: var(--kv-surface-hover);
+  }
+}

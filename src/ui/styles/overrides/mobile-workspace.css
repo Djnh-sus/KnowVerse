@@ -1,0 +1,124 @@
+/* src/ui/styles/overrides/mobile-workspace.css
+ * Bản vá Mobile <= 900px riêng cho khung Quản lý 2 cột (.kv-app-panel.is-mws-mode, .kv-mws*).
+ */
+
+@media (max-width: 900px) {
+  .kv-app-panel.is-mws-mode {
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: 0;
+    padding:
+      max(12px, env(safe-area-inset-top))
+      max(12px, env(safe-area-inset-right))
+      max(12px, env(safe-area-inset-bottom))
+      max(12px, env(safe-area-inset-left));
+  }
+
+  .kv-mws {
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .kv-mws-sidebar,
+  .kv-mws-desktop-close,
+  .kv-mws-back-pill.kv-mws-desktop-close {
+    display: none;
+  }
+
+  .kv-mws-mobile-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  .kv-mws-mobile-title-box {
+    flex: 1;
+    min-width: 0;
+    min-height: 42px;
+    padding: 4px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+    background: rgba(255, 255, 255, 0.04);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .kv-mws-mobile-title {
+    font-size: 15.5px;
+    font-weight: 760;
+    line-height: 1.38;
+    padding-top: 2px;
+    margin-top: -2px;
+    color: var(--text, #eef1f6);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .kv-mws-mobile-sub {
+    font-size: 11.5px;
+    line-height: 1.38;
+    padding-top: 2px;
+    margin-top: -2px;
+    color: var(--muted, #9aa3b2);
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .kv-mws-mobile-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .kv-mws-mobile-actions .kv-mws-close {
+    margin-top: 0;
+    width: 42px;
+    height: 42px;
+  }
+
+  /* Trên mobile: ẩn thanh top-row trừ khi bấm nút kính lúp HOẶC tab có bộ lọc extraEl */
+  .kv-mws-top-row {
+    display: none;
+  }
+
+  .kv-mws.is-mobile-search-open .kv-mws-top-row,
+  .kv-mws.has-top-extra .kv-mws-top-row {
+    display: flex;
+  }
+
+  /* Nếu mở vì has-top-extra nhưng chưa bấm kính lúp thì vẫn ẩn riêng ô search */
+  .kv-mws:not(.is-mobile-search-open) .kv-mws-search-wrap {
+    display: none;
+  }
+
+  .kv-mws.is-mobile-search-open .kv-mws-search-wrap:not([hidden]) {
+    display: flex;
+  }
+
+  .kv-mws-topbar {
+    min-height: 42px;
+    padding: 0 12px;
+  }
+
+  .kv-mws-stage {
+    padding: 10px;
+  }
+
+  .kv-mws-popover .kv-mws-side-extra {
+    padding-bottom: 8px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  }
+}

@@ -30,6 +30,15 @@
   contain: layout style;
 }
 
+/* Chỉ thăng cấp lớp GPU trong đúng nhịp morph để frame đầu không bị rasterize dồn, giải phóng VRAM khi đứng yên */
+.lite-stage-area.is-morphing .lite-home-banner,
+.lite-stage-area.is-morphing .lite-subject-card,
+.lite-stage-area.is-morphing .lite-section-card,
+.lite-subject-stage-wrap.is-detail-morphing .lite-subject-hero,
+.lite-subject-stage-wrap.is-detail-morphing .lite-section-card {
+  will-change: transform, opacity;
+}
+
 .lite-subject-hero.is-morphing,
 .lite-subject-hero.is-morphing *,
 .lite-detail-panel.is-morphing,

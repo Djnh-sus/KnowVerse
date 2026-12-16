@@ -1,0 +1,182 @@
+/* src/ui/styles/base/scrollbar.css
+ * Bộ quy tắc thanh cuộn tối dùng chung (gộp ~75 block ::-webkit-scrollbar trùng lặp về 1 nơi duy nhất).
+ * Nằm trong @layer base để các component cần ẩn scrollbar hoàn toàn (.kv-shell-scroll, .kv-slide-tabs) ghi đè sạch.
+ */
+
+/* Nhóm 1: Thanh cuộn mảnh 5px (panel cuộn, dropdown, bảng nhỏ, lưới pill) */
+:is(
+  .kv-manage-scroll,
+  .kv-scope-sublist,
+  .kv-doc-math-block,
+  .kv-mws-nav-box,
+  .kv-mws-popover,
+  .kv-cselect-list,
+  .kv-dtp-time-list,
+  .kv-dtp-popover,
+  .kv-bank-hub-lesson-grid,
+  .kv-submit-missing-grid,
+  .kv-quiz-nav-grid,
+  .kv-q-stem .kv-doc-table-wrap,
+  .kv-q-opt-body .kv-doc-table-wrap,
+  .kv-q-tf-stmt .kv-doc-table-wrap,
+  .kv-q-explain .kv-doc-table-wrap
+) {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+/* Nhóm 2: Thanh cuộn vừa 6px (textarea, bảng dữ liệu lớn, khối code, khung quiz builder, xem trước CSV) */
+:is(
+  .kv-app-textarea,
+  .kv-compact-list,
+  .kv-doc-view pre,
+  .kv-table-wrap,
+  .kv-quiz-builder-scroll,
+  .kv-doc-table-wrap,
+  .kv-up-raw-textarea,
+  .kv-bulk-import-preview
+) {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+:is(
+  .kv-manage-scroll,
+  .kv-scope-sublist,
+  .kv-doc-math-block,
+  .kv-mws-nav-box,
+  .kv-mws-popover,
+  .kv-cselect-list,
+  .kv-dtp-time-list,
+  .kv-dtp-popover,
+  .kv-bank-hub-lesson-grid,
+  .kv-submit-missing-grid,
+  .kv-quiz-nav-grid,
+  .kv-q-stem .kv-doc-table-wrap,
+  .kv-q-opt-body .kv-doc-table-wrap,
+  .kv-q-tf-stmt .kv-doc-table-wrap,
+  .kv-q-explain .kv-doc-table-wrap
+)::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+:is(
+  .kv-app-textarea,
+  .kv-compact-list,
+  .kv-doc-view pre,
+  .kv-table-wrap,
+  .kv-quiz-builder-scroll,
+  .kv-doc-table-wrap,
+  .kv-up-raw-textarea,
+  .kv-bulk-import-preview
+)::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+:is(
+  .kv-manage-scroll,
+  .kv-scope-sublist,
+  .kv-doc-math-block,
+  .kv-mws-nav-box,
+  .kv-mws-popover,
+  .kv-cselect-list,
+  .kv-dtp-time-list,
+  .kv-dtp-popover,
+  .kv-bank-hub-lesson-grid,
+  .kv-submit-missing-grid,
+  .kv-quiz-nav-grid,
+  .kv-app-textarea,
+  .kv-compact-list,
+  .kv-doc-view pre,
+  .kv-table-wrap,
+  .kv-quiz-builder-scroll,
+  .kv-doc-table-wrap,
+  .kv-up-raw-textarea,
+  .kv-bulk-import-preview
+)::-webkit-scrollbar-track,
+:is(
+  .kv-manage-scroll,
+  .kv-scope-sublist,
+  .kv-doc-math-block,
+  .kv-mws-nav-box,
+  .kv-mws-popover,
+  .kv-cselect-list,
+  .kv-dtp-time-list,
+  .kv-dtp-popover,
+  .kv-bank-hub-lesson-grid,
+  .kv-submit-missing-grid,
+  .kv-quiz-nav-grid,
+  .kv-app-textarea,
+  .kv-compact-list,
+  .kv-doc-view pre,
+  .kv-table-wrap,
+  .kv-quiz-builder-scroll,
+  .kv-doc-table-wrap,
+  .kv-up-raw-textarea,
+  .kv-bulk-import-preview
+)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+:is(
+  .kv-manage-scroll,
+  .kv-scope-sublist,
+  .kv-doc-math-block,
+  .kv-mws-nav-box,
+  .kv-mws-popover,
+  .kv-cselect-list,
+  .kv-dtp-time-list,
+  .kv-dtp-popover,
+  .kv-bank-hub-lesson-grid,
+  .kv-submit-missing-grid,
+  .kv-quiz-nav-grid,
+  .kv-app-textarea,
+  .kv-compact-list,
+  .kv-doc-view pre,
+  .kv-table-wrap,
+  .kv-quiz-builder-scroll,
+  .kv-doc-table-wrap,
+  .kv-up-raw-textarea,
+  .kv-bulk-import-preview
+)::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+:is(
+  .kv-manage-scroll,
+  .kv-scope-sublist,
+  .kv-doc-math-block,
+  .kv-mws-nav-box,
+  .kv-mws-popover,
+  .kv-cselect-list,
+  .kv-dtp-time-list,
+  .kv-dtp-popover,
+  .kv-bank-hub-lesson-grid,
+  .kv-submit-missing-grid,
+  .kv-quiz-nav-grid,
+  .kv-app-textarea,
+  .kv-compact-list,
+  .kv-doc-view pre,
+  .kv-table-wrap,
+  .kv-quiz-builder-scroll,
+  .kv-doc-table-wrap,
+  .kv-up-raw-textarea,
+  .kv-bulk-import-preview
+)::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.36);
+}
+
+/* Nhóm 3: Ẩn hoàn toàn thanh cuộn cho container cuộn mượt hoặc thanh tab ngang */
+.kv-shell-scroll,
+.kv-slide-tabs {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.kv-shell-scroll::-webkit-scrollbar,
+.kv-slide-tabs::-webkit-scrollbar {
+  display: none;
+}

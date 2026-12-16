@@ -160,6 +160,42 @@ function notifyPossibleAuthExpiry(err) {
   );
 }
 
+// Khớp mã lỗi / thông báo của Supabase Auth sang tiếng Việt (dùng chung cho translateAuthError & translateError).
+function matchAuthError(err) {
+  const msg = (typeof err === 'string' ? err : err?.message) || '';
+  const code = (err && typeof err === 'object' && err.code) || '';
+  const wait = msg.match(/after (\d+) seconds?/i);
+
+  if (code === 'invalid_credentials' || /invalid login/i.test(msg)) return 'Sai email hoặc mật khẩu.';
+  if (code === 'email_not_confirmed' || /not confirmed/i.test(msg)) {
+    return 'Email chưa được xác nhận. Hãy mở thư xác nhận (kiểm tra cả mục Spam).';
+  }
+  if (code === 'user_already_exists' || code === 'email_exists' || /already (been )?registered/i.test(msg)) {
+    return 'Email này đã có tài khoản.';
+  }
+  if (code === 'same_password' || /different from the old/i.test(msg)) return 'Mật khẩu mới phải khác mật khẩu cũ.';
+  if (code === 'otp_expired' || /(email link|token).*(expired|invalid)/i.test(msg)) {
+    return 'Liên kết đã hết hạn hoặc đã được dùng rồi.';
+  }
+  if (code === 'over_email_send_rate_limit' || wait) {
+    return wait
+      ? `Vừa gửi thư xong, đợi ${wait[1]} giây rồi thử lại.`
+      : 'Gửi email quá nhiều lần, đợi ít phút rồi thử lại.';
+  }
+  if (code === 'email_address_not_authorized') return 'Máy chủ chưa được phép gửi thư tới email này.';
+  if (code === 'weak_password' || /at least|weak/i.test(msg)) return 'Mật khẩu quá ngắn hoặc quá yếu.';
+  if (/rate limit|too many/i.test(msg)) return 'Thao tác quá nhiều lần. Đợi ít phút rồi thử lại.';
+  return '';
+}
+
+export function translateAuthError(err) {
+  const matched = matchAuthError(err);
+  if (matched) return matched;
+  const msg = (typeof err === 'string' ? err : err?.message) || '';
+  if (/fetch|network/i.test(msg)) return 'Không kết nối được máy chủ dữ liệu.';
+  return `Có lỗi: ${msg}`;
+}
+
 export function translateError(err, fallback = 'Đã xảy ra lỗi. Hãy thử lại sau.') {
   const code = extractErrorCode(err);
   if (code && ERROR_MESSAGES[code]) {
@@ -173,6 +209,8 @@ export function translateError(err, fallback = 'Đã xảy ra lỗi. Hãy thử 
     }
     return ERROR_MESSAGES[code];
   }
+  const authMsg = matchAuthError(err);
+  if (authMsg) return authMsg;
   if (err && typeof err === 'object') {
     if (isExplicitAuthExpiredError(err)) {
       notifyPossibleAuthExpiry(err);

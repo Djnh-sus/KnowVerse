@@ -359,6 +359,21 @@
     global.LiteMotionFX.playHomeIntroBounce(qs('#liteHomeStage'), Boolean(state.subject));
   }
 
+  function prepareReturnReveal() {
+    const { state, qs } = st();
+    global.LiteMotionFX.prepareShellReturn(qs('#liteHomeStage'), qs('#liteSubjectStage'), Boolean(state.subject));
+  }
+
+  function playReturnReveal() {
+    const { state, qs } = st();
+    global.LiteMotionFX.playShellReturn(qs('#liteHomeStage'), qs('#liteSubjectStage'), Boolean(state.subject));
+  }
+
+  function clearReturnReveal() {
+    const { qs } = st();
+    global.LiteMotionFX.clearShellReturn(qs('#liteHomeStage'), qs('#liteSubjectStage'));
+  }
+
   function render() {
     const { state } = st();
     renderHome();
@@ -537,6 +552,9 @@
     toast: st().toast,
     prepareHomeIntro,
     playHomeIntroBounce,
+    prepareReturnReveal,
+    playReturnReveal,
+    clearReturnReveal,
     getMotionPref: st().getMotionPref,
     setMotionPref: (val) =>
       st().setMotionPref(val, (next) => {

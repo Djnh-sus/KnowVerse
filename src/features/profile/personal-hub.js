@@ -1,13 +1,7 @@
 // src/features/profile/personal-hub.js — Điều phối các trang toàn màn Cá nhân, Thông báo và Bài tập lớp.
-import { getMe, onMeChange } from '../../app/session.js';
+import { getMe } from '../../app/session.js';
 import { openShellPage } from '../../ui/shell/full-page.js';
-import {
-  updateNotifBadge,
-  refreshUnreadNotifications,
-  setupRealtimeNotifications,
-  teardownRealtimeNotifications,
-  openNotificationsPage,
-} from './personal-notifications.js';
+import { openNotificationsPage } from './personal-notifications.js';
 import { openClassPostsPage } from './personal-class-posts.js';
 import {
   renderProfilePage,
@@ -38,6 +32,7 @@ export async function openProfilePage({
     title: 'Cá nhân',
     loadLabel: 'Đang tải trang cá nhân...',
     skipLoader: true,
+    isNavCurrent,
     render(pageCtx) {
       capturedCtx = pageCtx;
       renderProfilePage(pageCtx);
@@ -65,27 +60,4 @@ export function openPersonalHub(initialTab = 'profile') {
   if (initialTab === 'history') return openProfilePage({ initialSubView: 'history' });
   if (initialTab === 'my_posts') return openProfilePage({ initialSubView: 'my_posts' });
   return openProfilePage();
-}
-
-/**
- * Khởi tạo tính năng Cá nhân, Thông báo realtime và đăng ký API toàn cục window.KV_PERSONAL.
- */
-export function initPersonalHubFeature() {
-  onMeChange((me) => {
-    if (me?.id) {
-      refreshUnreadNotifications(me, { announceReview: true });
-      setupRealtimeNotifications(me);
-    } else {
-      teardownRealtimeNotifications();
-      updateNotifBadge(0);
-    }
-  });
-
-  window.KV_PERSONAL = {
-    openModal: openPersonalHub,
-    openProfile: openProfilePage,
-    openNotifications: openNotificationsPage,
-    openClasses: openClassPostsPage,
-    refreshUnread: () => refreshUnreadNotifications(getMe()),
-  };
 }

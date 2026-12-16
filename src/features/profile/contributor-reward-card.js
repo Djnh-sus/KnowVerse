@@ -1,6 +1,19 @@
-// src/features/profile/contributor-reward-card.js — Thẻ 2 dòng gọn trên Trang Cá nhân hiển thị tiến độ thưởng +2 lượt AI mỗi 3 bài duyệt.
+// src/features/profile/contributor-reward-card.js — Thẻ 2 dòng gọn trên Trang Cá nhân hiển thị tiến độ thưởng +2 lượt AI mỗi 3 bài duyệt (cache SWR 5 phút).
+import { getMe } from '../../app/session.js';
+import { createScopedCache } from '../../app/data-cache.js';
 import { h } from '../../ui/dom.js';
-import { openContributorRewardsDetailView } from './contributor-reward-detail.js';
+
+const REWARDS_CACHE_TTL_MS = 5 * 60 * 1000;
+const rewardsCache = createScopedCache('contributor-rewards', {
+  maxEntries: 1,
+  ttlMs: REWARDS_CACHE_TTL_MS,
+});
+
+function openRewardsDetailLazy(data) {
+  import('./contributor-reward-detail.js')
+    .then((m) => m.openContributorRewardsDetailView(data))
+    .catch((err) => console.error('[KV_PROFILE] Không mở được chi tiết thưởng đóng góp:', err));
+}
 
 function paintRewardCardBody(card, data) {
   const progress = Number(data?.cycle_progress || 0);
@@ -21,7 +34,7 @@ function paintRewardCardBody(card, data) {
     {
       type: 'button',
       className: 'kv-row-btn is-secondary',
-      onClick: () => openContributorRewardsDetailView(data),
+      onClick: () => openRewardsDetailLazy(data),
     },
     'Chi tiết'
   );
@@ -58,10 +71,11 @@ function paintRewardCardBody(card, data) {
 }
 
 /**
- * Dựng thẻ Thưởng đóng góp gọn 2 dòng trên Trang Cá nhân (tự nạp nền qua RPC my_contributor_rewards).
- * @returns {{ card: HTMLElement, refresh: () => void }}
+ * Dựng thẻ Thưởng đóng góp gọn 2 dòng trên Trang Cá nhân với cache SWR 5 phút cho RPC my_contributor_rewards.
+ * @param {object|null} [me]
+ * @returns {{ card: HTMLElement, refresh: (force?: boolean) => void }}
  */
-export function buildContributorRewardCard() {
+export function buildContributorRewardCard(me = getMe()) {
   const card = h(
     'section',
     { className: 'kv-shell-card kv-app-stack', style: { gap: '10px' } },
@@ -74,7 +88,7 @@ export function buildContributorRewardCard() {
         {
           type: 'button',
           className: 'kv-row-btn is-secondary',
-          onClick: () => openContributorRewardsDetailView(null),
+          onClick: () => openRewardsDetailLazy(null),
         },
         'Chi tiết'
       )
@@ -91,17 +105,35 @@ export function buildContributorRewardCard() {
     )
   );
 
-  const refresh = () => {
+  const fetchRewards = async () => {
     const sb = window.KV_SB;
-    if (!sb) return;
-    sb.rpc('my_contributor_rewards')
-      .then(({ data, error }) => {
-        if (error || !data || !card.isConnected) return;
-        paintRewardCardBody(card, data);
+    if (!sb) return null;
+    const { data, error } = await sb.rpc('my_contributor_rewards');
+    if (error || !data) return null;
+    return data;
+  };
+
+  const refresh = (force = false) => {
+    const uid = getMe()?.id || me?.id;
+    if (!uid || !window.KV_SB) return;
+
+    if (!force) {
+      const cached = rewardsCache.get(uid);
+      if (cached && cached.value) {
+        paintRewardCardBody(card, cached.value);
+        if (!cached.isStale) return;
+      }
+    }
+
+    rewardsCache
+      .fetchDeduped(uid, fetchRewards, { shouldCache: (val) => Boolean(val) })
+      .then((fresh) => {
+        if (!fresh || !card.isConnected) return;
+        paintRewardCardBody(card, fresh);
       })
       .catch(() => {});
   };
 
-  refresh();
+  refresh(false);
   return { card, refresh };
 }

@@ -1,0 +1,101 @@
+/* src/ui/styles/features/notifications.css
+ * Hộp mời bật thông báo thiết bị (.kv-push-prompt*) và tương thích khoảng chừa bottom dock.
+ */
+
+.kv-push-prompt {
+  position: fixed;
+  right: 20px;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  z-index: 67;
+  width: min(356px, calc(100vw - 24px));
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 12px;
+  row-gap: 12px;
+  align-items: start;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #111113;
+  box-shadow:
+    0 18px 40px rgba(0, 0, 0, 0.58),
+    0 4px 14px rgba(0, 0, 0, 0.36);
+  color: var(--text, #eef1f6);
+  transition: opacity 180ms ease, bottom 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.kv-push-prompt-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #eef1f6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.kv-push-prompt-icon > svg {
+  width: 17px;
+  height: 17px;
+}
+
+.kv-push-prompt-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.kv-push-prompt-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 660;
+  line-height: 1.35;
+  color: #eef1f6;
+}
+
+.kv-push-prompt-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted, #a1a1aa);
+}
+
+.kv-push-prompt-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+body.kv-modal-open .kv-push-prompt,
+body.kv-shell-open .kv-push-prompt,
+body.locked .kv-push-prompt {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (max-width: 1180px) {
+  body.kv-has-dock .kv-push-prompt {
+    bottom: calc(var(--kv-dock-clearance, 94px) + 4px);
+  }
+}
+
+@media (max-width: 640px) {
+  .kv-push-prompt {
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-width: 396px;
+    margin: 0 auto;
+    padding: 13px 14px;
+  }
+
+  .kv-push-prompt-actions {
+    flex-wrap: wrap;
+  }
+}

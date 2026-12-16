@@ -137,7 +137,7 @@
               'js/lite/lite-motion.js', 'js/lite/lite-morph-stage.js', 'js/lite/lite-morph-detail.js',
               'js/ui/scope-finder.js', 'js/ui/section-card.js',
               'js/lite/lite-header.js', 'js/lite/lite-home.js', 'js/lite/lite-subject.js',
-              'js/lite/lite-detail.js', 'js/lite/lite-app.js'
+              'js/ui/detail-content.js', 'js/lite/lite-detail.js', 'js/lite/lite-app.js'
             ]
           },
           '3d': {
@@ -353,9 +353,18 @@
   <script src="vendor/gsap.min.js"></script>
   <script src="vendor/CustomEase.min.js"></script>
   <script src="vendor/lenis.min.js"></script>
+  <script src="js/study-data/icon-paths.js"></script>
+  <script src="js/study-data/color-engine.js"></script>
+  <script src="js/study-data/class-assignments.js"></script>
   <script src="js/subjects-data.js"></script>
 
   <!-- Điều phối đăng nhập, chọn chế độ và nạp tài nguyên 3D / Giao diện Nhẹ theo lựa chọn -->
+  <script src="js/portal/asset-manifest.js"></script>
+  <script src="js/portal/storage.js"></script>
+  <script src="js/portal/boot-veil.js"></script>
+  <script src="js/portal/mode-modals.js"></script>
+  <script src="js/portal/account-menu.js"></script>
+  <script src="js/portal/offline-login.js"></script>
   <script src="js/portal.js"></script>
   <!-- Kết nối Supabase Auth & hồ sơ (chạy qua Vite / HTTP; tự bỏ qua nếu mở trực tiếp bằng file:///) -->
   <script type="module" src="/src/main.js"></script>

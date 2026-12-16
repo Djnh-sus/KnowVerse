@@ -193,10 +193,10 @@
         t === 0 ||
         t === 1 ||
         lastBorderRadiusX === null ||
-        Math.abs(rx - lastBorderRadiusX) > 0.5 ||
-        Math.abs(ry - lastBorderRadiusY) > 0.5
+        Math.abs(rx - lastBorderRadiusX) > 2.5 ||
+        Math.abs(ry - lastBorderRadiusY) > 2.5
       ) {
-        hero.style.borderRadius = `${rx.toFixed(2)}px / ${ry.toFixed(2)}px`;
+        hero.style.borderRadius = `${rx.toFixed(1)}px / ${ry.toFixed(1)}px`;
         lastBorderRadiusX = rx;
         lastBorderRadiusY = ry;
       }

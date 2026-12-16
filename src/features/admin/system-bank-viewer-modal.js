@@ -1,6 +1,8 @@
 // src/features/admin/system-bank-viewer-modal.js — Xem trước chi tiết bộ đề Ngân hàng hệ thống (chỉ đọc) & tiện ích chuẩn hóa nhãn dùng chung.
 import { translateError } from '../../app/errors.js';
-import { renderDoc, renderOptionContent, extractPlainText } from '../editor/doc.js';
+import { extractPlainText } from '../editor/doc.js';
+import { renderQuestionPreviewCard } from '../shared/quiz-preview-list.js';
+import { renderTabErrorBox } from '../../ui/async-tab-controller.js';
 import { h, clearEl, formatDate, renderStateBox, swapLoadingToContent, createSearchInputBox } from '../../ui/dom.js';
 import { openOverlay, attachScopedLenis } from '../../ui/modal.js';
 import { showToast } from '../../ui/toast.js';
@@ -23,15 +25,6 @@ export const TAG_MODE_LABEL = Object.freeze({
   lesson_range: 'Khoảng bài',
   exam_period: 'Kỳ kiểm tra',
 });
-
-const MCQ_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
-const TF_LETTERS = ['a', 'b', 'c', 'd'];
-
-const QTYPE_LABEL = {
-  mcq: 'Trắc nghiệm',
-  tf: 'Đúng / Sai (4 ý)',
-  short: 'Trả lời ngắn',
-};
 
 export function getExamPeriodLabel(key) {
   if (!key) return '';
@@ -189,139 +182,25 @@ export function buildSystemSetTagBadges(set, lessonsById = new Map(), { maxLesso
   return chips;
 }
 
-function renderQuestionAnswers(q) {
-  const wrap = h('div', { className: 'kv-q-preview-opts' });
-
-  if (q.qtype === 'tf') {
-    const opts = Array.isArray(q.options) ? q.options : [];
-    const vals = Array.isArray(q.answer?.values) ? q.answer.values : [];
-    [0, 1, 2, 3].forEach((i) => {
-      const val = typeof vals[i] === 'boolean' ? vals[i] : null;
-      const bodyEl = h('div', { className: 'kv-q-preview-opt-body' });
-      const optVal = opts[i];
-      const hasText =
-        typeof optVal === 'string' ? optVal.trim().length > 0 : Boolean(extractPlainText(optVal, 20));
-      if (hasText) renderOptionContent(optVal, bodyEl);
-      else bodyEl.appendChild(h('span', { className: 'kv-app-meta', style: { margin: 0 } }, '(Trống)'));
-
-      const badge =
-        val === true
-          ? h('span', { className: 'kv-review-pill is-ok' }, 'Đúng')
-          : val === false
-            ? h('span', { className: 'kv-review-pill is-bad' }, 'Sai')
-            : h('span', { className: 'kv-review-pill is-warn' }, 'Chưa chọn');
-
-      wrap.appendChild(
-        h(
-          'div',
-          { className: `kv-q-opt-static${val === true ? ' is-correct' : ''}` },
-          h('span', { className: 'kv-q-opt-letter' }, `${TF_LETTERS[i]})`),
-          bodyEl,
-          badge
-        )
-      );
-    });
-    return wrap;
-  }
-
-  if (q.qtype === 'short') {
-    const accepted = Array.isArray(q.answer?.accepted)
-      ? q.answer.accepted.map((s) => String(s || '').trim()).filter(Boolean)
-      : [];
-    if (!accepted.length) {
-      wrap.appendChild(h('p', { className: 'kv-app-meta kv-q-preview-warn' }, 'Chưa có đáp án chấp nhận.'));
-      return wrap;
-    }
-    const valBox = h('div', { className: 'kv-q-preview-opt-body' });
-    accepted.forEach((ans, idx) => {
-      if (idx > 0) valBox.appendChild(h('span', { className: 'kv-app-meta', style: { margin: '0 6px' } }, '|'));
-      const part = h('span', { style: { display: 'inline' } });
-      renderOptionContent(ans, part);
-      valBox.appendChild(part);
-    });
-    wrap.appendChild(
-      h(
-        'div',
-        { className: 'kv-q-opt-static is-correct' },
-        h('span', { className: 'kv-review-pill is-ok' }, 'Đáp án'),
-        valBox
-      )
-    );
-    return wrap;
-  }
-
-  const opts = Array.isArray(q.options) ? q.options : [];
-  const ansIdx = Number.isInteger(q.answer?.index) ? q.answer.index : -1;
-  opts.forEach((optVal, oIdx) => {
-    const isCorrect = oIdx === ansIdx;
-    const bodyEl = h('div', { className: 'kv-q-preview-opt-body' });
-    const hasText =
-      typeof optVal === 'string' ? optVal.trim().length > 0 : Boolean(extractPlainText(optVal, 20));
-    if (hasText) renderOptionContent(optVal, bodyEl);
-    else bodyEl.appendChild(h('span', { className: 'kv-app-meta', style: { margin: 0 } }, '(Trống)'));
-
-    wrap.appendChild(
-      h(
-        'div',
-        { className: `kv-q-opt-static${isCorrect ? ' is-correct' : ''}` },
-        h('span', { className: 'kv-q-opt-letter' }, MCQ_LETTERS[oIdx] || String(oIdx + 1)),
-        bodyEl,
-        isCorrect ? h('span', { className: 'kv-review-pill is-ok' }, 'Đáp án đúng') : null
-      )
-    );
-  });
-
-  if (ansIdx < 0) {
-    wrap.appendChild(h('p', { className: 'kv-app-meta kv-q-preview-warn' }, 'Chưa chọn đáp án đúng.'));
-  }
-  return wrap;
-}
-
-function renderViewerQuestionRow(q, displayIndex, { dupCountByCluster, varCountByCluster }) {
-  const stemBox = h('div', { className: 'kv-q-stem kv-q-preview-stem' });
-  const stemPlain = extractPlainText(q.content, 40);
-  if (stemPlain || (Array.isArray(q.content?.content) && q.content.content.some((n) => n?.type === 'table' || n?.type === 'image'))) {
-    renderDoc(q.content, stemBox);
-  } else {
-    stemBox.appendChild(h('p', { className: 'kv-app-meta', style: { margin: 0 } }, '(Câu hỏi trống)'));
-  }
-
+function renderViewerQuestionRow(q, displayIndex, { sb, dupCountByCluster, varCountByCluster }) {
   const dupPeers = q.dedupe_cluster_id ? dupCountByCluster.get(q.dedupe_cluster_id) || 0 : 0;
   const varPeers = q.variant_cluster_id ? varCountByCluster.get(q.variant_cluster_id) || 0 : 0;
 
-  let explainBox = null;
-  if (q.explain && (extractPlainText(q.explain, 20) || (Array.isArray(q.explain?.content) && q.explain.content.some((n) => n?.type === 'table' || n?.type === 'image')))) {
-    const expBody = h('div', { className: 'kv-q-preview-explain-body' });
-    renderDoc(q.explain, expBody);
-    explainBox = h(
-      'div',
-      { className: 'kv-q-preview-explain' },
-      h('span', { className: 'kv-q-preview-explain-lbl' }, 'Giải thích'),
-      expBody
-    );
-  }
+  const extraBadges = [
+    q.hidden ? h('span', { className: 'kv-review-pill is-bad' }, 'Đang ẩn') : null,
+    dupPeers > 1
+      ? h('span', { className: 'kv-review-pill is-warn', title: 'Câu hỏi thuộc nhóm trùng lặp đã gom cụm' }, 'Trùng trong bộ')
+      : null,
+    varPeers > 1
+      ? h('span', { className: 'kv-chip', title: 'Cùng dạng bài đổi số liệu' }, 'Cùng dạng')
+      : null,
+  ].filter(Boolean);
 
-  return h(
-    'article',
-    { className: 'kv-sysbank-q-item' },
-    h(
-      'div',
-      { className: 'kv-sysbank-q-head' },
-      h(
-        'div',
-        { className: 'kv-pill-row' },
-        h('span', { className: 'kv-chip kv-sysbank-q-num' }, `Câu ${displayIndex}`),
-        h('span', { className: 'kv-chip' }, QTYPE_LABEL[q.qtype] || 'Trắc nghiệm'),
-        q.no_shuffle ? h('span', { className: 'kv-chip' }, 'Giữ thứ tự') : null,
-        q.valid === false ? h('span', { className: 'kv-review-pill is-bad' }, 'Cần kiểm tra') : null,
-        dupPeers > 1 ? h('span', { className: 'kv-review-pill is-warn', title: 'Câu hỏi thuộc nhóm trùng lặp đã gom cụm' }, 'Trùng trong bộ') : null,
-        varPeers > 1 ? h('span', { className: 'kv-chip', title: 'Cùng dạng bài đổi số liệu' }, 'Cùng dạng') : null
-      )
-    ),
-    stemBox,
-    renderQuestionAnswers(q),
-    explainBox
-  );
+  return renderQuestionPreviewCard(q, displayIndex, {
+    sb,
+    variant: 'bank',
+    extraBadges,
+  });
 }
 
 /**
@@ -359,13 +238,19 @@ export function openSystemBankViewerModal({
       body.appendChild(stage);
 
       let lenisCtrl = null;
-      modal.onCleanup(() => lenisCtrl?.destroy?.());
+      let closed = false;
+      modal.onCleanup(() => {
+        closed = true;
+        lenisCtrl?.destroy?.();
+      });
 
-      host.appendChild(renderStateBox('loading', 'Đang tải nội dung bộ đề...'));
+      async function loadDetail() {
+        clearEl(host);
+        host.appendChild(renderStateBox('loading', 'Đang tải nội dung bộ đề...'));
 
-      (async () => {
         try {
           const { data, error } = await sb.rpc('admin_get_system_bank_set', { p_set: setId });
+          if (closed) return;
           if (error) throw error;
           const detail = normalizeSystemBankSetDetail(data);
           if (!detail) {
@@ -553,7 +438,7 @@ export function openSystemBankViewerModal({
             } else {
               filtered.forEach(({ q, num }) => {
                 qListHost.appendChild(
-                  renderViewerQuestionRow(q, num, { dupCountByCluster, varCountByCluster })
+                  renderViewerQuestionRow(q, num, { sb, dupCountByCluster, varCountByCluster })
                 );
               });
             }
@@ -562,16 +447,27 @@ export function openSystemBankViewerModal({
           }
 
           await swapLoadingToContent(host, () => {
+            if (closed) return;
             host.append(summaryHead, filterRow.childElementCount ? filterRow : null, qListHost);
             drawTypePills();
             drawQuestions();
+            lenisCtrl?.destroy?.();
             lenisCtrl = attachScopedLenis(scrollWrap, host);
           });
         } catch (err) {
+          if (closed) return;
           clearEl(host);
-          host.appendChild(renderStateBox('error', translateError(err, 'Không tải được bộ đề.')));
+          host.appendChild(
+            renderTabErrorBox({
+              title: 'Không tải được bộ đề',
+              message: translateError(err, 'Không tải được nội dung bộ đề. Thử lại sau.'),
+              onRetry: () => loadDetail(),
+            })
+          );
         }
-      })();
+      }
+
+      loadDetail();
     },
   });
 }

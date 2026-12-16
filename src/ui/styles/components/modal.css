@@ -1,0 +1,423 @@
+/* src/ui/styles/components/modal.css
+ * Khung Modal ứng dụng (.kv-app-overlay, .kv-app-panel), chế độ Trang toàn màn hình (/bai/..., /de/...) và HTML Artifact.
+ */
+
+.kv-app-overlay {
+  z-index: 74;
+}
+
+.kv-app-panel {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+}
+
+/* Cỡ đồng bộ chuẩn: narrow ôm gọn nội dung như #settingsOverlay (max 620px), detail giống Modal chi tiết môn học (940×700) */
+.kv-app-panel.is-narrow {
+  width: min(650px, 100%);
+  height: auto;
+  max-height: min(620px, calc(100dvh - 32px));
+}
+.kv-app-panel.is-narrow > .kv-app-body {
+  flex: 0 1 auto;
+}
+.kv-app-panel.is-narrow .kv-manage-scroll {
+  flex: 0 1 auto;
+}
+.kv-app-panel.is-narrow .kv-manage-home-surface {
+  min-height: 0;
+}
+
+.kv-app-panel.is-medium {
+  width: min(780px, 100%);
+  height: auto;
+  max-height: min(760px, calc(100dvh - 32px));
+}
+.kv-app-panel.is-medium > .kv-app-body {
+  flex: 0 1 auto;
+}
+.kv-app-panel.is-medium .kv-manage-scroll {
+  flex: 0 1 auto;
+}
+
+.kv-app-panel.is-detail {
+  width: min(94vw, 940px);
+  height: min(82dvh, 700px);
+}
+.kv-app-panel.is-wide {
+  width: min(980px, 100%);
+  height: min(84dvh, 780px);
+}
+.kv-app-panel.is-full {
+  width: min(1120px, 100%);
+  height: min(88dvh, 840px);
+}
+
+.kv-app-head {
+  flex-shrink: 0;
+  margin-bottom: 16px;
+}
+
+.kv-app-head-left {
+  min-width: 0;
+  flex: 1;
+}
+
+.kv-app-head-left .kv-modal-title {
+  line-height: 1.38;
+  padding-top: 2px;
+  margin-top: -2px;
+}
+
+.kv-app-head-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.kv-app-head-extra {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kv-app-head-extra:empty,
+.kv-app-head-extra:has(> .kv-pill-row:empty) {
+  display: none;
+}
+
+.kv-app-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  overflow: hidden;
+}
+
+.kv-app-panel.is-mws-mode > .kv-app-body {
+  padding: 0;
+}
+
+/* ==========================================================================
+   Chế độ Trang Toàn Màn Hình (/bai/..., /de/...) phủ nền màu môn học
+   ========================================================================== */
+body:has(.kv-app-overlay.is-page:not([hidden])) #top,
+body:has(.kv-app-overlay.is-page:not([hidden])) .lite-header,
+body:has(.kv-app-overlay.is-page:not([hidden])) #subjectFinder,
+body:has(.kv-app-overlay.is-page:not([hidden])) #back {
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.kv-app-overlay.is-page {
+  padding: 0;
+  background-color: #04050a;
+  background-image: var(--kv-page-bg, none);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  align-items: stretch;
+  justify-content: stretch;
+}
+
+.kv-app-panel.is-page {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.kv-app-panel.is-page::before {
+  display: none;
+}
+
+.kv-app-panel.is-page > .kv-page-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding: max(14px, env(safe-area-inset-top)) clamp(14px, 3vw, 28px) 6px;
+  border-bottom: 0;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  min-height: 54px;
+}
+
+.kv-app-panel.is-page > .kv-page-bar .kv-app-head-right {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.kv-app-panel.is-page > .kv-page-bar .kv-app-head-extra {
+  max-width: 100%;
+}
+
+.kv-page-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px 0 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent, #7dd3fc) 38%, rgba(255, 255, 255, 0.18));
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4f7fb;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.14s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.2s ease;
+}
+
+.kv-page-back-btn svg {
+  width: 17px;
+  height: 17px;
+  display: block;
+}
+
+.kv-page-back-btn:hover,
+.kv-page-back-btn:focus-visible {
+  background: color-mix(in srgb, var(--accent, #7dd3fc) 20%, rgba(255, 255, 255, 0.08));
+  border-color: color-mix(in srgb, var(--accent, #7dd3fc) 76%, #fff);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--accent, #7dd3fc) 22%, transparent);
+}
+
+.kv-page-back-btn:active {
+  transform: scale(0.95);
+}
+
+.kv-page-share-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px 0 11px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent, #7dd3fc) 38%, rgba(255, 255, 255, 0.18));
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4f7fb;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: transform 0.14s var(--kv-ease-out), background 0.18s var(--kv-ease-out), border-color 0.18s var(--kv-ease-out), box-shadow 0.2s var(--kv-ease-out);
+}
+
+.kv-page-share-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.kv-app-panel.is-page > .kv-page-bar .kv-app-btn.is-ghost:not(.is-fav-on):not(.is-rated),
+.kv-app-panel.is-page .kv-reader-meta-actions .kv-app-btn.is-ghost:not(.is-fav-on):not(.is-rated),
+.kv-app-panel.is-page .kv-quiz-host .kv-app-btn.is-ghost:not(.is-fav-on):not(.is-rated) {
+  border-radius: 999px;
+  border-color: color-mix(in srgb, var(--accent, #7dd3fc) 38%, rgba(255, 255, 255, 0.18));
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4f7fb;
+  transition: transform 0.14s var(--kv-ease-out), background 0.18s var(--kv-ease-out), border-color 0.18s var(--kv-ease-out), box-shadow 0.2s var(--kv-ease-out);
+}
+
+.kv-app-panel.is-page > .kv-page-bar .kv-app-btn.is-fav-on,
+.kv-app-panel.is-page .kv-reader-meta-actions .kv-app-btn.is-fav-on,
+.kv-app-panel.is-page > .kv-page-bar .kv-star-dd-btn.is-rated {
+  border-radius: 999px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kv-page-share-btn:hover,
+  .kv-app-panel.is-page > .kv-page-bar .kv-app-btn.is-ghost:not(.is-fav-on):not(.is-rated):hover:not(:disabled),
+  .kv-app-panel.is-page .kv-reader-meta-actions .kv-app-btn.is-ghost:not(.is-fav-on):not(.is-rated):hover:not(:disabled),
+  .kv-app-panel.is-page .kv-quiz-host .kv-app-btn.is-ghost:not(.is-fav-on):not(.is-rated):hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent, #7dd3fc) 20%, rgba(255, 255, 255, 0.08));
+    border-color: color-mix(in srgb, var(--accent, #7dd3fc) 76%, #fff);
+    box-shadow: 0 0 16px color-mix(in srgb, var(--accent, #7dd3fc) 22%, transparent);
+  }
+}
+
+.kv-page-share-btn:focus-visible,
+.kv-app-panel.is-page > .kv-page-bar .kv-app-btn.is-ghost:not(.is-fav-on):not(.is-rated):focus-visible,
+.kv-app-panel.is-page .kv-reader-meta-actions .kv-app-btn.is-ghost:not(.is-fav-on):not(.is-rated):focus-visible,
+.kv-app-panel.is-page .kv-quiz-host .kv-app-btn.is-ghost:not(.is-fav-on):not(.is-rated):focus-visible {
+  background: color-mix(in srgb, var(--accent, #7dd3fc) 20%, rgba(255, 255, 255, 0.08));
+  border-color: color-mix(in srgb, var(--accent, #7dd3fc) 76%, #fff);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--accent, #7dd3fc) 22%, transparent);
+}
+
+.kv-page-share-btn:active {
+  transform: scale(0.95);
+}
+
+.kv-app-panel.is-artifact-page > .kv-page-bar .kv-page-share-btn {
+  height: 36px;
+  padding: 0 12px 0 10px;
+  font-size: 12.5px;
+}
+
+.kv-page-subject-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 750;
+  color: color-mix(in srgb, var(--accent, #7dd3fc) 55%, #fff);
+  background: color-mix(in srgb, var(--accent, #7dd3fc) 18%, rgba(255, 255, 255, 0.05));
+  border: 1px solid color-mix(in srgb, var(--accent, #7dd3fc) 44%, rgba(255, 255, 255, 0.16));
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.kv-app-panel.is-page > .kv-app-body {
+  padding: 0;
+  overflow: hidden;
+}
+
+.kv-app-panel.is-page .kv-manage-stage {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.kv-app-panel.is-page .kv-manage-scroll {
+  padding: clamp(18px, 3vw, 32px) clamp(14px, 3vw, 28px) 44px;
+}
+
+.kv-app-panel.is-page .kv-reader-host,
+.kv-app-panel.is-page .kv-quiz-host {
+  width: min(880px, 100%);
+  margin: 0 auto;
+  padding: clamp(18px, 2.8vw, 30px);
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--accent, #7dd3fc) 26%, rgba(255, 255, 255, 0.14));
+  background: var(--kv-page-surface, #111113);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.48);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.kv-app-panel.is-page .kv-quiz-topstrip {
+  width: min(880px, calc(100% - 28px));
+  margin: 14px auto 0;
+}
+
+/* Chế độ HTML Artifact toàn màn hình */
+.kv-app-overlay.is-page.is-artifact-page {
+  background: #000000;
+}
+
+.kv-app-panel.is-artifact-page > .kv-page-bar {
+  min-height: 48px;
+  padding: 6px 14px;
+  background: rgba(9, 9, 11, 0.94);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.kv-app-panel.is-artifact-page > .kv-page-bar .kv-modal-title {
+  font-size: 15px;
+}
+
+.kv-app-panel.is-artifact-page > .kv-page-bar .kv-modal-sub {
+  display: none;
+}
+
+.kv-app-panel.is-artifact-page.is-bar-hidden > .kv-page-bar {
+  display: none;
+}
+
+.kv-artifact-full-host {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #000000;
+}
+
+.kv-artifact-frame.is-fullscreen {
+  flex: 1 1 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  display: block;
+  background: #ffffff;
+}
+
+.kv-artifact-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 96;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000000;
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.kv-artifact-veil.is-out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.kv-artifact-veil .kv-app-state {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+.kv-artifact-float-bar {
+  position: fixed;
+  top: 10px;
+  left: 12px;
+  z-index: 95;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kv-artifact-float-bar .kv-app-btn {
+  background: #111113;
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #f4f4f5;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.44);
+}
+
+.kv-artifact-float-bar .kv-app-btn:hover {
+  background: #242429;
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.kv-artifact-float-bar[hidden] {
+  display: none;
+}

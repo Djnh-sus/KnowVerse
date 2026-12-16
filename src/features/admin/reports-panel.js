@@ -94,6 +94,9 @@ export function renderReportsPanel(container, { schoolId = null, classId = null,
             scope: null,
             school_id: null,
             class_id: null,
+            system_question_id: null,
+            system_set_id: null,
+            system_set_title: null,
           })),
         };
       }
@@ -144,6 +147,8 @@ export function renderReportsPanel(container, { schoolId = null, classId = null,
 
     rows.forEach((r) => {
       const reportId = r.report_id || r.id;
+      const targetQuestionId = r.question_id || r.system_question_id || null;
+      const isSystemQuestion = Boolean(r.system_question_id);
 
       const openStatusDialog = ({ title, confirmText, status, hideQuestion = false, danger = false }) => {
         openConfirmDialog({
@@ -181,7 +186,7 @@ export function renderReportsPanel(container, { schoolId = null, classId = null,
       const actions = h('div', { className: 'kv-pill-row' });
 
       if (repStatus === 'open') {
-        if (r.question_id) {
+        if (targetQuestionId) {
           actions.appendChild(
             h(
               'button',
@@ -190,7 +195,7 @@ export function renderReportsPanel(container, { schoolId = null, classId = null,
                 className: 'kv-app-btn is-danger is-sm',
                 onClick: () =>
                   openStatusDialog({
-                    title: 'Ẩn câu hỏi lỗi?',
+                    title: isSystemQuestion ? 'Ẩn câu hỏi lỗi trong Ngân hàng đề?' : 'Ẩn câu hỏi lỗi?',
                     confirmText: 'Ẩn câu hỏi & Đã xử lý',
                     status: 'resolved',
                     hideQuestion: true,
@@ -280,7 +285,7 @@ export function renderReportsPanel(container, { schoolId = null, classId = null,
             'Bỏ qua'
           )
         );
-      } else if (r.question_id && usedRpc) {
+      } else if (targetQuestionId && usedRpc) {
         actions.appendChild(
           h(
             'button',
@@ -289,11 +294,17 @@ export function renderReportsPanel(container, { schoolId = null, classId = null,
               className: 'kv-app-btn is-ghost is-sm',
               onClick: async () => {
                 const { error: uErr } = await sb.rpc('set_question_hidden', {
-                  p_question: r.question_id,
+                  p_question: targetQuestionId,
                   p_hidden: false,
                 });
                 if (uErr) showToast(translateError(uErr));
-                else showToast('Đã hiện lại câu hỏi trong ngân hàng đề.');
+                else {
+                  showToast(
+                    isSystemQuestion
+                      ? 'Đã hiện lại câu hỏi trong Ngân hàng đề hệ thống.'
+                      : 'Đã hiện lại câu hỏi trong ngân hàng đề.'
+                  );
+                }
               },
             },
             'Hiện lại câu hỏi'
@@ -301,14 +312,16 @@ export function renderReportsPanel(container, { schoolId = null, classId = null,
         );
       }
 
+      const targetTypeLabel = isSystemQuestion ? 'Ngân hàng đề' : r.question_id ? 'Câu hỏi' : 'Bài viết';
       const chips = [
-        h('span', { className: 'kv-chip' }, r.question_id ? 'Câu hỏi' : 'Bài viết'),
+        h('span', { className: 'kv-chip' }, targetTypeLabel),
         r.subject_name ? h('span', { className: 'kv-chip' }, r.subject_name) : null,
-        r.kind ? h('span', { className: 'kv-chip' }, KIND_VI[r.kind] || r.kind) : null,
-        r.scope ? h('span', { className: 'kv-chip' }, SCOPE_VI[r.scope] || r.scope) : null,
+        !isSystemQuestion && r.kind ? h('span', { className: 'kv-chip' }, KIND_VI[r.kind] || r.kind) : null,
+        !isSystemQuestion && r.scope ? h('span', { className: 'kv-chip' }, SCOPE_VI[r.scope] || r.scope) : null,
       ];
 
       const metaParts = [];
+      if (r.system_set_title) metaParts.push(`Bộ đề: ${r.system_set_title}`);
       if (r.contribution_title) metaParts.push(r.contribution_title);
       if (r.lesson_title) metaParts.push(r.lesson_title);
       if (r.reporter_name || r.reporter_id === null) metaParts.push(`Người báo: ${r.reporter_name || 'Ẩn danh'}`);

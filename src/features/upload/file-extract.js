@@ -6,6 +6,7 @@ import {
   extractDocumentFromDocxWithMeta,
 } from './docx-clues.js';
 import { isAnswerKeyHeadingLine } from './answer-key-parser.js';
+import { buildGfmTableLines } from './shared/quiz-tokens.js';
 
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
 export const MAX_TOTAL_CHARS = 60000;
@@ -239,26 +240,13 @@ function emitHtmlTable(tableEl, blockEntries, { preserveAnswerClues, afterAnswer
     return;
   }
 
-  const colCount = Math.min(20, maxCols);
-  const pad = (r) => {
-    const out = r.slice(0, colCount);
-    while (out.length < colCount) out.push('');
-    return out;
-  };
-
-  if (afterAnswerKeyHeading) {
-    for (const r of expandedRows) {
-      blockEntries.push({ line: `| ${pad(r).join(' | ')} |`, clue: null });
-    }
-    return;
-  }
-
-  // Bảng dữ liệu thật -> GFM pipe table hợp lệ
-  const header = pad(expandedRows[0]);
-  blockEntries.push({ line: `| ${header.join(' | ')} |`, clue: null });
-  blockEntries.push({ line: `| ${header.map(() => '---').join(' | ')} |`, clue: null });
-  for (let i = 1; i < expandedRows.length; i += 1) {
-    blockEntries.push({ line: `| ${pad(expandedRows[i]).join(' | ')} |`, clue: null });
+  // Bảng đáp án -> pipe giữ cấu trúc; bảng dữ liệu thật -> GFM pipe table hợp lệ
+  const tableLines = buildGfmTableLines(expandedRows, {
+    maxCols: 20,
+    plainPipeRows: afterAnswerKeyHeading,
+  });
+  for (const line of tableLines) {
+    blockEntries.push({ line, clue: null });
   }
 }
 

@@ -118,7 +118,14 @@
 
     rest._lastPanelRx = null;
     rest._lastPanelRy = null;
-    rest._lastBorderRadius = null;
+
+    if (rest.morphBorder && !rest.morphBorder.hidden) {
+      const startRadius = Number.isFinite(compact.radius) ? compact.radius : 22;
+      rest.morphBorder.style.transformOrigin = '0 0';
+      rest.morphBorder.style.width = `${Math.max(1, compact.width).toFixed(2)}px`;
+      rest.morphBorder.style.height = `${Math.max(1, compact.height).toFixed(2)}px`;
+      rest.morphBorder.style.borderRadius = `${startRadius.toFixed(1)}px`;
+    }
 
     if (rest.h2 && !compact.titleMultiLine) rest.h2.style.opacity = '1';
     if (rest.desc && !compact.descMultiLine) rest.desc.style.opacity = '1';
@@ -166,26 +173,18 @@
     if (
       isEndpoint ||
       rest._lastPanelRx === null ||
-      Math.abs(panelRx - rest._lastPanelRx) > 0.5 ||
-      Math.abs(panelRy - rest._lastPanelRy) > 0.5
+      Math.abs(panelRx - rest._lastPanelRx) > 2.5 ||
+      Math.abs(panelRy - rest._lastPanelRy) > 2.5
     ) {
-      panel.style.borderRadius = `${panelRx.toFixed(2)}px / ${panelRy.toFixed(2)}px`;
+      panel.style.borderRadius = `${panelRx.toFixed(1)}px / ${panelRy.toFixed(1)}px`;
       rest._lastPanelRx = panelRx;
       rest._lastPanelRy = panelRy;
     }
 
     if (morphBorder && !morphBorder.hidden) {
-      morphBorder.style.transform = `translate3d(${curLeft.toFixed(2)}px, ${curTop.toFixed(2)}px, 0)`;
-      morphBorder.style.width = `${curW.toFixed(2)}px`;
-      morphBorder.style.height = `${curH.toFixed(2)}px`;
-      if (
-        isEndpoint ||
-        rest._lastBorderRadius === null ||
-        Math.abs(curRadius - rest._lastBorderRadius) > 0.5
-      ) {
-        morphBorder.style.borderRadius = `${curRadius.toFixed(2)}px`;
-        rest._lastBorderRadius = curRadius;
-      }
+      const bx = curW / Math.max(1, compact.width);
+      const by = curH / Math.max(1, compact.height);
+      morphBorder.style.transform = `translate3d(${curLeft.toFixed(2)}px, ${curTop.toFixed(2)}px, 0) scale(${bx.toFixed(5)}, ${by.toFixed(5)})`;
     }
 
     if (h2) {
@@ -264,7 +263,6 @@
       if (panel._morphRest) {
         panel._morphRest._lastPanelRx = null;
         panel._morphRest._lastPanelRy = null;
-        panel._morphRest._lastBorderRadius = null;
       }
       if (gsap) {
         gsap.set(panel, { clearProps: 'left,top,width,height,padding,borderRadius,transform,transformOrigin,opacity' });
@@ -283,15 +281,17 @@
     if (morphBorder) {
       morphBorder.hidden = true;
       if (gsap) {
-        gsap.set(morphBorder, { clearProps: 'transform,opacity,width,height,borderRadius' });
+        gsap.set(morphBorder, { clearProps: 'transform,transformOrigin,opacity,width,height,borderRadius' });
       } else {
         morphBorder.style.opacity = '';
         morphBorder.style.transform = '';
+        morphBorder.style.transformOrigin = '';
         morphBorder.style.width = '';
         morphBorder.style.height = '';
         morphBorder.style.borderRadius = '';
       }
     }
+    qs('#liteSubjectStage')?.classList.remove('is-detail-morphing');
     const backdrop = overlayEl ? qs('.lite-detail-backdrop', overlayEl) : null;
     if (backdrop) {
       backdrop.style.opacity = '1';
@@ -316,6 +316,7 @@
     const gsap = global.gsap;
     const subjectWrap = qs('#liteSubjectStage');
     if (!subjectWrap) return;
+    subjectWrap.classList.remove('is-detail-morphing');
     const hero = qs('.lite-subject-hero', subjectWrap);
     const cards = qsa('.lite-section-card', subjectWrap);
     const all = [subjectWrap, hero, ...cards].filter(Boolean);
@@ -394,6 +395,7 @@
     if (anchorCard) anchorCard.style.visibility = 'hidden';
 
     panel.classList.add('is-morphing');
+    qs('#liteSubjectStage')?.classList.add('is-detail-morphing');
     if (useMorphBorder) {
       morphBorder.hidden = false;
       morphBorder.style.opacity = '1';
@@ -438,8 +440,8 @@
       tl.fromTo(
         morphBorder,
         { opacity: 1 },
-        { opacity: 0, duration: 0.16, ease: 'power2.out' },
-        0.24
+        { opacity: 0, duration: 0.14, ease: 'power2.out' },
+        0
       );
     }
 
@@ -500,6 +502,7 @@
     gsap.killTweensOf(killList);
 
     panel.classList.add('is-morphing');
+    qs('#liteSubjectStage')?.classList.add('is-detail-morphing');
     if (useMorphBorder) {
       morphBorder.hidden = false;
       morphBorder.style.opacity = '0';
@@ -541,12 +544,12 @@
     }
 
     if (useMorphBorder) {
-      // Hiện viền lên 100% trong 1/4 đầu nhịp thu (90ms / 360ms) để đáp khớp lên thẻ không giật viền
+      // Hiện viền lên 100% ở chặng cuối khi thẻ thu sát kích thước gốc để viền 1.5px sắc nét và chạy thuần GPU
       tl.fromTo(
         morphBorder,
         { opacity: 0 },
-        { opacity: 1, duration: 0.09, ease: 'power2.out' },
-        0
+        { opacity: 1, duration: 0.14, ease: 'power2.out' },
+        0.22
       );
     }
 

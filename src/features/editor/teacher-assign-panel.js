@@ -182,28 +182,12 @@ export function mountTeacherAssignPanel({
   ctx,
   state,
   cleanups,
-  onModeChanged,
   onSectionChanged,
   onAttachModeChanged,
   onOpenQuestionBank,
 }) {
   const isEditPost = Boolean(state.editClassPost?.id);
   const root = h('div', { className: 'kv-up-teacher-box' });
-
-  const modeSeg = buildSegmentedControl({
-    items: [
-      { value: 'normal', label: 'Đăng bài thường', disabled: isEditPost },
-      { value: 'assign', label: 'Giao cho lớp' },
-    ],
-    value: state.isClassAssignment ? 'assign' : 'normal',
-    fullWidth: true,
-    ariaLabel: 'Chế độ đăng giáo viên',
-    onChange: (val) => {
-      state.isClassAssignment = val === 'assign';
-      syncPanelVisibility();
-      onModeChanged?.(state.isClassAssignment);
-    },
-  });
 
   const secSeg = buildSegmentedControl({
     items: TEACHER_SECTION_CHOICES.map((s) => ({ value: s.value, label: s.label })),
@@ -521,7 +505,6 @@ export function mountTeacherAssignPanel({
         : state.attachMode !== 'notice');
     attemptsRow.hidden = !showAttempts;
     sourceRow.hidden = isEditPost;
-    modeSeg.setValue(state.isClassAssignment ? 'assign' : 'normal');
     secSeg.setValue(state.assignSection);
     sourceSeg.setValue(state.attachMode);
     if (state.isClassAssignment) {

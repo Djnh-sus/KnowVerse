@@ -1,0 +1,220 @@
+/* src/ui/styles/features/manage-cards-tables.css
+ * Bảng quản trị & thống kê (.kv-table*), biểu đồ phân bố điểm (.kv-dist*),
+ * phân tích phương án nhiễu (.kv-distractor*), mức độ nắm bài (.kv-mastery*, .kv-qa*)
+ * và hộp thoại nhập học sinh hàng loạt (.kv-bulk-import*).
+ */
+
+.kv-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+}
+
+.kv-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.kv-table th,
+.kv-table td {
+  padding: 9px 11px;
+  text-align: left;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  vertical-align: middle;
+}
+
+.kv-table th {
+  font-size: 12px;
+  font-weight: 680;
+  color: var(--muted, #9aa3b2);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.kv-table tr.is-highlight td {
+  background: rgba(251, 191, 36, 0.08);
+}
+
+/* Biểu đồ phân bố điểm, mức độ nắm bài & phân tích phương án nhiễu */
+.kv-dist-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kv-dist-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) minmax(78px, auto);
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.kv-dist-label {
+  color: var(--muted, #9aa3b2);
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-dist-track,
+.kv-qa-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.kv-qa-bar-track.is-zero {
+  background: rgba(252, 165, 165, 0.22);
+}
+
+.kv-dist-fill,
+.kv-qa-bar-ok {
+  height: 100%;
+  border-radius: 999px;
+  background: rgba(134, 239, 172, 0.85);
+  transition: width 220ms var(--kv-ease-out);
+}
+
+.kv-dist-fill.is-good {
+  background: rgba(134, 239, 172, 0.88);
+}
+
+.kv-dist-fill.is-mid-high {
+  background: rgba(147, 197, 253, 0.88);
+}
+
+.kv-dist-fill.is-mid {
+  background: rgba(253, 224, 71, 0.85);
+}
+
+.kv-dist-fill.is-low {
+  background: rgba(252, 165, 165, 0.88);
+}
+
+.kv-dist-val {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--text, #eef1f6);
+  font-weight: 600;
+}
+
+.kv-distractor-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(253, 224, 71, 0.24);
+  background: rgba(253, 224, 71, 0.06);
+}
+
+.kv-distractor-lbl {
+  font-size: 12px;
+  font-weight: 680;
+  color: #fde68a;
+  overflow-wrap: anywhere;
+}
+
+.kv-distractor-val {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text, #eef1f6);
+  overflow-wrap: anywhere;
+}
+
+.kv-mastery-card,
+.kv-qa-card {
+  gap: 10px;
+}
+
+.kv-mastery-main {
+  min-width: 0;
+  flex: 1 1 200px;
+  overflow-wrap: anywhere;
+}
+
+.kv-mastery-card .kv-pill-row,
+.kv-qa-card .kv-pill-row {
+  align-items: center;
+  gap: 6px;
+}
+
+.kv-mastery-card .kv-review-pill,
+.kv-mastery-card .kv-chip,
+.kv-qa-card .kv-review-pill,
+.kv-qa-card .kv-chip {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-qa-card .kv-app-desc {
+  overflow-wrap: anywhere;
+}
+
+/* Hộp thoại nhập danh sách học sinh hàng loạt (.kv-bulk-import*, Pha 4) */
+.kv-bulk-import {
+  gap: 12px;
+}
+
+.kv-bulk-import-textarea {
+  min-height: 116px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.kv-bulk-import-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-bulk-import-preview {
+  max-height: 320px;
+  overflow-y: auto;
+  background: rgba(255, 255, 255, 0.02);
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-bulk-import-preview .kv-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #18181b;
+}
+
+.kv-bulk-import-actions {
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+@media (max-width: 900px) {
+  .kv-mastery-card .kv-q-head.is-multi-action > .kv-pill-row:last-child,
+  .kv-qa-card .kv-q-head.is-multi-action > .kv-pill-row:last-child {
+    justify-content: flex-start;
+  }
+  .kv-mastery-card .kv-q-head.is-multi-action > .kv-pill-row:last-child > .kv-app-btn {
+    flex: 0 0 auto;
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 600px) {
+  .kv-bulk-import-actions > .kv-app-btn {
+    flex: 1 1 auto;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 480px) {
+  .kv-dist-row {
+    grid-template-columns: 72px minmax(0, 1fr) minmax(68px, auto);
+    gap: 8px;
+    font-size: 12px;
+  }
+}

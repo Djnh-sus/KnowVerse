@@ -16,6 +16,7 @@
   let detailLenis = null;
   let introPrepared = false;
   let fluidBound = false;
+  let lenisTickerBound = false;
 
   if (gsap && CustomEase) {
     gsap.registerPlugin(CustomEase);
@@ -30,14 +31,33 @@
     }
   }
 
+  function tickActiveLenis(time) {
+    const ms = time * 1000;
+    for (const inst of activeLenis) {
+      inst.raf(ms);
+    }
+  }
+
+  function addActiveLenis(inst) {
+    if (!gsap || !inst) return;
+    activeLenis.add(inst);
+    if (!lenisTickerBound) {
+      gsap.ticker.add(tickActiveLenis);
+      lenisTickerBound = true;
+    }
+  }
+
+  function removeActiveLenis(inst) {
+    if (!inst) return;
+    activeLenis.delete(inst);
+    if (gsap && lenisTickerBound && activeLenis.size === 0) {
+      gsap.ticker.remove(tickActiveLenis);
+      lenisTickerBound = false;
+    }
+  }
+
   if (gsap) {
-    gsap.ticker.lagSmoothing(0);
-    gsap.ticker.add((time) => {
-      const ms = time * 1000;
-      for (const inst of activeLenis) {
-        inst.raf(ms);
-      }
-    });
+    gsap.ticker.lagSmoothing(500, 33);
   }
 
   function isReduced() {
@@ -55,7 +75,7 @@
   // ---------- Lenis trang chính & khung danh sách Modal ----------
   function destroyPageLenis() {
     if (!pageLenis) return;
-    activeLenis.delete(pageLenis);
+    removeActiveLenis(pageLenis);
     pageLenis.destroy();
     pageLenis = null;
   }
@@ -72,7 +92,7 @@
         touchMultiplier: 1.05,
         autoRaf: !gsap,
       });
-      if (gsap) activeLenis.add(pageLenis);
+      if (gsap && !isPageScrollLocked()) addActiveLenis(pageLenis);
     } catch (_) {
       pageLenis = null;
     }
@@ -89,19 +109,25 @@
       return;
     }
     if (!pageLenis) initPageLenis();
-    if (pageLenis && isPageScrollLocked()) {
-      pageLenis.stop();
+    if (!pageLenis) return;
+    if (isPageScrollLocked()) {
+      stopPageLenis();
+    } else if (!global.LiteStageMorph?.isMorphing?.()) {
+      startPageLenis();
     }
   }
 
   function stopPageLenis() {
-    if (pageLenis && typeof pageLenis.stop === 'function') {
+    if (!pageLenis) return;
+    removeActiveLenis(pageLenis);
+    if (typeof pageLenis.stop === 'function') {
       pageLenis.stop();
     }
   }
 
   function startPageLenis() {
     if (!pageLenis || isPageScrollLocked()) return;
+    if (gsap) addActiveLenis(pageLenis);
     if (typeof pageLenis.dimensions?.resize === 'function') pageLenis.dimensions.resize();
     else if (pageLenis.isScrolling !== 'smooth' && typeof pageLenis.resize === 'function') pageLenis.resize();
     if (pageLenis.isStopped) {
@@ -135,7 +161,7 @@
 
   function destroyDetailLenis() {
     if (!detailLenis) return;
-    activeLenis.delete(detailLenis);
+    removeActiveLenis(detailLenis);
     detailLenis.destroy();
     detailLenis = null;
   }
@@ -153,7 +179,7 @@
         touchMultiplier: 1.08,
         autoRaf: !gsap,
       });
-      if (gsap) activeLenis.add(detailLenis);
+      if (gsap) addActiveLenis(detailLenis);
       return detailLenis;
     } catch (_) {
       detailLenis = null;
@@ -560,6 +586,49 @@
     }
   }
 
+  function prepareShellReturn(homeStage, subjectWrap, subjectOpen) {
+    if (!gsap || isReduced()) {
+      clearShellReturn(homeStage, subjectWrap);
+      return;
+    }
+    if (subjectOpen && subjectWrap && !subjectWrap.hidden) {
+      const hero = subjectWrap.querySelector('.lite-subject-hero');
+      const secCards = Array.from(subjectWrap.querySelectorAll('.lite-section-card'));
+      const targets = [hero, ...secCards].filter(Boolean);
+      if (!targets.length) return;
+      gsap.killTweensOf(targets);
+      gsap.set(targets, { y: 14, scale: 0.96, autoAlpha: 0 });
+      return;
+    }
+    prepareHomeIntro(homeStage, false);
+  }
+
+  function playShellReturn(homeStage, subjectWrap, subjectOpen) {
+    if (!gsap || isReduced()) {
+      clearShellReturn(homeStage, subjectWrap);
+      return;
+    }
+    if (subjectOpen && subjectWrap && !subjectWrap.hidden) {
+      animateScopeReveal(homeStage, subjectWrap, true);
+      return;
+    }
+    playHomeIntroBounce(homeStage, false);
+  }
+
+  function clearShellReturn(homeStage, subjectWrap) {
+    introPrepared = false;
+    clearHomeIntroTargets(homeStage);
+    if (gsap && subjectWrap) {
+      const hero = subjectWrap.querySelector('.lite-subject-hero');
+      const secCards = Array.from(subjectWrap.querySelectorAll('.lite-section-card'));
+      const targets = [hero, ...secCards].filter(Boolean);
+      if (targets.length) {
+        gsap.killTweensOf(targets);
+        gsap.set(targets, { clearProps: 'transform,opacity,visibility' });
+      }
+    }
+  }
+
   function destroyAll() {
     destroyDetailLenis();
     destroyPageLenis();
@@ -586,6 +655,9 @@
     bindRowHover,
     prepareHomeIntro,
     playHomeIntroBounce,
+    prepareShellReturn,
+    playShellReturn,
+    clearShellReturn,
     animateCardsEnter,
     animateScopeReveal,
     isIntroPrepared: () => introPrepared,

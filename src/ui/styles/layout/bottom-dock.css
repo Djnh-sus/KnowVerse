@@ -1,0 +1,386 @@
+/* src/ui/styles/layout/bottom-dock.css
+ * Thanh công cụ bóng nổi (#kvBottomDock), khung trang toàn màn nền sao (#kvShellPage)
+ * và header trang con + nút Quay về đồng bộ.
+ */
+
+/* Nâng #top lên trên vỏ trang toàn màn (62) nhưng vẫn dưới overlay modal/page (74) */
+#top {
+  z-index: 68;
+}
+
+/* ---------- 1. Thanh công cụ bóng nổi (Floating Pill Dock) ---------- */
+.kv-bottom-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: var(--kv-dock-gap);
+  z-index: 66;
+  display: flex;
+  justify-content: center;
+  padding: 0 12px;
+  pointer-events: none;
+}
+
+.kv-bottom-dock[hidden] {
+  display: none !important;
+}
+
+.kv-bottom-dock.is-dock-hidden .kv-dock-pill,
+body:has(#kvShellPage:not([hidden])[data-hide-dock="1"]) #kvBottomDock .kv-dock-pill,
+body:has(.kv-app-overlay.is-page:not([hidden])) #kvBottomDock .kv-dock-pill {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: translate3d(0, 22px, 0) !important;
+}
+
+.kv-dock-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(17, 17, 19, 0.86);
+  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(22px) saturate(165%);
+  box-shadow:
+    0 20px 46px rgba(0, 0, 0, 0.62),
+    0 6px 18px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  transition: opacity 0.22s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: auto;
+}
+
+.kv-dock-thumb {
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  transform-origin: 0 50%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  will-change: transform;
+}
+
+.kv-dock-item {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 74px;
+  height: 52px;
+  padding: 4px 15px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(208, 218, 232, 0.62);
+  font: inherit;
+  cursor: pointer;
+  transition: color 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.kv-dock-item:hover,
+.kv-dock-item:focus-visible {
+  color: rgba(248, 250, 252, 0.9);
+}
+
+.kv-dock-item:active {
+  transform: scale(0.95);
+}
+
+.kv-dock-item .kv-dock-icon-wrap svg,
+.kv-dock-item .kv-dock-label {
+  transition: filter 0.18s ease, text-shadow 0.18s ease;
+}
+
+.kv-dock-item.is-lit {
+  color: #ffffff;
+  transform: scale(1.06);
+}
+
+.kv-dock-item.is-lit .kv-dock-icon-wrap svg {
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.72));
+}
+
+.kv-dock-item.is-lit .kv-dock-label {
+  text-shadow: 0 0 8px rgba(255, 255, 255, 0.55);
+}
+
+.kv-dock-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+}
+
+.kv-dock-icon-wrap svg {
+  width: 20px;
+  height: 20px;
+  display: block;
+}
+
+.kv-dock-label {
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.1;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+}
+
+.kv-dock-badge {
+  position: absolute;
+  z-index: 2;
+  top: -5px;
+  right: -10px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.9);
+  color: #090d16;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 17px;
+  text-align: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48);
+}
+
+.kv-dock-badge.is-alert {
+  background: #ef4444;
+  color: #ffffff;
+}
+
+/* Chừa khoảng trống cho HUD 3D và trang Lite khi thanh công cụ bóng nổi đang hiện */
+body.kv-has-dock:not(.lite) .back-btn {
+  bottom: calc(var(--kv-dock-clearance) + 8px);
+}
+
+body.lite:not(.is-locked):not(.locked) .lite-home-stage {
+  padding-bottom: calc(var(--kv-dock-clearance) + 18px);
+}
+
+/* ---------- 2. Khung trang toàn màn đồng bộ nền sao Trang chủ (#kvShellPage) ---------- */
+.kv-shell-page {
+  position: fixed;
+  inset: 0;
+  z-index: 62;
+  background-color: var(--kv-shell-bg);
+  color: var(--text, #f4f4f5);
+  overflow: hidden;
+}
+
+.kv-shell-starfield {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-color: transparent;
+  background-image: var(--kv-starfield-img);
+  background-size: 760px 580px;
+  background-position: 50% 0;
+  opacity: 0.94;
+}
+
+.kv-shell-stage-host {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.kv-shell-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+}
+
+.kv-shell-layer.is-subview {
+  background: transparent;
+}
+
+.kv-shell-layer.is-obscured {
+  visibility: hidden !important;
+  pointer-events: none !important;
+  opacity: 0 !important;
+}
+
+.kv-shell-loader-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.kv-shell-loader-stage[hidden] {
+  display: none;
+}
+
+.kv-shell-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+  padding: calc(var(--safe-top, 14px) + 22px) clamp(14px, 3vw, 24px) calc(var(--kv-dock-clearance) + 24px);
+}
+
+.kv-shell-scroll.is-loading-hidden {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+.kv-shell-scroll.is-subview {
+  padding-top: calc(var(--safe-top, 14px) + 14px);
+  padding-bottom: max(36px, env(safe-area-inset-bottom));
+}
+
+.kv-shell-container {
+  width: min(var(--kv-shell-max-w), 100%);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.kv-shell-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ---------- 3. Header trang con & nút Quay về vuông bo góc đồng bộ màn Quản lý ---------- */
+.kv-shell-subhead {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 0 4px;
+}
+
+.kv-shell-subhead.is-title-only {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.kv-shell-subhead.is-title-only .kv-shell-subhead-left,
+.kv-shell-subhead.is-title-only .kv-shell-subhead-right {
+  display: none;
+}
+
+.kv-shell-subhead-left {
+  justify-self: start;
+  min-width: 1px;
+}
+
+.kv-shell-subhead-right {
+  justify-self: end;
+  min-width: 1px;
+}
+
+.kv-shell-back-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 44px;
+  min-width: 122px;
+  padding: 0 22px 0 15px;
+  border-radius: 15px;
+  border: 1px solid var(--kv-glass-border);
+  background: var(--kv-glass-surface);
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #f5f7fb;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 660;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 100ms ease-out, box-shadow 0.18s ease, background 0.16s ease, border-color 0.16s ease;
+}
+
+.kv-shell-back-pill:hover,
+.kv-shell-back-pill:focus-visible {
+  background: var(--kv-glass-surface-hover);
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #ffffff;
+}
+
+.kv-shell-back-pill:active {
+  transform: scale(0.96);
+}
+
+.kv-shell-back-icon,
+.kv-shell-back-close {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.kv-shell-back-close {
+  display: none;
+}
+
+.kv-shell-back-icon svg,
+.kv-shell-back-close svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.kv-shell-subtitle {
+  margin: 0;
+  font-size: clamp(22px, 2.8vw, 30px);
+  font-weight: 800;
+  letter-spacing: -0.028em;
+  line-height: 1.18;
+  text-align: center;
+  color: #f8fafc;
+}
+
+.kv-shell-page-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 52px 6px;
+}
+
+.kv-shell-page-title {
+  margin: 0;
+  font-size: clamp(28px, 3.6vw, 38px);
+  font-weight: 820;
+  letter-spacing: -0.03em;
+  line-height: 1.14;
+  text-align: center;
+  color: #ffffff;
+}

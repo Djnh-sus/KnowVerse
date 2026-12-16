@@ -8,16 +8,26 @@ import {
   generateSubjectVisuals,
   getMaxSubjectsPerGrade,
   getSubjectFullName,
-  renderSubjectHead,
-  suggestShortName,
 } from './subject-style-picker.js';
 import { renderSubjectDetailBadge } from './subject-ui-parts.js';
-import { createGradeCheckPills, createSlidingTabs, iconArrowLeft } from '../../ui/select.js';
+import {
+  countSubjectsByGrade,
+  formatGradeCapacityHint,
+  createSubjectNameSlugFields,
+  validateSubjectCreateInput,
+  buildSubjectGroupCard,
+  buildSubjectMetaEditorCard,
+  buildSubjectStyleEditorCard,
+  buildSubjectVisibilityDangerCard,
+  createSubjectDetailNavController,
+  buildGradeScopeSlidingTabs,
+} from '../shared/subject-crud-parts.js';
+import { createAsyncTabController } from '../../ui/async-tab-controller.js';
+import { createGradeCheckPills, iconArrowLeft } from '../../ui/select.js';
 import { createUserPicker } from '../../ui/user-picker.js';
 import { animateSubviewSwap } from '../../ui/list-rows.js';
-import { h, clearEl, slugifyVi, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
+import { h, clearEl, slugifyVi, renderStateBox } from '../../ui/dom.js';
 import { openConfirmDialog } from '../../ui/modal.js';
-import { pushNavLayer, removeNavLayer, NAV_PRIORITIES } from '../../app/nav-stack.js';
 import { showToast } from '../../ui/toast.js';
 
 export function groupSubjectsBySlug(rows) {
@@ -40,48 +50,13 @@ export function groupSubjectsBySlug(rows) {
   return Array.from(map.values());
 }
 
-function countByGrade(rows) {
-  const counts = { 10: 0, 11: 0, 12: 0 };
-  for (const r of rows || []) {
-    const gr = Number(r.grade_id);
-    if (gr in counts) counts[gr] += 1;
-  }
-  return counts;
-}
-
 function buildCreateSystemSubjectDrawer(sb, getCachedSubs, onCreated) {
   const maxPerGrade = getMaxSubjectsPerGrade();
-  const fullNameInput = h('input', {
-    type: 'text',
-    className: 'kv-app-input',
-    maxLength: 80,
-    placeholder: 'Tên đầy đủ (VD: Tiếng Anh, Ngữ văn)',
-  });
-  const shortNameInput = h('input', {
-    type: 'text',
-    className: 'kv-app-input',
-    maxLength: 16,
-    placeholder: 'Tên tắt 3D (VD: Anh, ≤ 6 ký tự)',
-    style: { maxWidth: '210px' },
-  });
-  const slugInput = h('input', {
-    type: 'text',
-    className: 'kv-app-input',
-    maxLength: 40,
-    placeholder: 'Mã slug (tự sinh)',
-    style: { maxWidth: '175px' },
-  });
-  let shortTouched = false;
-  let slugTouched = false;
-  fullNameInput.addEventListener('input', () => {
-    if (!shortTouched) shortNameInput.value = suggestShortName(fullNameInput.value);
-    if (!slugTouched) slugInput.value = slugifyVi(fullNameInput.value);
-  });
-  shortNameInput.addEventListener('input', () => {
-    shortTouched = Boolean(shortNameInput.value.trim());
-  });
-  slugInput.addEventListener('input', () => {
-    slugTouched = Boolean(slugInput.value.trim());
+  const nameFields = createSubjectNameSlugFields({
+    fullNamePlaceholder: 'Tên đầy đủ (VD: Tiếng Anh, Ngữ văn)',
+    shortNamePlaceholder: 'Tên viết tắt (VD: Anh, tối đa 6 ký tự)',
+    slugPlaceholder: 'Mã slug (tự sinh)',
+    showSlug: true,
   });
 
   const gradePills = createGradeCheckPills({ grades: [10, 11, 12], initial: [10, 11, 12] });
@@ -89,8 +64,7 @@ function buildCreateSystemSubjectDrawer(sb, getCachedSubs, onCreated) {
   const capMeta = h('p', { className: 'kv-app-meta', style: { margin: 0 } }, '');
 
   const syncCapacityHint = () => {
-    const c = countByGrade(getCachedSubs());
-    capMeta.textContent = `Số môn hiện có (tối đa ${maxPerGrade} môn/khối): Khối 10 (${c[10]}/${maxPerGrade}) · Khối 11 (${c[11]}/${maxPerGrade}) · Khối 12 (${c[12]}/${maxPerGrade})`;
+    capMeta.textContent = formatGradeCapacityHint(countSubjectsByGrade(getCachedSubs()), maxPerGrade);
   };
   syncCapacityHint();
 
@@ -105,7 +79,7 @@ function buildCreateSystemSubjectDrawer(sb, getCachedSubs, onCreated) {
         toggleAddBtn.textContent = createDrawer.hidden ? '+ Thêm môn mới' : 'Đóng khung thêm';
         if (!createDrawer.hidden) {
           syncCapacityHint();
-          requestAnimationFrame(() => fullNameInput.focus());
+          requestAnimationFrame(() => nameFields.fullNameInput.focus());
         }
       },
     },
@@ -118,31 +92,18 @@ function buildCreateSystemSubjectDrawer(sb, getCachedSubs, onCreated) {
       type: 'button',
       className: 'kv-app-btn is-primary is-sm',
       onClick: async () => {
-        const fullName = fullNameInput.value.trim();
-        const shortName = (shortNameInput.value.trim() || suggestShortName(fullName) || fullName).trim();
-        const slug = (slugInput.value.trim() || slugifyVi(fullName || shortName)).toLowerCase();
+        const { fullName, shortName, slug } = nameFields.getValues();
         const grades = gradePills.getSelected();
-        if (!fullName || !shortName || !slug || !grades.length) {
-          showToast('Cần nhập tên đầy đủ, tên tắt 3D, mã slug và chọn ít nhất 1 khối.');
-          return;
-        }
-        const existing = getCachedSubs();
-        const counts = countByGrade(existing);
-        const fullGrades = grades.filter((gr) => (counts[gr] || 0) >= maxPerGrade);
-        if (fullGrades.length) {
-          showToast(`Khối ${fullGrades.join(', ')} đã đạt tối đa ${maxPerGrade} môn (4 vòng quỹ đạo 3D). Không thể thêm mới.`);
-          return;
-        }
-        const normShort = shortName.toLowerCase();
-        const normFull = fullName.toLowerCase();
-        const conflict = existing.find((s) => {
-          if (!grades.includes(Number(s.grade_id))) return false;
-          const sShort = String(s.name || '').trim().toLowerCase();
-          const sFull = getSubjectFullName(s).toLowerCase();
-          return sShort === normShort || sFull === normFull || sShort === normFull || sFull === normShort;
+        const check = validateSubjectCreateInput({
+          fullName,
+          shortName,
+          slug,
+          grades,
+          existingRows: getCachedSubs(),
+          maxPerGrade,
         });
-        if (conflict) {
-          showToast(`Tên môn "${fullName}" hoặc tên tắt "${shortName}" đã tồn tại ở Khối ${conflict.grade_id}.`);
+        if (!check.ok) {
+          showToast(check.message);
           return;
         }
 
@@ -162,11 +123,7 @@ function buildCreateSystemSubjectDrawer(sb, getCachedSubs, onCreated) {
             p_visuals: visuals,
           });
           if (res.error) throw res.error;
-          fullNameInput.value = '';
-          shortNameInput.value = '';
-          slugInput.value = '';
-          shortTouched = false;
-          slugTouched = false;
+          nameFields.reset();
           gradePills.reset();
           styleFields.reset();
           createDrawer.hidden = true;
@@ -188,7 +145,7 @@ function buildCreateSystemSubjectDrawer(sb, getCachedSubs, onCreated) {
 
   createDrawer.append(
     h('span', { className: 'kv-app-card-title' }, 'Thêm môn học hệ thống'),
-    h('div', { className: 'kv-inline-form' }, fullNameInput, shortNameInput, slugInput),
+    nameFields.element,
     h('div', { className: 'kv-inline-form', style: { justifyContent: 'space-between' } }, gradePills.element),
     capMeta,
     styleFields.element,
@@ -203,158 +160,29 @@ function buildCreateSystemSubjectDrawer(sb, getCachedSubs, onCreated) {
   return { createDrawer, toggleAddBtn, syncCapacityHint, destroy: () => styleFields.destroy() };
 }
 
-function renderSystemSubjectAllGradesScope(subStage, {
-  sb,
-  group,
-  cachedMgrsBySub,
-  localCleanups,
-  onClearActiveSubject,
-  reloadAndRender,
-}) {
-  const sample = group.rows[0];
+function renderSystemSubjectAllGradesScope(
+  subStage,
+  { sb, group, cachedMgrsBySub, localCleanups, onClearActiveSubject, reloadAndRender }
+) {
   const isCoreSubject = ['toan', 'ly', 'hoa', 'sinh', 'tin'].includes(group.slug);
-  const fullNameInp = h('input', {
-    type: 'text',
-    className: 'kv-app-input',
-    maxLength: 80,
-    placeholder: 'Tên đầy đủ (VD: Tin học)',
-    value: group.fullName,
-  });
-  const shortNameInp = h('input', {
-    type: 'text',
-    className: 'kv-app-input',
-    maxLength: 16,
-    placeholder: 'Tên tắt 3D (VD: Tin)',
-    value: group.name,
-    style: { maxWidth: '190px' },
+
+  const metaCard = buildSubjectMetaEditorCard({
+    sb,
+    group,
+    title: 'Tên hiển thị (cả 3 khối)',
+    desc: 'Tên đầy đủ dùng cho danh sách và thẻ môn; tên viết tắt dùng khi hiển thị gọn.',
+    showRegenVisuals: !isCoreSubject,
+    onSaved: () => reloadAndRender(0),
   });
 
-  const saveNamesBtn = h(
-    'button',
-    {
-      type: 'button',
-      className: 'kv-app-btn is-primary is-sm',
-      onClick: async () => {
-        const nextFull = fullNameInp.value.trim();
-        const nextShort = shortNameInp.value.trim();
-        if (!nextFull || !nextShort) {
-          showToast('Cần nhập đủ tên đầy đủ và tên tắt 3D.');
-          return;
-        }
-        saveNamesBtn.disabled = true;
-        try {
-          const resList = await Promise.all(
-            group.rows.map((r) =>
-              sb.rpc('update_subject_meta', {
-                p_subject: r.id,
-                p_name: nextShort,
-                p_full_name: nextFull,
-                p_visuals: null,
-                p_update_visuals: false,
-              })
-            )
-          );
-          const err = resList.find((x) => x.error)?.error;
-          if (err) throw err;
-          showToast(`Đã cập nhật tên môn: ${nextFull} (${nextShort}).`);
-          invalidateDataCache();
-          loadForCurrentState({ force: true });
-          await reloadAndRender(0);
-        } catch (err) {
-          showToast(translateError(err));
-        } finally {
-          saveNamesBtn.disabled = false;
-        }
-      },
-    },
-    'Lưu tên môn'
-  );
-
-  const regenVisualsBtn = !isCoreSubject
-    ? h(
-        'button',
-        {
-          type: 'button',
-          className: 'kv-app-btn is-ghost is-sm',
-          onClick: async () => {
-            const nextFull = fullNameInp.value.trim() || group.fullName;
-            const nextShort = shortNameInp.value.trim() || group.name;
-            regenVisualsBtn.disabled = true;
-            regenVisualsBtn.textContent = 'AI đang tạo...';
-            try {
-              const visuals = await generateSubjectVisuals(sb, { name: nextShort, fullName: nextFull });
-              if (!visuals) {
-                showToast('Chưa lấy được gợi ý từ AI, thử lại sau.');
-                return;
-              }
-              const resList = await Promise.all(
-                group.rows.map((r) =>
-                  sb.rpc('update_subject_meta', {
-                    p_subject: r.id,
-                    p_name: nextShort,
-                    p_full_name: nextFull,
-                    p_visuals: visuals,
-                    p_update_visuals: true,
-                  })
-                )
-              );
-              const err = resList.find((x) => x.error)?.error;
-              if (err) throw err;
-              showToast(`AI đã cập nhật biểu tượng 2D & vệ tinh 3D cho ${nextFull}.`);
-              invalidateDataCache();
-              loadForCurrentState({ force: true });
-              await reloadAndRender(0);
-            } catch (err) {
-              showToast(translateError(err));
-            } finally {
-              regenVisualsBtn.disabled = false;
-              regenVisualsBtn.textContent = 'Tạo lại biểu tượng AI';
-            }
-          },
-        },
-        'Tạo lại biểu tượng AI'
-      )
-    : null;
-
-  const styleFields = createSubjectStyleFields({
-    colorLight: sample.color_light || null,
-    colorDark: sample.color_dark || null,
+  const styleCard = buildSubjectStyleEditorCard({
+    sb,
+    group,
+    title: 'Màu sắc chung (cả 3 khối)',
+    savedToast: `Đã lưu màu cho toàn bộ các khối môn ${group.fullName}.`,
+    onSaved: () => reloadAndRender(0),
   });
-  localCleanups.push(() => styleFields.destroy());
-
-  const saveStyleAllBtn = h(
-    'button',
-    {
-      type: 'button',
-      className: 'kv-app-btn is-primary is-sm',
-      onClick: async () => {
-        const { colorLight, colorDark } = styleFields.getValues();
-        saveStyleAllBtn.disabled = true;
-        try {
-          const resList = await Promise.all(
-            group.rows.map((r) =>
-              sb.rpc('update_subject_style', {
-                p_subject: r.id,
-                p_color_light: colorLight,
-                p_color_dark: colorDark,
-              })
-            )
-          );
-          const err = resList.find((x) => x.error)?.error;
-          if (err) throw err;
-          showToast(`Đã lưu màu cho toàn bộ các khối môn ${group.fullName}.`);
-          invalidateDataCache();
-          loadForCurrentState({ force: true });
-          await reloadAndRender(0);
-        } catch (err) {
-          showToast(translateError(err));
-        } finally {
-          saveStyleAllBtn.disabled = false;
-        }
-      },
-    },
-    'Lưu màu'
-  );
+  localCleanups.push(() => styleCard.destroy());
 
   const mgrMap = new Map();
   for (const r of group.rows) {
@@ -403,168 +231,76 @@ function renderSystemSubjectAllGradesScope(subStage, {
     '+ Thêm Quản lý môn'
   );
 
-  const allHidden = group.rows.every((r) => r.is_hidden);
-  const toggleHideAllBtn = h(
-    'button',
-    {
-      type: 'button',
-      className: 'kv-app-btn is-ghost is-sm',
-      onClick: async () => {
-        toggleHideAllBtn.disabled = true;
-        try {
-          const resList = await Promise.all(
-            group.rows.map((r) => sb.rpc('set_subject_hidden', { p_subject: r.id, p_hidden: !allHidden }))
-          );
-          const err = resList.find((x) => x.error)?.error;
-          if (err) throw err;
-          showToast(allHidden ? `Đã hiện lại môn ${group.name} ở cả 3 khối.` : `Đã ẩn môn ${group.name} ở cả 3 khối.`);
-          invalidateDataCache();
-          loadForCurrentState({ force: true });
-          await reloadAndRender(0);
-        } catch (err) {
-          showToast(translateError(err));
-          toggleHideAllBtn.disabled = false;
-        }
-      },
-    },
-    allHidden ? 'Hiện lại cả 3 khối' : 'Ẩn cả 3 khối'
-  );
-
-  const deleteAllBtn = h(
-    'button',
-    {
-      type: 'button',
-      className: 'kv-app-btn is-danger is-sm',
-      onClick: () => {
-        openConfirmDialog({
-          title: `Xóa môn ${group.name} ở mọi khối?`,
-          message: `Xóa toàn bộ các khối của môn "${group.name}"? (Nếu đã có bài đóng góp, hãy dùng nút Ẩn cả 3 khối.)`,
-          confirmText: 'Xóa toàn bộ',
-          danger: true,
-          onConfirm: async () => {
-            const resList = await Promise.all(group.rows.map((r) => sb.rpc('delete_subject', { p_subject: r.id })));
-            const err = resList.find((x) => x.error)?.error;
-            if (err) {
-              showToast(translateError(err));
-              return false;
-            }
-            showToast(`Đã xóa môn ${group.name}.`);
-            onClearActiveSubject();
-            invalidateDataCache();
-            loadForCurrentState({ force: true });
-            await reloadAndRender(-1);
-            return true;
-          },
-        });
-      },
-    },
-    'Xóa môn'
-  );
-
-  subStage.append(
+  const managersCard = h(
+    'div',
+    { className: 'kv-app-card kv-app-stack' },
     h(
       'div',
-      { className: 'kv-app-card kv-app-stack' },
-      h(
-        'div',
-        { className: 'kv-q-head is-multi-action' },
-        h('h4', { className: 'kv-app-card-title', style: { margin: 0 } }, 'Tên hiển thị (cả 3 khối)'),
-        h('div', { className: 'kv-pill-row' }, regenVisualsBtn, saveNamesBtn)
-      ),
-      h('div', { className: 'kv-inline-form' }, fullNameInp, shortNameInp),
-      h(
-        'p',
-        { className: 'kv-app-meta', style: { margin: 0 } },
-        'Tên đầy đủ dùng cho danh sách và thẻ môn; tên viết tắt dùng khi hiển thị gọn.'
-      )
+      { className: 'kv-q-head is-single-action' },
+      h('h4', { className: 'kv-app-card-title', style: { margin: 0 } }, 'Người quản lý môn (áp dụng mọi khối)'),
+      toggleMgrBtn
     ),
     h(
       'div',
-      { className: 'kv-app-card kv-app-stack' },
-      h(
-        'div',
-        { className: 'kv-q-head is-single-action' },
-        h('h4', { className: 'kv-app-card-title', style: { margin: 0 } }, 'Màu sắc chung (cả 3 khối)'),
-        saveStyleAllBtn
-      ),
-      styleFields.element
-    ),
-    h(
-      'div',
-      { className: 'kv-app-card kv-app-stack' },
-      h(
-        'div',
-        { className: 'kv-q-head is-single-action' },
-        h('h4', { className: 'kv-app-card-title', style: { margin: 0 } }, 'Người quản lý môn (áp dụng mọi khối)'),
-        toggleMgrBtn
-      ),
-      h(
-        'div',
-        { className: 'kv-pill-row' },
-        mgrMap.size
-          ? Array.from(mgrMap.values()).map((m) =>
+      { className: 'kv-pill-row' },
+      mgrMap.size
+        ? Array.from(mgrMap.values()).map((m) =>
+            h(
+              'span',
+              { className: 'kv-chip' },
+              `${m.name} (Khối ${m.grades.sort().join(',')}) `,
               h(
-                'span',
-                { className: 'kv-chip' },
-                `${m.name} (Khối ${m.grades.sort().join(',')}) `,
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: 'kv-author-inline',
-                    style: { marginLeft: '4px', textDecoration: 'none' },
-                    title: 'Gỡ khỏi cả 3 khối',
-                    onClick: async () => {
-                      const { error } = await sb.rpc('admin_set_subject_manager_by_slug', {
-                        p_slug: group.slug,
-                        p_user: m.user_id,
-                        p_on: false,
-                      });
-                      if (error) showToast(translateError(error));
-                      else {
-                        showToast('Đã gỡ quyền quản lý môn.');
-                        await reloadAndRender(0);
-                      }
-                    },
+                'button',
+                {
+                  type: 'button',
+                  className: 'kv-author-inline',
+                  style: { marginLeft: '4px', textDecoration: 'none' },
+                  title: 'Gỡ khỏi cả 3 khối',
+                  onClick: async () => {
+                    const { error } = await sb.rpc('admin_set_subject_manager_by_slug', {
+                      p_slug: group.slug,
+                      p_user: m.user_id,
+                      p_on: false,
+                    });
+                    if (error) showToast(translateError(error));
+                    else {
+                      showToast('Đã gỡ quyền quản lý môn.');
+                      await reloadAndRender(0);
+                    }
                   },
-                  '×'
-                )
+                },
+                '×'
               )
             )
-          : h('span', { className: 'kv-app-meta', style: { margin: 0 } }, 'Chưa gán người quản lý nào.')
-      ),
-      pickerDrawer
-    ),
-    h(
-      'div',
-      { className: 'kv-app-card' },
-      h(
-        'div',
-        { className: 'kv-q-head is-multi-action' },
-        h(
-          'div',
-          null,
-          h('h4', { className: 'kv-app-card-title', style: { marginBottom: '2px' } }, 'Trạng thái hiển thị toàn hệ thống'),
-          h(
-            'p',
-            { className: 'kv-app-meta', style: { margin: 0 } },
-            'Chọn từng khối ở trên để quản lý bài học.'
           )
-        ),
-        h('div', { className: 'kv-pill-row' }, toggleHideAllBtn, deleteAllBtn)
-      )
-    )
+        : h('span', { className: 'kv-app-meta', style: { margin: 0 } }, 'Chưa gán người quản lý nào.')
+    ),
+    pickerDrawer
   );
+
+  const visibilityCard = buildSubjectVisibilityDangerCard({
+    sb,
+    group,
+    title: 'Trạng thái hiển thị toàn hệ thống',
+    desc: 'Chọn từng khối ở trên để quản lý bài học.',
+    toastHidden: `Đã ẩn môn ${group.name} ở cả 3 khối.`,
+    toastShown: `Đã hiện lại môn ${group.name} ở cả 3 khối.`,
+    deleteTitle: `Xóa môn ${group.name} ở mọi khối?`,
+    deleteMessage: `Xóa toàn bộ các khối của môn "${group.name}"? (Nếu đã có bài đóng góp, hãy dùng nút Ẩn cả 3 khối.)`,
+    onAfterHide: () => reloadAndRender(0),
+    onAfterDelete: async () => {
+      onClearActiveSubject();
+      await reloadAndRender(-1);
+    },
+  });
+
+  subStage.append(metaCard, styleCard.element, managersCard, visibilityCard);
 }
 
-function renderSystemSubjectSingleGradeScope(subStage, {
-  sb,
-  group,
-  gradeNum,
-  cachedMgrsBySub,
-  localCleanups,
-  reloadAndRender,
-}) {
+function renderSystemSubjectSingleGradeScope(
+  subStage,
+  { sb, group, gradeNum, cachedMgrsBySub, localCleanups, reloadAndRender }
+) {
   const sample = group.rows[0];
   const subRow = group.byGrade.get(gradeNum);
 
@@ -642,7 +378,9 @@ function renderSystemSubjectSingleGradeScope(subStage, {
         });
         if (error) showToast(translateError(error));
         else {
-          showToast(subRow.is_hidden ? `Đã hiện ${group.name} Khối ${gradeNum}.` : `Đã ẩn ${group.name} Khối ${gradeNum}.`);
+          showToast(
+            subRow.is_hidden ? `Đã hiện ${group.name} Khối ${gradeNum}.` : `Đã ẩn ${group.name} Khối ${gradeNum}.`
+          );
           invalidateDataCache();
           loadForCurrentState({ force: true });
           await reloadAndRender(0);
@@ -683,7 +421,10 @@ function renderSystemSubjectSingleGradeScope(subStage, {
 
   const lessonsCard = h('div', { className: 'kv-app-card kv-app-stack' });
   const lessonsDestroy = renderLessonsManager(lessonsCard, { fixedSubjectId: subRow.id });
-  localCleanups.push(() => gradePicker.destroy(), () => lessonsDestroy?.());
+  localCleanups.push(
+    () => gradePicker.destroy(),
+    () => lessonsDestroy?.()
+  );
 
   subStage.append(
     h(
@@ -754,8 +495,6 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
   let activeGradeScope = 'all';
   let detailCleanup = null;
 
-  const has05b = await probeSchema05b(sb);
-
   const runDetailCleanup = () => {
     if (!detailCleanup) return;
     try {
@@ -766,32 +505,18 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
     detailCleanup = null;
   };
 
-  const DETAIL_NAV_ID = 'kv-admin-subject-detail';
-
-  const syncDetailNavLayer = (isDetailOpen) => {
-    if (isDetailOpen) {
-      pushNavLayer({
-        id: DETAIL_NAV_ID,
-        priority: NAV_PRIORITIES.SUBVIEW,
-        trackHistory: false,
-        isOpen: () => Boolean(activeSubjectSlug && bodyHost.isConnected),
-        onBack: () => {
-          if (!activeSubjectSlug) return;
-          activeSubjectSlug = null;
-          renderView(-1);
-        },
-      });
-    } else {
-      removeNavLayer(DETAIL_NAV_ID);
-    }
-  };
-
-  setSubCleanup(() => {
-    removeNavLayer(DETAIL_NAV_ID);
-    runDetailCleanup();
+  const navCtrl = createSubjectDetailNavController({
+    navId: 'kv-admin-subject-detail',
+    bodyHost,
+    isOpen: () => Boolean(activeSubjectSlug),
+    onBack: () => {
+      activeSubjectSlug = null;
+      renderView(-1);
+    },
   });
 
   async function fetchSubjectsData() {
+    const has05b = await probeSchema05b(sb);
     let subRes;
     if (has05b) {
       subRes = await sb
@@ -820,12 +545,16 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
           .range(0, 299)
       : { data: [] };
 
-    cachedSubs = subRes.data || [];
-    cachedMgrsBySub = new Map();
+    const mgrsBySub = new Map();
     for (const m of mgrRes.data || []) {
-      if (!cachedMgrsBySub.has(m.subject_id)) cachedMgrsBySub.set(m.subject_id, []);
-      cachedMgrsBySub.get(m.subject_id).push(m);
+      if (!mgrsBySub.has(m.subject_id)) mgrsBySub.set(m.subject_id, []);
+      mgrsBySub.get(m.subject_id).push(m);
     }
+
+    return {
+      subs: subRes.data || [],
+      mgrsBySub,
+    };
   }
 
   function renderListView() {
@@ -847,7 +576,9 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
       summaryMeta.textContent = `${groups.length} môn hệ thống · Bấm vào môn để chỉnh tên, màu, khối, quản lý môn và bài học`;
 
       const q = subFilter.toLowerCase();
-      const filtered = q ? groups.filter((g) => `${g.fullName} ${g.name} ${g.slug}`.toLowerCase().includes(q)) : groups;
+      const filtered = q
+        ? groups.filter((g) => `${g.fullName} ${g.name} ${g.slug}`.toLowerCase().includes(q))
+        : groups;
 
       if (!filtered.length) {
         listWrap.appendChild(
@@ -871,54 +602,26 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
           ? `Quản lý môn: ${Array.from(uniqMgrNames).join(', ')}`
           : 'Chưa gán quản lý môn';
 
-        const openSub = () => {
-          activeSubjectSlug = g.slug;
-          activeGradeScope = 'all';
-          renderView(1);
-        };
-
         listWrap.appendChild(
-          h(
-            'div',
-            {
-              className: 'kv-subject-group-card',
-              role: 'button',
-              tabindex: '0',
-              onClick: openSub,
-              onKeydown: (e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  openSub();
-                }
-              },
+          buildSubjectGroupCard({
+            group: g,
+            sample,
+            extraBadges: [
+              h('span', { className: 'kv-chip' }, `Khối ${activeGrades.join(' · ')}`),
+              hiddenCount === g.rows.length
+                ? h('span', { className: 'kv-review-pill is-bad' }, 'Đang ẩn')
+                : hiddenCount > 0
+                  ? h('span', { className: 'kv-review-pill is-warn' }, `Ẩn ${hiddenCount} khối`)
+                  : null,
+            ],
+            meta: mgrSummary,
+            actionLabel: 'Quản lý môn →',
+            onOpen: () => {
+              activeSubjectSlug = g.slug;
+              activeGradeScope = 'all';
+              renderView(1);
             },
-            renderSubjectHead({
-              subject: sample,
-              name: g.name,
-              fullName: g.fullName,
-              extraBadges: [
-                h('span', { className: 'kv-chip' }, `Khối ${activeGrades.join(' · ')}`),
-                hiddenCount === g.rows.length
-                  ? h('span', { className: 'kv-review-pill is-bad' }, 'Đang ẩn')
-                  : hiddenCount > 0
-                    ? h('span', { className: 'kv-review-pill is-warn' }, `Ẩn ${hiddenCount} khối`)
-                    : null,
-              ],
-              meta: mgrSummary,
-            }),
-            h(
-              'button',
-              {
-                type: 'button',
-                className: 'kv-app-btn is-ghost is-sm',
-                onClick: (e) => {
-                  e.stopPropagation();
-                  openSub();
-                },
-              },
-              'Quản lý môn →'
-            )
-          )
+          })
         );
       });
     }
@@ -1003,16 +706,9 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
       });
     }
 
-    const gradeTabs = createSlidingTabs({
-      className: 'is-full',
-      ariaLabel: 'Chọn phạm vi khối lớp',
+    const gradeTabs = buildGradeScopeSlidingTabs({
       activeKey: activeGradeScope,
-      items: [
-        { key: 'all', label: 'Chung (3 khối)' },
-        { key: '10', label: 'Khối 10' },
-        { key: '11', label: 'Khối 11' },
-        { key: '12', label: 'Khối 12' },
-      ],
+      ariaLabel: 'Chọn phạm vi khối lớp',
       onChange: (key) => {
         activeGradeScope = key;
         drawScopeStage(true);
@@ -1049,31 +745,39 @@ export async function renderAdminSubjectsTab({ sb, bodyHost, ws, setSubCleanup }
       const target = groups.find((g) => g.slug === activeSubjectSlug);
       if (target) {
         renderDetailView(target);
-        syncDetailNavLayer(true);
+        navCtrl.sync(true);
         if (dir !== 0) animateSubviewSwap(bodyHost, dir);
         return;
       }
       activeSubjectSlug = null;
     }
-    syncDetailNavLayer(false);
+    navCtrl.sync(false);
     renderListView();
     if (dir !== 0) animateSubviewSwap(bodyHost, dir);
   }
 
-  async function reloadAndRender(dir = 0, initialSwap = false) {
-    try {
-      await fetchSubjectsData();
-      if (initialSwap) {
-        await swapLoadingToContent(bodyHost, () => renderView(0));
-      } else {
-        renderView(dir);
-      }
-    } catch (err) {
-      clearEl(bodyHost);
-      bodyHost.appendChild(renderStateBox('error', translateError(err)));
-    }
+  const loadCtrl = createAsyncTabController({
+    container: bodyHost,
+    loadingText: 'Đang tải danh sách môn hệ thống...',
+    errorTitle: 'Không tải được danh sách môn hệ thống',
+    onLoad: () => fetchSubjectsData(),
+    onRender: (data, { args }) => {
+      cachedSubs = data.subs;
+      cachedMgrsBySub = data.mgrsBySub;
+      renderView(args?.dir ?? 0);
+    },
+  });
+
+  function reloadAndRender(dir = 0) {
+    return loadCtrl.run({ dir });
   }
 
-  bodyHost.appendChild(renderStateBox('loading', 'Đang tải danh sách môn hệ thống...'));
-  await reloadAndRender(0, true);
+  setSubCleanup(() => {
+    loadCtrl.destroy();
+    navCtrl.clear();
+    runDetailCleanup();
+  });
+
+  ws.setTopBar({ title: 'Môn học hệ thống' });
+  await loadCtrl.run({ dir: 0 });
 }

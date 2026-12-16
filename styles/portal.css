@@ -1819,3 +1819,61 @@ html.lite-root[data-motion="fast"] #accountOverlay .kv-profile-org-btn {
     min-height: 120px;
   }
 }
+
+/* Nhãn gợi ý chế độ theo cấu hình thiết bị trên bảng chọn giao diện (#modeOverlay) */
+.kv-mode-card.is-recommended {
+  border-color: rgba(238, 241, 246, 0.34);
+  background: rgba(255, 255, 255, 0.068);
+}
+
+.kv-mode-rec-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: -2px 0 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 640;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  color: #eef1f6;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  max-width: 100%;
+}
+
+.kv-mode-rec-badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: currentColor;
+  opacity: 0.85;
+}
+
+.kv-mode-card[data-mode="3d"] .kv-mode-rec-badge {
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.13);
+  border-color: rgba(251, 191, 36, 0.36);
+}
+
+.kv-mode-card[data-mode="lite"] .kv-mode-rec-badge {
+  color: #bae6fd;
+  background: rgba(56, 189, 248, 0.13);
+  border-color: rgba(56, 189, 248, 0.36);
+}
+
+.kv-mode-rec-badge[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 440px) {
+  .kv-mode-rec-badge {
+    font-size: 11px;
+    padding: 3.5px 9px;
+  }
+}

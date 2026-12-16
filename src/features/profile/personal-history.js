@@ -17,8 +17,9 @@ function buildHistorySignature(bundle) {
   if (!bundle) return '0';
   const v = Array.isArray(bundle.viewsList) ? bundle.viewsList : [];
   const a = Array.isArray(bundle.attemptsList) ? bundle.attemptsList : [];
-  const mLen = Array.isArray(bundle.masteryData?.rows) ? bundle.masteryData.rows.length : 0;
-  return `${v.length}:${v[0]?.contributionId || ''}:${v[0]?.viewedAt || ''}|${a.length}:${a[0]?.id || ''}:${a[0]?.submitted_at || ''}|${mLen}`;
+  const mItems = Array.isArray(bundle.masteryData?.items) ? bundle.masteryData.items : [];
+  const mSig = `${mItems.length}:${bundle.masteryData?.overall_accuracy_pct ?? ''}:${mItems[0]?.lesson_id || ''}:${mItems[0]?.accuracy_pct ?? ''}`;
+  return `${v.length}:${v[0]?.contributionId || ''}:${v[0]?.viewedAt || ''}|${a.length}:${a[0]?.id || ''}:${a[0]?.submitted_at || ''}|${mSig}`;
 }
 
 export function hasCachedHistory(me = getMe()) {
@@ -76,9 +77,20 @@ function buildViewHistoryCard(viewItem, modal) {
 }
 
 function buildAttemptHistoryCard(attempt, modal) {
-  const subName = attempt.lessons?.subjects?.name || '';
+  const subName =
+    attempt.subjects?.full_name ||
+    attempt.subjects?.name ||
+    attempt.lessons?.subjects?.full_name ||
+    attempt.lessons?.subjects?.name ||
+    '';
+  const isSystemBank = attempt.source === 'system_bank';
   const title =
-    attempt.lessons?.title || (attempt.source === 'pool' ? 'Trộn đề ngân hàng câu hỏi' : 'Bộ đề luyện tập');
+    attempt.lessons?.title ||
+    (isSystemBank
+      ? 'Ngân hàng đề'
+      : attempt.source === 'pool'
+        ? 'Trộn đề ngân hàng câu hỏi'
+        : 'Bộ đề luyện tập');
   const dur =
     attempt.duration_sec != null
       ? `${Math.floor(attempt.duration_sec / 60)}p${String(attempt.duration_sec % 60).padStart(2, '0')}s`
@@ -97,6 +109,7 @@ function buildAttemptHistoryCard(attempt, modal) {
         h(
           'div',
           { className: 'kv-pill-row' },
+          isSystemBank && attempt.lessons?.title ? h('span', { className: 'kv-chip' }, 'Ngân hàng đề') : null,
           subName ? h('span', { className: 'kv-chip' }, subName) : null,
           h(
             'span',
@@ -137,7 +150,7 @@ function buildAttemptHistoryCard(attempt, modal) {
 function renderHistoryList(listHost, { mode, query, viewsList, attemptsList, masteryData, modal }) {
   clearEl(listHost);
   if (mode === 'mastery') {
-    renderPersonalMasteryList(listHost, masteryData, query);
+    renderPersonalMasteryList(listHost, masteryData, query, attemptsList);
     return;
   }
   const q = query.trim().toLowerCase();
@@ -163,8 +176,13 @@ function renderHistoryList(listHost, { mode, query, viewsList, attemptsList, mas
 
   const filtered = q
     ? attemptsList.filter((a) => {
-        const sub = a.lessons?.subjects?.name || '';
-        const les = a.lessons?.title || '';
+        const sub =
+          a.subjects?.full_name ||
+          a.subjects?.name ||
+          a.lessons?.subjects?.full_name ||
+          a.lessons?.subjects?.name ||
+          '';
+        const les = a.lessons?.title || (a.source === 'system_bank' ? 'Ngân hàng đề' : '');
         return `${sub} ${les}`.toLowerCase().includes(q);
       })
     : attemptsList;
@@ -210,7 +228,7 @@ export function renderHistoryTab({ host, ws, modal, setTabCleanup }) {
     items: [
       { key: 'views', label: 'Bài đã xem' },
       { key: 'attempts', label: 'Bài luyện tập đã làm' },
-      { key: 'mastery', label: 'Điểm mạnh & yếu' },
+      { key: 'mastery', label: 'Lộ trình & Điểm yếu' },
     ],
     activeKey: historyMode,
     ariaLabel: 'Chọn loại lịch sử',

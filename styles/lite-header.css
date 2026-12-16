@@ -150,58 +150,58 @@
   display: none !important;
 }
 
-body.lite:not([data-theme="home"]) .lite-grade-popover.kv-finder-popover {
+#liteHeader:not([data-theme="home"]) .lite-grade-popover.kv-finder-popover {
   background: #111113;
   border-color: var(--card-bd-1, rgba(255, 255, 255, 0.24));
 }
 
-body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-scope,
-body.lite:not([data-theme="home"]) .lite-grade-drop {
+#liteHeader:not([data-theme="home"]) .lite-grade-popover .kv-finder-scope,
+#liteHeader:not([data-theme="home"]) .lite-grade-drop {
   border-color: color-mix(in srgb, var(--accent) 28%, rgba(255, 255, 255, 0.12));
   background: #18181b;
 }
 
-body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-scope.is-open,
-body.lite:not([data-theme="home"]) .lite-grade-drop.is-open {
+#liteHeader:not([data-theme="home"]) .lite-grade-popover .kv-finder-scope.is-open,
+#liteHeader:not([data-theme="home"]) .lite-grade-drop.is-open {
   border-color: color-mix(in srgb, var(--accent) 62%, rgba(255, 255, 255, 0.22));
 }
 
-body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-scope-opt.is-selected,
-body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-ctx-badge,
-body.lite:not([data-theme="home"]) .lite-grade-option.is-active .grade-state {
+#liteHeader:not([data-theme="home"]) .lite-grade-popover .kv-finder-scope-opt.is-selected,
+#liteHeader:not([data-theme="home"]) .lite-grade-popover .kv-finder-ctx-badge,
+#liteHeader:not([data-theme="home"]) .lite-grade-option.is-active .grade-state {
   background: var(--btn-grad, var(--accent));
   border-color: color-mix(in srgb, var(--accent) 72%, var(--accent-dark, var(--accent)));
   color: var(--on-accent, #09090b);
 }
 
-body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-school-card,
-body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-class-card {
+#liteHeader:not([data-theme="home"]) .lite-grade-popover .kv-finder-school-card,
+#liteHeader:not([data-theme="home"]) .lite-grade-popover .kv-finder-class-card {
   border-color: color-mix(in srgb, var(--accent) 36%, rgba(255, 255, 255, 0.14));
   background: #18181b;
   box-shadow: none;
 }
 
-body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-ctx-icon {
+#liteHeader:not([data-theme="home"]) .lite-grade-popover .kv-finder-ctx-icon {
   border-color: color-mix(in srgb, var(--accent) 42%, rgba(255, 255, 255, 0.16));
   color: var(--accent);
 }
 
-body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-ctx-dot,
-body.lite:not([data-theme="home"]) .lite-grade-option.is-active .grade-dot {
+#liteHeader:not([data-theme="home"]) .lite-grade-popover .kv-finder-ctx-dot,
+#liteHeader:not([data-theme="home"]) .lite-grade-option.is-active .grade-dot {
   background: var(--accent);
   box-shadow: none;
 }
 
-body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-input:focus {
+#liteHeader:not([data-theme="home"]) .lite-grade-popover .kv-finder-input:focus {
   border-color: color-mix(in srgb, var(--accent) 76%, #ffffff);
   box-shadow: none;
 }
 
-body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-list {
+#liteHeader:not([data-theme="home"]) .lite-grade-popover .kv-finder-list {
   border-color: color-mix(in srgb, var(--accent) 24%, rgba(255, 255, 255, 0.10));
 }
 
-body.lite:not([data-theme="home"]) .lite-grade-popover .kv-finder-item.is-current {
+#liteHeader:not([data-theme="home"]) .lite-grade-popover .kv-finder-item.is-current {
   border-color: color-mix(in srgb, var(--accent) 46%, rgba(255, 255, 255, 0.16));
   background: rgba(var(--accent-rgb), 0.12);
 }

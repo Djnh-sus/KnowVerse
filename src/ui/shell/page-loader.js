@@ -1,5 +1,6 @@
 // src/ui/shell/page-loader.js — Module loader 12 chấm tròn tái sử dụng & hiệu ứng hiện nội dung từ trên xuống.
 import { h, clearEl, svgEl } from '../dom.js';
+import { prefersReducedMotion, getGsap, EASE_OUT } from '../motion.js';
 
 const LOADER_DOT_COORDS = [
   [22, 5.5],
@@ -23,9 +24,7 @@ const transitionSeqMap = new WeakMap();
  * @returns {boolean}
  */
 export function isShellMotionReduced() {
-  if (typeof window === 'undefined') return true;
-  if (document.documentElement?.dataset?.motion === 'fast') return true;
-  return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+  return prefersReducedMotion();
 }
 
 /**
@@ -115,12 +114,13 @@ function resolveRevealTargets(container, customTargets = null) {
  */
 export function revealTopToBottom(container, { targets: customTargets = null } = {}) {
   const targets = resolveRevealTargets(container, customTargets);
-  if (!targets.length || !window.gsap) return;
+  const gsap = getGsap();
+  if (!targets.length || !gsap) return;
 
-  window.gsap.killTweensOf(targets);
+  gsap.killTweensOf(targets);
 
   if (isShellMotionReduced()) {
-    window.gsap.fromTo(
+    gsap.fromTo(
       targets,
       { opacity: 0 },
       { opacity: 1, duration: 0.11, ease: 'power1.out', overwrite: 'auto', clearProps: 'opacity' }
@@ -128,14 +128,14 @@ export function revealTopToBottom(container, { targets: customTargets = null } =
     return;
   }
 
-  window.gsap.fromTo(
+  gsap.fromTo(
     targets,
     { autoAlpha: 0, y: -10 },
     {
       autoAlpha: 1,
       y: 0,
       duration: 0.28,
-      ease: 'power3.out',
+      ease: EASE_OUT,
       stagger: (idx) => Math.min(idx, 10) * 0.036,
       overwrite: 'auto',
       clearProps: 'transform,opacity,visibility',
@@ -159,13 +159,14 @@ function delayMs(ms) {
  * @returns {Promise<void>}
  */
 function fadeOutLoader(loaderEl) {
-  if (!loaderEl || !window.gsap || isShellMotionReduced()) {
+  const gsap = getGsap();
+  if (!loaderEl || !gsap || isShellMotionReduced()) {
     loaderEl?.remove();
     return Promise.resolve();
   }
-  window.gsap.killTweensOf(loaderEl);
+  gsap.killTweensOf(loaderEl);
   return new Promise((resolve) => {
-    window.gsap.to(loaderEl, {
+    gsap.to(loaderEl, {
       autoAlpha: 0,
       scale: 0.9,
       duration: 0.14,

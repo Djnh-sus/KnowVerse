@@ -1,0 +1,314 @@
+/* src/ui/styles/features/editor-tiptap.css
+ * Trình soạn thảo TipTap/ProseMirror, thanh công cụ bảng, thanh tải tệp đáp án & banner ghép đáp án.
+ */
+
+.kv-editor-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+}
+
+.kv-editor-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.045);
+  flex-shrink: 0;
+}
+
+.kv-tb-btn {
+  min-height: 34px;
+  min-width: 34px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text, #eef1f6);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.kv-tb-btn.is-active {
+  background: #eef1f6;
+  color: #0a0d14;
+}
+
+.kv-tiptap-wrap {
+  min-height: 220px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.16));
+  background: rgba(0, 0, 0, 0.34);
+  color: var(--text, #eef1f6);
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+
+.kv-tiptap-wrap .ProseMirror {
+  min-height: 190px;
+  outline: none;
+}
+
+.kv-tiptap-wrap .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: var(--muted, #9aa3b2);
+  pointer-events: none;
+  float: left;
+  height: 0;
+}
+
+.kv-quota-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 13px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.035);
+  font-size: 12.5px;
+  color: var(--muted, #9aa3b2);
+  flex-shrink: 0;
+}
+
+/* Bảng trong TipTap ProseMirror & Thanh ngữ cảnh bảng */
+.kv-tiptap-table-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(147, 197, 253, 0.24);
+  background: rgba(147, 197, 253, 0.065);
+  flex-shrink: 0;
+}
+
+.kv-tiptap-table-bar[hidden] {
+  display: none;
+}
+
+.kv-tiptap-table-bar-lbl {
+  font-size: 11.5px;
+  font-weight: 680;
+  color: var(--muted, #9aa3b2);
+  margin-right: 4px;
+  white-space: nowrap;
+}
+
+.kv-tiptap-table-bar .kv-tb-btn {
+  min-height: 30px;
+  min-width: auto;
+  padding: 3px 9px;
+  font-size: 12px;
+}
+
+.kv-tiptap-table-bar .kv-tb-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.kv-tiptap-table-bar .kv-tb-btn.is-danger {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.28);
+  background: rgba(248, 113, 113, 0.08);
+}
+
+.kv-tiptap-wrap .ProseMirror .tableWrapper {
+  width: 100%;
+  max-width: 100%;
+  margin: 12px 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.kv-tiptap-wrap .ProseMirror table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  margin: 0;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  table-layout: auto;
+}
+
+.kv-tiptap-wrap .ProseMirror th,
+.kv-tiptap-wrap .ProseMirror td {
+  position: relative;
+  min-width: 72px;
+  padding: 8px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  vertical-align: top;
+  box-sizing: border-box;
+}
+
+.kv-tiptap-wrap .ProseMirror th {
+  font-weight: 680;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.kv-tiptap-wrap .ProseMirror th p,
+.kv-tiptap-wrap .ProseMirror td p {
+  margin: 0;
+}
+
+.kv-tiptap-wrap .ProseMirror .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(147, 197, 253, 0.18);
+  border: 1px solid rgba(147, 197, 253, 0.55);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Thanh tải tệp đáp án riêng & Banner ghép đáp án */
+.kv-up-upload-row {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.kv-up-upload-row[hidden] {
+  display: none;
+}
+
+.kv-up-upload-row > .kv-up-upload-bar {
+  flex: 1 1 260px;
+  width: auto;
+}
+
+.kv-up-answer-bar {
+  flex: 0 1 240px;
+  min-height: 46px;
+  padding: 10px 15px;
+  border-radius: 14px;
+  border: 1px dashed rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text, #eef1f6);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 660;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: background-color 150ms var(--kv-ease-out), border-color 150ms var(--kv-ease-out), transform 100ms var(--kv-ease-out);
+}
+
+.kv-up-answer-bar[hidden] {
+  display: none;
+}
+
+.kv-up-answer-bar:active {
+  transform: scale(0.99);
+}
+
+.kv-answer-merge-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 13px;
+  border-radius: 12px;
+  border: 1px solid rgba(147, 197, 253, 0.28);
+  background: rgba(147, 197, 253, 0.075);
+  color: var(--text, #eef1f6);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-answer-merge-banner.is-complete {
+  border-color: var(--kv-success-border, rgba(52, 211, 153, 0.35));
+  background: var(--kv-success-bg, rgba(16, 185, 129, 0.1));
+}
+
+.kv-answer-merge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.kv-answer-merge-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  line-height: 1.45;
+  font-weight: 560;
+}
+
+.kv-answer-code-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kv-code-chip {
+  appearance: none;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--text, #eef1f6);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 140ms var(--kv-ease-out), border-color 140ms var(--kv-ease-out), color 140ms var(--kv-ease-out);
+}
+
+.kv-code-chip.is-active {
+  background: #eef1f6;
+  border-color: #eef1f6;
+  color: #0a0d14;
+}
+
+.kv-answer-merge-warns {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kv-tb-btn:hover:not(.is-active) {
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .kv-up-answer-bar:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.45);
+  }
+  .kv-code-chip:hover:not(.is-active) {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.3);
+  }
+  .kv-tiptap-table-bar .kv-tb-btn.is-danger:hover:not(:disabled) {
+    background: rgba(248, 113, 113, 0.18);
+    border-color: rgba(248, 113, 113, 0.45);
+  }
+}
+
+@media (max-width: 640px) {
+  .kv-tiptap-wrap .ProseMirror th,
+  .kv-tiptap-wrap .ProseMirror td {
+    padding: 6px 8px;
+    min-width: 56px;
+  }
+  .kv-up-answer-bar {
+    flex: 1 1 100%;
+  }
+}

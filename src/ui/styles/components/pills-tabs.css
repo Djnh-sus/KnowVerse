@@ -1,0 +1,353 @@
+/* src/ui/styles/components/pills-tabs.css
+ * Subtabs ngang, Pill Row, Chip, Role Chip, Back Pill, Sliding Tabs (.kv-slide-tabs*)
+ * và toàn bộ Check Pill (.kv-check-pill* đã gom về đúng 1 chỗ duy nhất).
+ */
+
+/* Thanh tab con ngang trong các phân khu */
+.kv-subtabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  overflow: visible;
+  padding: 4px 4px 10px;
+  border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  flex-shrink: 0;
+}
+
+.kv-subtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 7px 14px;
+  border-radius: var(--radius-sm, 12px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted, #9aa3b2);
+  font-size: 13.5px;
+  font-weight: 640;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.16s var(--kv-ease-out), color 0.16s var(--kv-ease-out), transform 0.1s var(--kv-ease-out);
+}
+
+.kv-subtab:active {
+  transform: scale(0.97);
+}
+
+.kv-subtab.is-active {
+  background: #eef1f6;
+  color: #0a0d14;
+  font-weight: 700;
+}
+
+.kv-pill-row {
+  max-width: 100%;
+  min-width: 0;
+}
+
+label.kv-pill-row {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+}
+
+.kv-chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* Check Pill kính tối thay thế <input type="checkbox"> (gom gọn từ 2 đoạn cũ) */
+.kv-check-pill-group,
+.kv-check-pill-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.kv-check-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 35px;
+  padding: 6px 12px 6px 9px;
+  border-radius: 10px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.15));
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted, #9aa3b2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 620;
+  cursor: pointer;
+  transition:
+    background-color 150ms var(--kv-ease-out),
+    border-color 150ms var(--kv-ease-out),
+    color 150ms var(--kv-ease-out),
+    transform 100ms var(--kv-ease-out);
+}
+
+.kv-check-pill:active {
+  transform: scale(0.965);
+}
+
+.kv-check-pill-box {
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.04);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 150ms var(--kv-ease-out), border-color 150ms var(--kv-ease-out), color 150ms var(--kv-ease-out);
+}
+
+.kv-check-pill-box > svg {
+  width: 12px;
+  height: 12px;
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity 140ms var(--kv-ease-out), transform 160ms var(--kv-ease-out);
+}
+
+.kv-check-pill.is-checked {
+  background: rgba(238, 241, 246, 0.12);
+  border-color: rgba(238, 241, 246, 0.48);
+  color: #ffffff;
+}
+
+.kv-check-pill.is-checked .kv-check-pill-box {
+  background: #eef1f6;
+  border-color: #eef1f6;
+  color: #0a0d14;
+}
+
+.kv-check-pill.is-checked .kv-check-pill-box > svg {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Biến thể cỡ lớn chọn Khối khi tạo môn riêng */
+.kv-check-pill.is-grade-lg {
+  min-height: 44px;
+  min-width: 132px;
+  padding: 9px 15px 9px 12px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 660;
+  flex-shrink: 0;
+}
+
+.kv-check-pill.is-grade-lg .kv-check-pill-box {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+
+.kv-check-pill.is-grade-lg .kv-check-pill-box > svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Thanh chọn ngang có nền trắng trượt GPU (.kv-slide-tabs) */
+.kv-slide-tabs {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 4px;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.045);
+  flex: 0 0 auto;
+}
+
+.kv-q-head > .kv-slide-tabs:not(.is-full) {
+  flex: 0 0 auto;
+  width: fit-content;
+}
+
+.kv-slide-tabs.is-full {
+  display: flex;
+  width: 100%;
+}
+
+.kv-slide-tabs.is-full .kv-slide-tab {
+  flex: 1 1 0;
+}
+
+.kv-slide-tabs-thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  border-radius: 8.5px;
+  background: #eef1f6;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  transform-origin: 0 50%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  will-change: transform;
+}
+
+.kv-slide-tab {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 8.5px;
+  background: transparent;
+  color: var(--muted, #9aa3b2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 160ms var(--kv-ease-out), transform 100ms var(--kv-ease-out);
+}
+
+.kv-slide-tab:active {
+  transform: scale(0.965);
+}
+
+.kv-slide-tab:focus {
+  outline: none;
+}
+
+.kv-slide-tab:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.55);
+}
+
+.kv-slide-tab.is-active {
+  color: #0a0d14;
+  font-weight: 730;
+}
+
+.kv-slide-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: rgba(255, 255, 255, 0.12);
+  color: inherit;
+}
+
+.kv-slide-tab.is-active .kv-slide-tab-badge {
+  background: rgba(10, 13, 20, 0.14);
+  color: #0a0d14;
+}
+
+/* Header điều hướng trang con & nút Quay về gọn */
+.kv-subview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.kv-back-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 13px 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.16));
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--text, #eef1f6);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 150ms var(--kv-ease-out), border-color 150ms var(--kv-ease-out), transform 100ms var(--kv-ease-out);
+}
+
+.kv-back-pill > svg {
+  width: 16px;
+  height: 16px;
+  transition: transform 160ms var(--kv-ease-out);
+}
+
+.kv-back-pill:active {
+  transform: scale(0.96);
+}
+
+/* Nhãn vai trò 5 cấp */
+.kv-role-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 660;
+  line-height: 1.3;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.kv-role-chip[data-role-kind='admin'] {
+  background: rgba(251, 191, 36, 0.15);
+  border-color: rgba(251, 191, 36, 0.42);
+  color: #fde68a;
+}
+
+.kv-role-chip[data-role-kind='school_manager'],
+.kv-role-chip[data-role-kind='subject_manager'] {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.38);
+  color: #bae6fd;
+}
+
+.kv-role-chip[data-role-kind='school_subject'],
+.kv-role-chip[data-role-kind='homeroom'],
+.kv-role-chip[data-role-kind='class_subject'],
+.kv-role-chip[data-role-kind='teacher'] {
+  background: rgba(52, 211, 153, 0.14);
+  border-color: rgba(52, 211, 153, 0.36);
+  color: #a7f3d0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kv-subtab:hover:not(.is-active) {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text, #eef1f6);
+  }
+  .kv-check-pill:hover:not(.is-checked) {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: var(--text, #eef1f6);
+  }
+  .kv-slide-tab:hover:not(.is-active):not(:disabled) {
+    color: var(--text, #eef1f6);
+  }
+  .kv-back-pill:hover {
+    background: rgba(255, 255, 255, 0.11);
+    border-color: var(--line-strong, rgba(255, 255, 255, 0.32));
+  }
+  .kv-back-pill:hover > svg {
+    transform: translateX(-2px);
+  }
+}

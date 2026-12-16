@@ -3,6 +3,7 @@ import { getMe, refreshSession } from '../../app/session.js';
 import { reloadScopes } from '../../app/scope.js';
 import { probeSchema05b } from '../../app/capabilities.js';
 import { ERROR_MESSAGES, translateError } from '../../app/errors.js';
+import { renderTabErrorBox } from '../../ui/async-tab-controller.js';
 import {
   h,
   clearEl,
@@ -129,11 +130,6 @@ async function syncMembershipState() {
   window.KnowVersePortal?.refreshAccountOverlay?.();
 }
 
-/**
- * Tải danh sách trường và yêu cầu vào trường đang chờ duyệt của người dùng.
- * @param {object} sb
- * @param {string} uid
- */
 async function fetchSchoolMembershipData(sb, uid) {
   const [schoolsRes, reqRes] = await Promise.all([
     sb.from('schools').select('id, name, slug').order('name').range(0, 99),
@@ -146,16 +142,11 @@ async function fetchSchoolMembershipData(sb, uid) {
   ]);
   return {
     schools: Array.isArray(schoolsRes.data) ? schoolsRes.data : [],
+    schoolsError: schoolsRes.error || null,
     pendingReq: !reqRes.error ? reqRes.data || null : null,
   };
 }
 
-/**
- * Tải yêu cầu vào lớp đang chờ duyệt và danh sách lớp của trường hiện tại.
- * @param {object} sb
- * @param {string} uid
- * @param {string} schoolId
- */
 async function fetchClassMembershipData(sb, uid, schoolId) {
   const [pendingRes, classesRes] = await Promise.all([
     sb
@@ -339,81 +330,33 @@ async function handleLeaveClass(sb, cls, button, onLeft) {
   }
 }
 
-/* ---------- Các khối giao diện Trường học ---------- */
+/* ---------- Khối giao diện dùng chung nội bộ ---------- */
 
-/**
- * Thanh thông tin trường gọn kèm nút Thoát trường.
- */
-function buildCurrentSchoolBar(me, { sb, onStateChanged, shellCard = false }) {
-  const leaveBtn = h(
-    'button',
-    {
-      type: 'button',
-      className: 'kv-row-btn is-danger',
-      onClick: () => handleLeaveSchool(sb, me, leaveBtn, onStateChanged),
-    },
-    'Thoát trường'
-  );
-
+function buildSettingStatusRow({ iconFn, title, desc, actionBtn, shellCard = false }) {
   return h(
     shellCard ? 'section' : 'div',
     { className: shellCard ? 'kv-shell-card kv-setting-row' : 'kv-setting-row is-primary-row' },
     h(
       'div',
       { className: 'kv-setting-left' },
-      h('span', { className: 'kv-setting-icon', 'aria-hidden': 'true' }, iconSchool()),
+      h('span', { className: 'kv-setting-icon', 'aria-hidden': 'true' }, iconFn()),
       h(
         'div',
         { className: 'kv-setting-meta' },
-        h('h3', { className: 'kv-setting-name' }, me.schoolName || 'Trường hiện tại'),
-        h('p', { className: 'kv-setting-desc' }, 'Trường đang theo học')
+        h('h3', { className: 'kv-setting-name' }, title),
+        h('p', { className: 'kv-setting-desc' }, desc)
       )
     ),
-    h('div', { className: 'kv-setting-right' }, leaveBtn)
+    h('div', { className: 'kv-setting-right' }, actionBtn)
   );
 }
 
-/**
- * Thẻ trạng thái yêu cầu vào trường đang chờ duyệt kèm nút Hủy yêu cầu.
- */
-function buildPendingSchoolCard(schoolName, { sb, onStateChanged }) {
-  const cancelBtn = h(
-    'button',
-    {
-      type: 'button',
-      className: 'kv-row-btn is-secondary',
-      onClick: () => cancelPendingSchoolRequest(sb, cancelBtn, onStateChanged),
-    },
-    'Hủy yêu cầu'
-  );
-
-  return h(
-    'div',
-    { className: 'kv-setting-row is-primary-row' },
-    h(
-      'div',
-      { className: 'kv-setting-left' },
-      h('span', { className: 'kv-setting-icon', 'aria-hidden': 'true' }, iconSchool()),
-      h(
-        'div',
-        { className: 'kv-setting-meta' },
-        h('h3', { className: 'kv-setting-name' }, schoolName || 'Yêu cầu vào trường'),
-        h('p', { className: 'kv-setting-desc' }, 'Đang chờ quản lý trường duyệt.')
-      )
-    ),
-    h('div', { className: 'kv-setting-right' }, cancelBtn)
-  );
-}
-
-/**
- * Thẻ nhập mã mời trường.
- */
-function buildSchoolCodeCard(me, { sb, onJoined }) {
+function buildInviteInputCard({ title, placeholder, submitLabel, onSubmit }) {
   const codeInput = h('input', {
     type: 'text',
     className: 'kv-app-input',
     maxLength: 12,
-    placeholder: 'Nhập mã mời 8 ký tự (VD: AB12CD34)',
+    placeholder,
     style: { textTransform: 'uppercase' },
   });
 
@@ -427,10 +370,10 @@ function buildSchoolCodeCard(me, { sb, onJoined }) {
           codeInput.focus();
           return;
         }
-        submitSchoolInviteCode(sb, me, codeInput.value, submitBtn, onJoined);
+        onSubmit(codeInput.value, submitBtn);
       },
     },
-    'Vào trường'
+    submitLabel
   );
 
   codeInput.addEventListener('keydown', (e) => {
@@ -443,14 +386,59 @@ function buildSchoolCodeCard(me, { sb, onJoined }) {
   return h(
     'div',
     { className: 'kv-app-card' },
-    h('h3', { className: 'kv-app-card-title' }, 'Nhập mã mời trường'),
+    h('h3', { className: 'kv-app-card-title' }, title),
     h('div', { className: 'kv-inline-form', style: { marginTop: '10px' } }, codeInput, submitBtn)
   );
 }
 
-/**
- * Vẽ danh sách trường đã lọc theo từ khóa không dấu.
- */
+/* ---------- Các khối giao diện Trường học ---------- */
+
+function buildCurrentSchoolBar(me, { sb, onStateChanged, shellCard = false }) {
+  const leaveBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-row-btn is-danger',
+      onClick: () => handleLeaveSchool(sb, me, leaveBtn, onStateChanged),
+    },
+    'Thoát trường'
+  );
+  return buildSettingStatusRow({
+    iconFn: iconSchool,
+    title: me.schoolName || 'Trường hiện tại',
+    desc: 'Trường đang theo học',
+    actionBtn: leaveBtn,
+    shellCard,
+  });
+}
+
+function buildPendingSchoolCard(schoolName, { sb, onStateChanged }) {
+  const cancelBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-row-btn is-secondary',
+      onClick: () => cancelPendingSchoolRequest(sb, cancelBtn, onStateChanged),
+    },
+    'Hủy yêu cầu'
+  );
+  return buildSettingStatusRow({
+    iconFn: iconSchool,
+    title: schoolName || 'Yêu cầu vào trường',
+    desc: 'Đang chờ quản lý trường duyệt.',
+    actionBtn: cancelBtn,
+  });
+}
+
+function buildSchoolCodeCard(me, { sb, onJoined }) {
+  return buildInviteInputCard({
+    title: 'Nhập mã mời trường',
+    placeholder: 'Nhập mã mời 8 ký tự (VD: AB12CD34)',
+    submitLabel: 'Vào trường',
+    onSubmit: (val, btn) => submitSchoolInviteCode(sb, me, val, btn, onJoined),
+  });
+}
+
 function paintSchoolList(listEl, schools, query, me, { sb, onRequested }) {
   clearEl(listEl);
   const needle = normalizeSearchText(query);
@@ -490,9 +478,6 @@ function paintSchoolList(listEl, schools, query, me, { sb, onRequested }) {
   }
 }
 
-/**
- * Thẻ tìm trường và gửi yêu cầu tham gia.
- */
 function buildSchoolSearchCard(schools, me, { sb, onRequested }) {
   const listEl = h('div', { className: 'kv-compact-list' });
   const searchBox = createSearchInputBox({
@@ -513,9 +498,6 @@ function buildSchoolSearchCard(schools, me, { sb, onRequested }) {
 
 /* ---------- Các khối giao diện Lớp học ---------- */
 
-/**
- * Thẻ lớp học hiện tại kèm nút Thoát lớp.
- */
 function buildCurrentClassCard(cls, { sb, onStateChanged }) {
   const leaveBtn = h(
     'button',
@@ -526,34 +508,17 @@ function buildCurrentClassCard(cls, { sb, onStateChanged }) {
     },
     'Thoát lớp'
   );
-
-  const desc = cls.homeroom_name ? `GVCN: ${cls.homeroom_name}` : 'Lớp đang theo học';
-
-  return h(
-    'div',
-    { className: 'kv-setting-row is-primary-row' },
-    h(
-      'div',
-      { className: 'kv-setting-left' },
-      h('span', { className: 'kv-setting-icon', 'aria-hidden': 'true' }, iconClass()),
-      h(
-        'div',
-        { className: 'kv-setting-meta' },
-        h('h3', { className: 'kv-setting-name' }, `Lớp ${cls.name} (Khối ${cls.grade_id})`),
-        h('p', { className: 'kv-setting-desc' }, desc)
-      )
-    ),
-    h('div', { className: 'kv-setting-right' }, leaveBtn)
-  );
+  return buildSettingStatusRow({
+    iconFn: iconClass,
+    title: `Lớp ${cls.name} (Khối ${cls.grade_id})`,
+    desc: cls.homeroom_name ? `GVCN: ${cls.homeroom_name}` : 'Lớp đang theo học',
+    actionBtn: leaveBtn,
+  });
 }
 
-/**
- * Thẻ yêu cầu vào lớp đang chờ duyệt kèm nút Hủy yêu cầu.
- */
 function buildPendingClassCard(pendingReq, { sb, onStateChanged }) {
   const clsInfo = pendingReq?.classes;
   const title = clsInfo ? `Lớp ${clsInfo.name} (Khối ${clsInfo.grade_id})` : 'Yêu cầu vào lớp';
-
   const cancelBtn = h(
     'button',
     {
@@ -563,85 +528,35 @@ function buildPendingClassCard(pendingReq, { sb, onStateChanged }) {
     },
     'Hủy yêu cầu'
   );
-
-  return h(
-    'div',
-    { className: 'kv-setting-row is-primary-row' },
-    h(
-      'div',
-      { className: 'kv-setting-left' },
-      h('span', { className: 'kv-setting-icon', 'aria-hidden': 'true' }, iconClass()),
-      h(
-        'div',
-        { className: 'kv-setting-meta' },
-        h('h3', { className: 'kv-setting-name' }, title),
-        h('p', { className: 'kv-setting-desc' }, 'Đang chờ giáo viên chủ nhiệm hoặc quản lý trường duyệt.')
-      )
-    ),
-    h('div', { className: 'kv-setting-right' }, cancelBtn)
-  );
+  return buildSettingStatusRow({
+    iconFn: iconClass,
+    title,
+    desc: 'Đang chờ giáo viên chủ nhiệm hoặc quản lý trường duyệt.',
+    actionBtn: cancelBtn,
+  });
 }
 
-/**
- * Thẻ nhập mã mời lớp.
- */
 function buildClassCodeCard(me, { sb, onJoined }) {
-  const codeInput = h('input', {
-    type: 'text',
-    className: 'kv-app-input',
-    maxLength: 12,
+  return buildInviteInputCard({
+    title: 'Nhập mã mời lớp',
     placeholder: 'Nhập mã mời lớp 8 ký tự',
-    style: { textTransform: 'uppercase' },
+    submitLabel: 'Vào lớp',
+    onSubmit: (val, btn) => submitClassInviteCode(sb, me, val, btn, onJoined),
   });
-
-  const joinBtn = h(
-    'button',
-    {
-      type: 'button',
-      className: 'kv-row-btn',
-      onClick: () => {
-        if (!codeInput.value.trim()) {
-          codeInput.focus();
-          return;
-        }
-        submitClassInviteCode(sb, me, codeInput.value, joinBtn, onJoined);
-      },
-    },
-    'Vào lớp'
-  );
-
-  codeInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      joinBtn.click();
-    }
-  });
-
-  return h(
-    'div',
-    { className: 'kv-app-card' },
-    h('h3', { className: 'kv-app-card-title' }, 'Nhập mã mời lớp'),
-    h('div', { className: 'kv-inline-form', style: { marginTop: '10px' } }, codeInput, joinBtn)
-  );
 }
 
-/**
- * Lọc danh sách lớp theo khối và từ khóa không dấu (tên lớp hoặc tên GVCN).
- */
 function filterSchoolClasses(classes, gradeKey, query) {
   const needle = normalizeSearchText(query);
   return classes.filter((cls) => {
     if (gradeKey !== 'all' && String(cls.grade_id) !== gradeKey) return false;
     if (!needle) return true;
-    const classText = normalizeSearchText(cls.name);
-    const teacherText = normalizeSearchText(cls.homeroom_name);
-    return classText.includes(needle) || teacherText.includes(needle);
+    return (
+      normalizeSearchText(cls.name).includes(needle) ||
+      normalizeSearchText(cls.homeroom_name).includes(needle)
+    );
   });
 }
 
-/**
- * Vẽ danh sách lớp trong trường sau khi lọc.
- */
 function paintClassList(listEl, classes, { gradeKey, query, me, sb, onRequested }) {
   clearEl(listEl);
   const filtered = filterSchoolClasses(classes, gradeKey, query);
@@ -692,9 +607,6 @@ function paintClassList(listEl, classes, { gradeKey, query, me, sb, onRequested 
   }
 }
 
-/**
- * Thẻ tìm lớp trong trường kèm thanh lọc Khối (Tất cả / 10 / 11 / 12) và ô tìm kiếm không dấu.
- */
 function buildClassSearchCard(classes, me, { sb, onRequested, registerCleanup }) {
   let activeGrade = 'all';
 
@@ -755,7 +667,22 @@ export async function renderSchoolSection(container, opts = {}) {
     return;
   }
 
-  const has05b = await probeSchema05b(sb);
+  const retrySelf = () => renderSchoolSection(container, opts);
+
+  let has05b = false;
+  try {
+    has05b = await probeSchema05b(sb);
+  } catch (err) {
+    if (isStaleRender(container, token)) return;
+    container.appendChild(
+      renderTabErrorBox({
+        title: 'Không tải được danh sách trường',
+        message: translateError(err),
+        onRetry: retrySelf,
+      })
+    );
+    return;
+  }
   if (isStaleRender(container, token)) return;
   if (!has05b) {
     container.appendChild(renderStateBox('empty', 'Tính năng trường học hiện chưa khả dụng.'));
@@ -764,7 +691,7 @@ export async function renderSchoolSection(container, opts = {}) {
 
   const reloadSelf = () => {
     if (typeof onStateChanged === 'function') onStateChanged();
-    else renderSchoolSection(container, opts);
+    else retrySelf();
   };
 
   if (me.schoolId) {
@@ -773,9 +700,24 @@ export async function renderSchoolSection(container, opts = {}) {
   }
 
   container.appendChild(renderStateBox('loading', 'Đang tải danh sách trường...'));
-  const { schools, pendingReq } = await fetchSchoolMembershipData(sb, me.id);
+  let result;
+  try {
+    result = await fetchSchoolMembershipData(sb, me.id);
+  } catch (err) {
+    if (isStaleRender(container, token)) return;
+    clearEl(container);
+    container.appendChild(
+      renderTabErrorBox({
+        title: 'Không tải được danh sách trường',
+        message: translateError(err),
+        onRetry: retrySelf,
+      })
+    );
+    return;
+  }
   if (isStaleRender(container, token)) return;
 
+  const { schools, schoolsError, pendingReq } = result;
   await swapLoadingToContent(container, () => {
     if (isStaleRender(container, token)) return;
     const onJoined = (data) => {
@@ -788,6 +730,14 @@ export async function renderSchoolSection(container, opts = {}) {
     if (pendingReq) {
       const pendingSchool = schools.find((s) => s.id === pendingReq.school_id);
       container.appendChild(buildPendingSchoolCard(pendingSchool?.name, { sb, onStateChanged: reloadSelf }));
+    } else if (schoolsError) {
+      container.appendChild(
+        renderTabErrorBox({
+          title: 'Không tải được danh sách trường',
+          message: translateError(schoolsError),
+          onRetry: retrySelf,
+        })
+      );
     } else {
       container.appendChild(buildSchoolSearchCard(schools, me, { sb, onRequested: reloadSelf }));
     }
@@ -812,7 +762,22 @@ export async function renderClassSection(container, opts = {}) {
   const me = getMe();
   if (!sb || !me || !me.schoolId) return;
 
-  const has05b = await probeSchema05b(sb);
+  const retrySelf = () => renderClassSection(container, opts);
+
+  let has05b = false;
+  try {
+    has05b = await probeSchema05b(sb);
+  } catch (err) {
+    if (isStaleRender(container, token)) return;
+    container.appendChild(
+      renderTabErrorBox({
+        title: 'Không tải được danh sách lớp',
+        message: translateError(err),
+        onRetry: retrySelf,
+      })
+    );
+    return;
+  }
   if (isStaleRender(container, token)) return;
   if (!has05b) {
     container.appendChild(renderStateBox('empty', 'Tính năng lớp học hiện chưa khả dụng.'));
@@ -821,7 +786,7 @@ export async function renderClassSection(container, opts = {}) {
 
   const reloadSelf = () => {
     if (typeof onStateChanged === 'function') onStateChanged();
-    else renderClassSection(container, opts);
+    else retrySelf();
   };
 
   const studentClasses = getStudentClasses(me);
@@ -833,9 +798,24 @@ export async function renderClassSection(container, opts = {}) {
   }
 
   container.appendChild(renderStateBox('loading', 'Đang tải danh sách lớp...'));
-  const { pendingReq, classes, listError } = await fetchClassMembershipData(sb, me.id, me.schoolId);
+  let result;
+  try {
+    result = await fetchClassMembershipData(sb, me.id, me.schoolId);
+  } catch (err) {
+    if (isStaleRender(container, token)) return;
+    clearEl(container);
+    container.appendChild(
+      renderTabErrorBox({
+        title: 'Không tải được danh sách lớp',
+        message: translateError(err),
+        onRetry: retrySelf,
+      })
+    );
+    return;
+  }
   if (isStaleRender(container, token)) return;
 
+  const { pendingReq, classes, listError } = result;
   await swapLoadingToContent(container, () => {
     if (isStaleRender(container, token)) return;
     const onJoined = (data) => {
@@ -849,14 +829,24 @@ export async function renderClassSection(container, opts = {}) {
 
     container.appendChild(buildClassCodeCard(me, { sb, onJoined }));
 
-    if (!pendingReq && !listError) {
-      container.appendChild(
-        buildClassSearchCard(classes, me, {
-          sb,
-          onRequested: reloadSelf,
-          registerCleanup,
-        })
-      );
+    if (!pendingReq) {
+      if (listError) {
+        container.appendChild(
+          renderTabErrorBox({
+            title: 'Không tải được danh sách lớp',
+            message: translateError(listError),
+            onRetry: retrySelf,
+          })
+        );
+      } else {
+        container.appendChild(
+          buildClassSearchCard(classes, me, {
+            sb,
+            onRequested: reloadSelf,
+            registerCleanup,
+          })
+        );
+      }
     }
 
     container.appendChild(
@@ -865,9 +855,6 @@ export async function renderClassSection(container, opts = {}) {
   });
 }
 
-/**
- * Dựng tiêu đề nhóm card trên trang Trường & Lớp học.
- */
 function buildSectionCardShell(iconFn, title, bodyEl) {
   return h(
     'section',
@@ -921,7 +908,20 @@ export async function renderSchoolClassManager(container, opts = {}) {
       return;
     }
 
-    const has05b = await probeSchema05b(sb);
+    let has05b = false;
+    try {
+      has05b = await probeSchema05b(sb);
+    } catch (err) {
+      if (isStaleRender(container, token)) return;
+      container.appendChild(
+        renderTabErrorBox({
+          title: 'Không tải được thông tin trường và lớp',
+          message: translateError(err),
+          onRetry: redraw,
+        })
+      );
+      return;
+    }
     if (isStaleRender(container, token)) return;
     if (!has05b) {
       container.appendChild(renderStateBox('empty', 'Tính năng trường và lớp học hiện chưa khả dụng.'));

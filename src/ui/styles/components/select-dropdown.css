@@ -1,0 +1,444 @@
+/* src/ui/styles/components/select-dropdown.css
+ * Custom Select kính tối (.kv-cselect*), Multi-select (.kv-mselect*),
+ * Subject-Grade Picker (.kv-subject-grade-picker*) và bộ chọn nhanh đa trường/lớp (.kv-scope-sub*).
+ */
+
+.kv-cselect {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.15));
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--text, #eef1f6);
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 560;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+  transition:
+    background-color 150ms var(--kv-ease-out),
+    border-color 150ms var(--kv-ease-out),
+    transform 100ms var(--kv-ease-out);
+}
+
+.kv-cselect.is-placeholder {
+  color: var(--muted, #9aa3b2);
+}
+
+.kv-cselect.is-open,
+.kv-cselect:focus-visible {
+  border-color: rgba(255, 255, 255, 0.56);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.kv-cselect:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.kv-cselect:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.kv-cselect-main {
+  min-width: 0;
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kv-cselect-lead {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.kv-cselect-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  flex-shrink: 0;
+}
+
+.kv-cselect-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-cselect-chev {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--muted, #9aa3b2);
+  display: inline-flex;
+  transition: transform 180ms var(--kv-ease-out), color 150ms var(--kv-ease-out);
+}
+
+.kv-cselect-chev > svg {
+  width: 16px;
+  height: 16px;
+}
+
+.kv-cselect.is-open .kv-cselect-chev {
+  transform: rotate(180deg);
+  color: var(--text, #eef1f6);
+}
+
+.kv-cselect-menu {
+  position: fixed;
+  z-index: 220;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border-radius: 15px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: #111113;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transform-origin: top center;
+  overflow: hidden;
+}
+
+.kv-cselect-menu.is-above {
+  transform-origin: bottom center;
+}
+
+.kv-cselect-menu[hidden] {
+  display: none;
+}
+
+.kv-cselect-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 5px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--muted, #9aa3b2);
+  flex-shrink: 0;
+}
+
+.kv-cselect-search[hidden] {
+  display: none;
+}
+
+.kv-cselect-search > svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.kv-cselect-search .kv-cselect-search-input {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text, #eef1f6);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.kv-cselect-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 1px 2px 1px 1px;
+}
+
+.kv-cselect-opt {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text, #eef1f6);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 130ms var(--kv-ease-out), color 130ms var(--kv-ease-out);
+}
+
+.kv-cselect-opt.is-focused {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.kv-cselect-opt.is-selected {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-weight: 680;
+}
+
+.kv-cselect-opt-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.kv-cselect-opt-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.kv-cselect-opt-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-cselect-opt-sub {
+  font-size: 11.5px;
+  color: var(--muted, #9aa3b2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-cselect-check {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  color: #eef1f6;
+  display: inline-flex;
+}
+
+.kv-cselect-check > svg {
+  width: 15px;
+  height: 15px;
+}
+
+.kv-cselect-empty {
+  padding: 14px 10px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted, #9aa3b2);
+}
+
+/* Multi-select dropdown (chọn nhiều lớp cho môn / nhiều môn cho lớp) */
+.kv-mselect-bulk {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 2px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  margin-bottom: 4px;
+}
+
+.kv-mselect-bulk[hidden] {
+  display: none;
+}
+
+.kv-mselect-bulk-btn {
+  border: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: #eef1f6;
+  border-radius: 7px;
+  padding: 4px 9px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 640;
+  cursor: pointer;
+  transition: background-color 140ms var(--kv-ease-out), opacity 140ms ease;
+}
+
+.kv-mselect-bulk-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.kv-mselect-bulk-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.kv-mselect-opt.is-selected .kv-mselect-box {
+  background: #eef1f6;
+  border-color: #eef1f6;
+  color: #0a0d14;
+}
+
+.kv-mselect-opt.is-selected .kv-mselect-box > svg {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* Cặp chọn Môn + Khối kế bên nhau */
+.kv-subject-grade-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.kv-subject-grade-picker.is-full {
+  display: flex;
+  width: 100%;
+}
+
+.kv-subject-grade-picker .kv-sgp-subject {
+  flex: 1 1 190px;
+  min-width: 170px;
+}
+
+.kv-subject-grade-picker .kv-sgp-grade {
+  flex: 0 0 124px;
+  min-width: 112px;
+}
+
+@media (max-width: 480px) {
+  .kv-subject-grade-picker .kv-sgp-subject,
+  .kv-subject-grade-picker .kv-sgp-grade {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
+
+/* Gợi ý tham gia trường & chọn nhanh đa trường/lớp trong popover 3D/Nhẹ */
+.kv-scope-join-hint {
+  width: 100%;
+  margin: 8px 0 4px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  border: 1px dashed rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.05);
+  color: #eef1f6;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 620;
+  text-align: center;
+  cursor: pointer;
+}
+
+.kv-scope-subselect {
+  margin-top: 6px;
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+}
+
+.kv-scope-subbox {
+  margin-top: 6px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.kv-scope-subbox.is-open {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.kv-scope-subhead {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  background: transparent;
+  color: #eef1f6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.kv-scope-sublabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(238, 241, 246, 0.78);
+}
+
+.kv-scope-sublabel strong {
+  color: #fff;
+  font-weight: 650;
+}
+
+.kv-scope-subchev {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: rgba(238, 241, 246, 0.65);
+  transition: transform 0.2s ease;
+}
+
+.kv-scope-subbox.is-open .kv-scope-subchev {
+  transform: rotate(180deg);
+}
+
+.kv-scope-sublist {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 6px 6px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.kv-scope-subopt {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(238, 241, 246, 0.86);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.kv-scope-subopt:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+}
+
+.kv-scope-subopt.is-selected {
+  background: #fff;
+  color: #0b0d14;
+  font-weight: 650;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kv-cselect:hover:not(:disabled):not(.is-open) {
+    background: rgba(255, 255, 255, 0.085);
+    border-color: var(--line-strong, rgba(255, 255, 255, 0.3));
+  }
+  .kv-cselect-opt:hover:not(:disabled):not(.is-selected) {
+    background: rgba(255, 255, 255, 0.08);
+  }
+}

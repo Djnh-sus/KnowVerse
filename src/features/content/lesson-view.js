@@ -6,13 +6,8 @@ import { translateError } from '../../app/errors.js';
 import {
   buildSubjectAccentVars,
   openContributionReader,
-  openClassPostReader,
   openClassPostDirect,
-  openClassPostById,
   openPublicProfileCard,
-  openContributionById,
-  openContributionByCode,
-  openContributionByCodeDialog,
 } from './reader-view.js';
 import { openQuizRunner } from './quiz-runner.js';
 import { openStudyBankHub } from './study-bank-hub.js';
@@ -421,21 +416,4 @@ export function handleSectionUploadClick({ subject, section, source }) {
   }
 
   showToast('Trình soạn bài tạm thời chưa khả dụng, thử lại sau.');
-}
-
-export function initContentFeature() {
-  window.KV_CONTENT = {
-    handleItemSelect: handleSectionItemSelect,
-    handleUploadClick: handleSectionUploadClick,
-    openLesson: openLessonContributionsModal,
-    openReader: openContributionReader,
-    openClassPostById,
-    openQuiz: (opts) => openQuizRunner(opts),
-    openQuizSet: (opts) => openQuizRunner({ source: 'set', mode: 'set', ...opts }),
-    openStudyBank: (opts) => openStudyBankHub(opts),
-    openPublicProfile: openPublicProfileCard,
-    openById: openContributionById,
-    openByCode: openContributionByCode,
-    openByCodeDialog: openContributionByCodeDialog,
-  };
 }

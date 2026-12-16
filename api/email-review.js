@@ -115,10 +115,11 @@ export default async function handler(req, res) {
       return sendJson(res, 409, { error: 'already_reviewed', status: rev.status });
     }
 
-    // Đánh dấu token đã dùng nguyên tử (chống bấm đúp)
+    // Khóa lạc quan token để chống bấm đúp; hoàn nguyên used_at = null nếu _apply_review lỗi tạm thời
+    const claimedAt = new Date().toISOString();
     const { data: usedRows, error: useErr } = await admin
       .from('review_tokens')
-      .update({ used_at: new Date().toISOString() })
+      .update({ used_at: claimedAt })
       .eq('token_hash', tokenHash)
       .is('used_at', null)
       .select('token_hash');
@@ -128,40 +129,71 @@ export default async function handler(req, res) {
       return sendJson(res, 409, { error: 'token_used' });
     }
 
-    let reviewerId = rev.reviewer_id || null;
-    if (!reviewerId || reviewerId === contrib.author_id) {
-      let q = admin.from('profiles').select('id').eq('role', 'admin').limit(1);
-      if (contrib.author_id) q = q.neq('id', contrib.author_id);
-      const { data: adminProf } = await q.maybeSingle();
-      reviewerId = adminProf?.id || rev.reviewer_id || null;
-    }
+    const rollbackTokenClaim = async () => {
+      try {
+        await admin
+          .from('review_tokens')
+          .update({ used_at: null })
+          .eq('token_hash', tokenHash)
+          .eq('used_at', claimedAt);
+      } catch {
+        // Bỏ qua lỗi hoàn nguyên best-effort
+      }
+    };
 
-    const { error: applyErr } = await admin.rpc('_apply_review', {
-      p_revision: rev.id,
-      p_approve: approve,
-      p_note: cleanNote || null,
-      p_by: reviewerId,
-    });
+    let applyErr = null;
+    try {
+      let reviewerId = rev.reviewer_id || null;
+      if (!reviewerId || reviewerId === contrib.author_id) {
+        let q = admin.from('profiles').select('id').eq('role', 'admin').limit(1);
+        if (contrib.author_id) q = q.neq('id', contrib.author_id);
+        const { data: adminProf } = await q.maybeSingle();
+        reviewerId = adminProf?.id || rev.reviewer_id || null;
+      }
+
+      const rpcRes = await admin.rpc('_apply_review', {
+        p_revision: rev.id,
+        p_approve: approve,
+        p_note: cleanNote || null,
+        p_by: reviewerId,
+      });
+      applyErr = rpcRes?.error || null;
+    } catch {
+      await rollbackTokenClaim();
+      return sendJson(res, 500, { error: 'server_error' });
+    }
 
     if (applyErr) {
       const msg = String(applyErr.message || '');
       if (msg.includes('invalid_state')) {
         return sendJson(res, 409, { error: 'already_reviewed' });
       }
+      await rollbackTokenClaim();
       if (msg.includes('note_required')) {
         return sendJson(res, 400, { error: 'note_required' });
       }
       return sendJson(res, 500, { error: 'server_error' });
     }
 
-    // Đẩy ngay mail và Web Push kết quả duyệt cho tác giả (không chặn kết quả trả về nếu lỗi)
-    await Promise.all([
-      processMailOutbox(admin, {
-        maxBatch: 5,
-        siteUrl: resolveSiteUrl(req),
-      }).catch(() => {}),
-      processPushOutbox(admin, { maxBatch: 5 }).catch(() => {}),
-    ]);
+    // Đẩy ngay mail và Web Push kết quả duyệt cho tác giả (best-effort giới hạn ~5s để không gây 504 sau khi đã duyệt xong)
+    const NOTIFY_TIMEOUT_MS = 5000;
+    let notifyTimer = null;
+    try {
+      await Promise.race([
+        Promise.allSettled([
+          processMailOutbox(admin, {
+            maxBatch: 5,
+            siteUrl: resolveSiteUrl(req),
+          }),
+          processPushOutbox(admin, { maxBatch: 5 }),
+        ]),
+        new Promise((resolve) => {
+          notifyTimer = setTimeout(resolve, NOTIFY_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      if (notifyTimer) clearTimeout(notifyTimer);
+    }
 
     return sendJson(res, 200, { ok: true, approved: approve });
   } catch {

@@ -1,0 +1,353 @@
+/* src/ui/styles/components/buttons-inputs.css
+ * Nút bấm, Card, Input, Form, Drawer, Avatar mini, Radio Grid, Dropzone và checkbox an toàn.
+ */
+
+.kv-app-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kv-app-card {
+  padding: 15px 17px;
+  border-radius: var(--radius-md, 16px);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: var(--kv-surface-subtle);
+}
+
+.kv-app-card-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text, #eef1f6);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.kv-app-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--muted, #9aa3b2);
+}
+
+.kv-app-meta {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  color: var(--muted, #9aa3b2);
+}
+
+.kv-app-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.kv-app-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 9px 16px;
+  border-radius: var(--radius-sm, 12px);
+  border: 1px solid transparent;
+  font-size: 13.5px;
+  font-weight: 680;
+  line-height: 1.2;
+  text-align: center;
+  transition: background 0.15s var(--kv-ease-out), border-color 0.15s var(--kv-ease-out), transform 0.1s var(--kv-ease-out), opacity 0.15s ease;
+}
+
+.kv-app-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.kv-app-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.kv-app-btn.is-primary {
+  background: var(--btn-grad, #eef1f6);
+  color: var(--on-accent, #0a0d14);
+}
+
+.kv-app-btn.is-ghost {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: var(--line-strong, rgba(255, 255, 255, 0.24));
+  color: var(--text, #eef1f6);
+}
+
+.kv-app-btn.is-danger {
+  background: var(--kv-danger-bg);
+  border-color: var(--kv-danger-border);
+  color: var(--kv-danger-text);
+}
+
+.kv-app-btn.is-sm {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+}
+
+.kv-btn-compact {
+  min-height: 34px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  border-radius: 10px;
+}
+
+.kv-app-actions-end {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.kv-app-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+}
+
+.kv-app-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text, #eef1f6);
+}
+
+.kv-app-input,
+.kv-app-select,
+.kv-app-textarea {
+  width: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  min-height: 44px;
+  border-radius: var(--radius-sm, 12px);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.16));
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text, #eef1f6);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.15s var(--kv-ease-out), background 0.15s var(--kv-ease-out);
+}
+
+.kv-app-input[type='datetime-local'],
+.kv-app-input[type='date'] {
+  color-scheme: dark;
+}
+
+.kv-app-select option {
+  background: #111113;
+  color: #f4f4f5;
+}
+
+.kv-app-input:focus,
+.kv-app-select:focus,
+.kv-app-textarea:focus {
+  border-color: rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.kv-app-textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+
+.kv-app-err {
+  margin: 0;
+  font-size: 12.5px;
+  color: #f87171;
+}
+
+/* Chống styles/base.css input { width: 100%; padding: 11px 13px } phá vỡ checkbox trong card/hàng chọn hàng loạt */
+.kv-app-card input[type='checkbox'],
+.kv-compact-row input[type='checkbox'],
+.kv-pill-row input[type='checkbox'],
+.kv-bulk-check {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  margin: 0;
+  padding: 0;
+  border-radius: 5px;
+  flex-shrink: 0;
+  accent-color: #eef1f6;
+  cursor: pointer;
+}
+
+.kv-full-seg {
+  display: grid;
+  width: 100%;
+  flex-shrink: 0;
+}
+
+.kv-inline-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.kv-inline-form .kv-app-input,
+.kv-inline-form .kv-app-select {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.kv-inline-form.is-nowrap-desktop {
+  flex-wrap: nowrap;
+}
+
+.kv-inline-form.is-nowrap-desktop > .kv-app-btn {
+  flex-shrink: 0;
+}
+
+@media (max-width: 540px) {
+  .kv-inline-form.is-nowrap-desktop {
+    flex-wrap: wrap;
+  }
+}
+
+.kv-author-inline,
+.kv-author-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--accent, #93c5fd);
+  font: inherit;
+  font-weight: 640;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.kv-radio-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 8px;
+}
+
+.kv-radio-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 13px;
+  border-radius: 13px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.035);
+  cursor: pointer;
+}
+
+.kv-radio-card.is-selected {
+  border-color: rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.kv-radio-card.is-disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.kv-dropzone {
+  padding: 24px 16px;
+  border-radius: 15px;
+  border: 1.5px dashed rgba(255, 255, 255, 0.26);
+  background: rgba(255, 255, 255, 0.03);
+  text-align: center;
+  cursor: pointer;
+}
+
+.kv-dropzone.is-drag {
+  border-color: #eef1f6;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+/* Avatar nhỏ trong danh sách người dùng / user-picker & ngăn kéo "+ Thêm..." */
+.kv-user-mini-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: linear-gradient(145deg, #27272a, #111113);
+  color: #f4f4f5;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.kv-user-mini-avatar > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.kv-avatar-btn {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.14s var(--kv-ease-out), box-shadow 0.15s var(--kv-ease-out);
+}
+
+.kv-avatar-btn:active {
+  transform: scale(0.93);
+}
+
+.kv-drawer-card {
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.045);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kv-drawer-card[hidden] {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kv-app-btn.is-primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+  .kv-app-btn.is-ghost:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .kv-app-btn.is-danger:hover:not(:disabled) {
+    background: rgba(239, 68, 68, 0.26);
+    color: #ffffff;
+  }
+  .kv-avatar-btn:hover {
+    transform: scale(1.06);
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.52);
+  }
+}

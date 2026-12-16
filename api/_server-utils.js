@@ -1,5 +1,37 @@
 // api/_server-utils.js — Tiện ích dùng chung phía máy chủ Vercel (không public route).
+import crypto from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
+
+export function timingSafeEquals(a, b) {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(String(a), 'utf8');
+  const bufB = Buffer.from(String(b), 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export async function authorizeCronOrUser(req, admin) {
+  const cronSecret = (process.env.MAIL_CRON_SECRET || '').trim();
+  const providedCron = (req.headers?.['x-cron-secret'] || extractBearer(req) || '').trim();
+  const isCronAuthorized = Boolean(cronSecret && providedCron && timingSafeEquals(cronSecret, providedCron));
+
+  if (isCronAuthorized) {
+    return { ok: true, isCronAuthorized: true, authUser: null };
+  }
+
+  if (!isSameOrigin(req)) {
+    return { ok: false, status: 403, error: 'forbidden_origin' };
+  }
+  const token = extractBearer(req);
+  if (!token) {
+    return { ok: false, status: 401, error: 'unauthorized' };
+  }
+  const { data: who, error: whoErr } = await admin.auth.getUser(token);
+  if (whoErr || !who?.user) {
+    return { ok: false, status: 401, error: 'unauthorized' };
+  }
+  return { ok: true, isCronAuthorized: false, authUser: who.user };
+}
 
 export function sendJson(res, status, payload) {
   res.statusCode = status;

@@ -11,6 +11,7 @@ import {
 } from './bottom-dock.js';
 import {
   openShellPage,
+  cancelPendingShellOpen,
   closeShellPage,
   pushShellSubView,
   popShellSubView,
@@ -62,6 +63,7 @@ function handleDockNavigate(key) {
   const isNavCurrent = () => mySeq === navSeq;
 
   if (key === 'home') {
+    cancelPendingShellOpen();
     setBottomDockActive('home');
     if (currentId) closeShellPage();
     else window.LiteMotionFX?.startPageLenis?.();
@@ -69,6 +71,8 @@ function handleDockNavigate(key) {
   }
 
   if (currentId === key) {
+    cancelPendingShellOpen();
+    setBottomDockActive(key);
     if (getShellViewDepth() > 1) {
       popShellSubView();
     }
@@ -83,20 +87,23 @@ function handleDockNavigate(key) {
       window.LiteMotionFX?.stopPageLenis?.();
     }
     const result = typeof opener === 'function' ? opener(isNavCurrent) : null;
-    if (!isLiteFromHome) return;
-    const resumeIfNotOpened = () => {
+    const settleAfterOpen = () => {
       if (!isNavCurrent()) return;
-      if (!getActiveShellPageId()) {
+      const actualId = getActiveShellPageId();
+      if (actualId !== key) {
+        setBottomDockActive(actualId || 'home');
+      }
+      if (isLiteFromHome && !actualId) {
         window.LiteMotionFX?.startPageLenis?.();
       }
     };
     if (result && typeof result.then === 'function') {
-      result.then(resumeIfNotOpened, (err) => {
-        resumeIfNotOpened();
+      result.then(settleAfterOpen, (err) => {
+        settleAfterOpen();
         console.error('[KV_SHELL] open dock page error:', err);
       });
     } else {
-      resumeIfNotOpened();
+      settleAfterOpen();
     }
   };
 
@@ -105,7 +112,7 @@ function handleDockNavigate(key) {
     return;
   }
   if (key === 'manage') {
-    openDockTarget(() => window.KV_MANAGE?.open?.());
+    openDockTarget((guard) => window.KV_MANAGE?.open?.(null, { isNavCurrent: guard }));
     return;
   }
   if (key === 'notifications') {
@@ -158,12 +165,26 @@ export function initShellCoordinator() {
     openClasses: () => handleDockNavigate('classes'),
     openManage: (sec) => {
       const mySeq = ++navSeq;
+      const isNavCurrent = () => mySeq === navSeq;
       setBottomDockActive('manage');
       const leavingHome = !getActiveShellPageId() && document.body.classList.contains('lite');
       if (leavingHome) window.LiteMotionFX?.stopPageLenis?.();
-      window.KV_MANAGE?.open?.(sec || null);
-      if (leavingHome && mySeq === navSeq && !getActiveShellPageId()) {
-        window.LiteMotionFX?.startPageLenis?.();
+      const result = window.KV_MANAGE?.open?.(sec || null, { isNavCurrent });
+      const settle = () => {
+        if (!isNavCurrent()) return;
+        const actualId = getActiveShellPageId();
+        if (actualId !== 'manage') setBottomDockActive(actualId || 'home');
+        if (leavingHome && !actualId) {
+          window.LiteMotionFX?.startPageLenis?.();
+        }
+      };
+      if (result && typeof result.then === 'function') {
+        result.then(settle, (err) => {
+          settle();
+          console.error('[KV_SHELL] openManage error:', err);
+        });
+      } else {
+        settle();
       }
     },
   };

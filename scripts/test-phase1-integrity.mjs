@@ -116,11 +116,12 @@ async function testMarkerApplierShortAnswerWithPipe() {
     {
       lines: [
         'Câu 1: Viết phương trình giá trị tuyệt đối thỏa mãn đề bài.',
+        'Đáp án: |x| = 5',
         'Lời giải: Ta rút ra kết quả cuối cùng là |x| = 5.',
       ],
       result: {
         title: 'Đề kiểm tra ký tự pipe',
-        compact_questions: ['short|1|| |x| = 5|2'],
+        compact_questions: ['short|1|| |x| = 5|3'],
         answer_key: [],
       },
     },
@@ -139,7 +140,7 @@ async function testMarkerApplierShortAnswerWithPipe() {
   const explainJson = JSON.stringify(q.explain || null);
   assert.ok(
     explainJson.includes('|x| = 5'),
-    `Trường giải thích (cột cuối |2) bị lệch khi đáp án chứa "|": ${explainJson}`
+    `Trường giải thích (cột cuối |3) bị lệch khi đáp án chứa "|": ${explainJson}`
   );
 
   console.log('PASS [2/5] marker-applier.js giữ trọn đáp án ngắn chứa "|" (|x| = 5) và đúng cột lời giải');
@@ -230,13 +231,13 @@ async function testDecoupledExportsAndShellCoordinator() {
   );
   const deduped = sessionMod.dedupeMyStudentClasses({
     classes: [
-      { id: 'cls-1', name: '12A1', my_role: 'student' },
-      { id: 'cls-1', name: '12A1', my_role: 'student' },
-      { id: 'cls-2', name: '12A2', my_role: 'teacher' },
+      { class_id: 'cls-1', name: '12A1', my_role: 'student' },
+      { class_id: 'cls-1', name: '12A1', my_role: 'student' },
+      { class_id: 'cls-2', name: '12A2', my_role: 'teacher' },
     ],
   });
   assert.equal(deduped.length, 1, 'dedupeMyStudentClasses phải lọc trùng và chỉ giữ lớp học sinh');
-  assert.equal(deduped[0].id, 'cls-1');
+  assert.equal(deduped[0].class_id, 'cls-1');
 
   const coordPath = resolve(REPO_ROOT, 'src/ui/shell/shell-coordinator.js');
   const coordImports = extractRelativeStaticImports(coordPath).map(toPosixRel);
@@ -275,9 +276,13 @@ async function runPhase1IntegrityTests() {
 
 if (process.argv.includes('--all')) {
   const selfName = basename(__filename);
+  const requiredSuites = ['test-architecture-integrity.mjs'];
   const otherTests = readdirSync(SCRIPTS_DIR)
     .filter((name) => /^test-.*\.mjs$/i.test(name) && name !== selfName)
     .sort();
+  for (const reqName of requiredSuites) {
+    assert.ok(otherTests.includes(reqName), `Thiếu bộ kiểm thử bắt buộc trong --all: scripts/${reqName}`);
+  }
 
   let failed = 0;
   for (const name of otherTests) {

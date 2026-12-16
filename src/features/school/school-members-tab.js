@@ -1,14 +1,18 @@
-// src/features/school/school-members-tab.js — Tab "Thành viên" và mã mời trường.
+// src/features/school/school-members-tab.js — Tab "Thành viên" và mã mời trường (phân trang "Tải thêm" & duyệt hàng loạt).
 import { isMissingSchemaError } from '../../app/capabilities.js';
 import { refreshSession } from '../../app/session.js';
 import { translateError } from '../../app/errors.js';
-import { triggerPushOutbox } from '../../app/push-client.js';
 import { openPublicProfileCard } from '../content/reader-view.js';
+import { createLoadMoreRow } from '../shared/contribution-row.js';
+import { buildInviteCodeCard, buildJoinRequestsCard } from '../shared/invite-and-requests-cards.js';
+import { createAsyncTabController } from '../../ui/async-tab-controller.js';
 import { createUserPicker } from '../../ui/user-picker.js';
 import { createMiniAvatar } from '../../ui/list-rows.js';
-import { h, clearEl, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
+import { h, clearEl } from '../../ui/dom.js';
 import { openConfirmDialog } from '../../ui/modal.js';
 import { showToast } from '../../ui/toast.js';
+
+const PAGE_SIZE = 50;
 
 function buildMemberAvatar(displayName, avatarPath, userId = null) {
   return createMiniAvatar({
@@ -20,108 +24,19 @@ function buildMemberAvatar(displayName, avatarPath, userId = null) {
   });
 }
 
-function buildSchoolInviteCard(sb, activeSchoolId, inviteCode, onReload) {
-  return h(
-    'div',
-    { className: 'kv-app-card kv-app-stack' },
-    h('h3', { className: 'kv-app-card-title' }, 'Mã mời tham gia trường'),
-    h(
-      'div',
-      { className: 'kv-inline-form', style: { justifyContent: 'space-between' } },
-      h(
-        'span',
-        { className: 'kv-chip', style: { fontSize: '14px', letterSpacing: '0.1em' } },
-        inviteCode ? inviteCode : 'Đang tắt'
-      ),
-      h(
-        'div',
-        { className: 'kv-pill-row' },
-        inviteCode
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'kv-app-btn is-ghost is-sm',
-                onClick: () =>
-                  navigator.clipboard?.writeText(inviteCode).then(() => showToast('Đã sao chép mã mời!')),
-              },
-              'Sao chép'
-            )
-          : null,
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'kv-app-btn is-primary is-sm',
-            onClick: async () => {
-              const { error } = await sb.rpc('school_set_invite', { p_school: activeSchoolId, p_enabled: true });
-              if (error) showToast(translateError(error));
-              else {
-                showToast(inviteCode ? 'Đã đổi sang mã mời mới.' : 'Đã bật mã mời trường.');
-                onReload();
-              }
-            },
-          },
-          inviteCode ? 'Đổi mã' : 'Bật mã mời'
-        ),
-        inviteCode
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'kv-app-btn is-danger is-sm',
-                onClick: async () => {
-                  const { error } = await sb.rpc('school_set_invite', { p_school: activeSchoolId, p_enabled: false });
-                  if (error) showToast(translateError(error));
-                  else {
-                    showToast('Đã tắt mã mời trường.');
-                    onReload();
-                  }
-                },
-              },
-              'Tắt mã'
-            )
-          : null
-      )
-    )
-  );
-}
-
-function buildSchoolJoinRequestsCard(sb, reqs, onReload) {
-  if (!reqs.length) return null;
-  return h(
-    'div',
-    { className: 'kv-app-card kv-app-stack' },
-    h('h3', { className: 'kv-app-card-title' }, `Yêu cầu xin vào trường (${reqs.length})`),
-    reqs.map((rq) => {
-      const rqName = rq.profiles?.display_name || rq.user_id;
-      const handleDecision = async (approve) => {
-        const { error } = await sb.rpc('school_handle_join_request', { p_request: rq.id, p_approve: approve });
-        if (error) showToast(translateError(error));
-        else {
-          triggerPushOutbox();
-          showToast(approve ? 'Đã duyệt thành viên vào trường.' : 'Đã từ chối yêu cầu.');
-          onReload();
-        }
-      };
-      return h(
-        'div',
-        { className: 'kv-compact-row is-multi-action' },
-        h(
-          'div',
-          { className: 'kv-pill-row', style: { minWidth: 0, flex: '1 1 0', flexWrap: 'nowrap', alignItems: 'center' } },
-          buildMemberAvatar(rqName, rq.profiles?.avatar_path, rq.user_id),
-          h('span', { className: 'kv-compact-title' }, `${rqName} · ${formatDateTime(rq.created_at)}`)
-        ),
-        h(
-          'div',
-          { className: 'kv-pill-row' },
-          h('button', { type: 'button', className: 'kv-app-btn is-primary is-sm', onClick: () => handleDecision(true) }, 'Duyệt'),
-          h('button', { type: 'button', className: 'kv-app-btn is-danger is-sm', onClick: () => handleDecision(false) }, 'Từ chối')
-        )
-      );
-    })
-  );
+async function fetchRoleBadgesIntoMap(sb, schoolId, memberBatch, roleBadgesByUser) {
+  if (!Array.isArray(memberBatch) || !memberBatch.length) return;
+  const badgeRes = await sb.rpc('list_user_role_badges', {
+    p_users: memberBatch.map((m) => m.id),
+    p_school: schoolId,
+  });
+  if (!badgeRes.error && Array.isArray(badgeRes.data)) {
+    badgeRes.data.forEach((row) => {
+      if (row?.user_id && Array.isArray(row.badges)) {
+        roleBadgesByUser.set(row.user_id, row.badges);
+      }
+    });
+  }
 }
 
 function buildAddMemberDrawer(sb, activeSchoolId, onReload) {
@@ -295,116 +210,234 @@ function buildSchoolMemberRow(m, { sb, me, activeSchoolId, roleBadgesByUser, onR
 
 export async function renderSchoolMembersTab(ctx) {
   const { sb, me, activeSchoolId, bodyHost, ws, setSubCleanup } = ctx;
-  clearEl(bodyHost);
-  bodyHost.appendChild(renderStateBox('loading', 'Đang tải thông tin thành viên trường...'));
-
-  const [inviteRes, reqRes, membersRes] = await Promise.all([
-    sb.from('school_invites').select('school_id, code').eq('school_id', activeSchoolId).maybeSingle(),
-    sb
-      .from('school_join_requests')
-      .select('id, user_id, status, created_at, profiles!school_join_requests_user_id_fkey(display_name, avatar_path)')
-      .eq('school_id', activeSchoolId)
-      .eq('status', 'pending')
-      .order('created_at', { ascending: true }),
-    sb
-      .from('profiles')
-      .select('id, display_name, avatar_path, is_teacher, role, created_at')
-      .eq('school_id', activeSchoolId)
-      .order('is_teacher', { ascending: false })
-      .order('display_name')
-      .range(0, 99),
-  ]);
-
-  const members = membersRes.data || [];
-  const roleBadgesByUser = new Map();
-  if (members.length > 0) {
-    const badgeRes = await sb.rpc('list_user_role_badges', {
-      p_users: members.map((m) => m.id),
-      p_school: activeSchoolId,
-    });
-    if (!badgeRes.error && Array.isArray(badgeRes.data)) {
-      badgeRes.data.forEach((row) => {
-        if (row?.user_id && Array.isArray(row.badges)) {
-          roleBadgesByUser.set(row.user_id, row.badges);
-        }
-      });
-    }
-  }
-
-  const reload = () => renderSchoolMembersTab(ctx);
-  const inviteCard = buildSchoolInviteCard(sb, activeSchoolId, inviteRes.data?.code || null, reload);
-  const reqCard = buildSchoolJoinRequestsCard(sb, reqRes.data || [], reload);
-  const { addDrawer, toggleBtn, destroy } = buildAddMemberDrawer(sb, activeSchoolId, reload);
 
   let memberFilter = '';
-  const memListHost = h('div', { className: 'kv-app-stack' });
-  const memCard = h(
-    'div',
-    { className: 'kv-app-card kv-app-stack' },
-    h(
-      'div',
-      { className: 'kv-q-head is-single-action' },
-      h(
-        'div',
-        null,
-        h('h3', { className: 'kv-app-card-title', style: { margin: 0 } }, `Thành viên trường (${members.length})`),
-        h(
-          'p',
-          { className: 'kv-app-meta', style: { margin: '2px 0 0' } },
-          'Cấp quyền Giáo viên độc lập trong trường này để có thể phân công Quản lý lớp hoặc Quản lý môn.'
-        )
-      ),
-      toggleBtn
-    ),
-    addDrawer,
-    memListHost
-  );
+  let drawerDestroy = null;
 
-  function drawMembers() {
-    clearEl(memListHost);
-    const filtered = memberFilter
-      ? members.filter((m) => {
-          const badges = roleBadgesByUser.get(m.id) || [];
-          const badgeTxt = badges.map((b) => b.label || '').join(' ');
-          return `${m.display_name || ''} ${m.is_teacher ? 'giáo viên' : 'học sinh'} ${badgeTxt}`
-            .toLowerCase()
-            .includes(memberFilter);
-        })
-      : members;
-
-    if (!filtered.length) {
-      memListHost.appendChild(
-        h(
-          'p',
-          { className: 'kv-app-meta', style: { margin: 0 } },
-          memberFilter ? 'Không tìm thấy thành viên khớp từ khóa.' : 'Trường chưa có thành viên nào.'
-        )
-      );
-      return;
+  const disposeDrawer = () => {
+    if (!drawerDestroy) return;
+    try {
+      drawerDestroy();
+    } catch {
+      // Bỏ qua
     }
+    drawerDestroy = null;
+  };
 
-    filtered.forEach((m) => {
-      memListHost.appendChild(
-        buildSchoolMemberRow(m, { sb, me, activeSchoolId, roleBadgesByUser, onReload: reload })
+  ws.setTopBar({ title: 'Thành viên và mã mời trường' });
+
+  const tabCtrl = createAsyncTabController({
+    container: bodyHost,
+    loadingText: 'Đang tải thông tin thành viên trường...',
+    errorTitle: 'Không tải được danh sách thành viên',
+    onLoad: async ({ isCurrent }) => {
+      const [inviteRes, reqRes, membersRes] = await Promise.all([
+        sb.from('school_invites').select('school_id, code').eq('school_id', activeSchoolId).maybeSingle(),
+        sb
+          .from('school_join_requests')
+          .select('id, user_id, status, created_at, profiles!school_join_requests_user_id_fkey(display_name, avatar_path)')
+          .eq('school_id', activeSchoolId)
+          .eq('status', 'pending')
+          .order('created_at', { ascending: true }),
+        sb
+          .from('profiles')
+          .select('id, display_name, avatar_path, is_teacher, role, created_at')
+          .eq('school_id', activeSchoolId)
+          .order('is_teacher', { ascending: false })
+          .order('display_name')
+          .range(0, PAGE_SIZE - 1),
+      ]);
+      if (membersRes.error) throw membersRes.error;
+      if (inviteRes.error && !isMissingSchemaError(inviteRes.error)) throw inviteRes.error;
+      if (reqRes.error && !isMissingSchemaError(reqRes.error)) throw reqRes.error;
+
+      const members = Array.isArray(membersRes.data) ? membersRes.data : [];
+      const roleBadgesByUser = new Map();
+      await fetchRoleBadgesIntoMap(sb, activeSchoolId, members, roleBadgesByUser);
+      if (!isCurrent()) return null;
+
+      return {
+        inviteCode: inviteRes.data?.code || null,
+        reqs: Array.isArray(reqRes.data) ? reqRes.data : [],
+        members,
+        hasMore: members.length === PAGE_SIZE,
+        roleBadgesByUser,
+      };
+    },
+    onRender: (data, { isCurrent }) => {
+      if (!data) return;
+      disposeDrawer();
+
+      const { inviteCode, reqs, members, roleBadgesByUser } = data;
+      let hasMore = data.hasMore;
+      let loadingMore = false;
+
+      const reload = () => tabCtrl.reload();
+
+      const inviteCard = buildInviteCodeCard({
+        title: 'Mã mời tham gia trường',
+        inviteCode,
+        copyToast: 'Đã sao chép mã mời!',
+        onEnable: async () => {
+          const { error } = await sb.rpc('school_set_invite', { p_school: activeSchoolId, p_enabled: true });
+          if (error) showToast(translateError(error));
+          else {
+            showToast(inviteCode ? 'Đã đổi sang mã mời mới.' : 'Đã bật mã mời trường.');
+            reload();
+          }
+        },
+        onDisable: async () => {
+          const { error } = await sb.rpc('school_set_invite', { p_school: activeSchoolId, p_enabled: false });
+          if (error) showToast(translateError(error));
+          else {
+            showToast('Đã tắt mã mời trường.');
+            reload();
+          }
+        },
+      });
+
+      const reqCard = buildJoinRequestsCard({
+        title: `Yêu cầu xin vào trường (${reqs.length})`,
+        requests: reqs,
+        avatarFallbackChar: 'T',
+        approveToast: 'Đã duyệt thành viên vào trường.',
+        rejectToast: 'Đã từ chối yêu cầu.',
+        enableBulk: true,
+        compact: false,
+        concurrency: 4,
+        onHandleOne: (rq, approve) =>
+          sb.rpc('school_handle_join_request', { p_request: rq.id, p_approve: approve }),
+        onReload: reload,
+      });
+
+      const drawer = buildAddMemberDrawer(sb, activeSchoolId, reload);
+      drawerDestroy = drawer.destroy;
+
+      const memTitleEl = h('h3', { className: 'kv-app-card-title', style: { margin: 0 } }, '');
+      const syncMemTitle = () => {
+        memTitleEl.textContent = `Thành viên trường (${members.length}${hasMore ? '+' : ''})`;
+      };
+      syncMemTitle();
+
+      const memListHost = h('div', { className: 'kv-app-stack' });
+      const loadMoreRow = createLoadMoreRow({
+        buttonLabel: 'Tải thêm',
+        loadingLabel: 'Đang tải thêm...',
+        onLoadMore: async () => {
+          if (loadingMore || !hasMore) return;
+          loadingMore = true;
+          loadMoreRow.update({ hasMore, loading: true, shownCount: members.length, itemLabel: 'thành viên' });
+          try {
+            const offset = members.length;
+            const { data: batch, error } = await sb
+              .from('profiles')
+              .select('id, display_name, avatar_path, is_teacher, role, created_at')
+              .eq('school_id', activeSchoolId)
+              .order('is_teacher', { ascending: false })
+              .order('display_name')
+              .range(offset, offset + PAGE_SIZE - 1);
+            if (error) throw error;
+            if (!isCurrent()) return;
+
+            const nextRows = Array.isArray(batch) ? batch : [];
+            if (nextRows.length) {
+              await fetchRoleBadgesIntoMap(sb, activeSchoolId, nextRows, roleBadgesByUser);
+              if (!isCurrent()) return;
+              members.push(...nextRows);
+            }
+            hasMore = nextRows.length === PAGE_SIZE;
+            syncMemTitle();
+          } catch (err) {
+            if (!isCurrent()) return;
+            showToast(translateError(err));
+          } finally {
+            loadingMore = false;
+            if (isCurrent()) drawMembers();
+          }
+        },
+      });
+
+      const memCard = h(
+        'div',
+        { className: 'kv-app-card kv-app-stack' },
+        h(
+          'div',
+          { className: 'kv-q-head is-single-action' },
+          h(
+            'div',
+            null,
+            memTitleEl,
+            h(
+              'p',
+              { className: 'kv-app-meta', style: { margin: '2px 0 0' } },
+              'Cấp quyền Giáo viên độc lập trong trường này để có thể phân công Quản lý lớp hoặc Quản lý môn.'
+            )
+          ),
+          drawer.toggleBtn
+        ),
+        drawer.addDrawer,
+        memListHost,
+        loadMoreRow.element
       );
-    });
-  }
 
-  ws.setTopBar({
-    title: 'Thành viên và mã mời trường',
-    searchPlaceholder: 'Tìm thành viên trường theo tên hoặc nhãn phân quyền...',
-    debounceMs: 120,
-    onSearch: (q) => {
-      memberFilter = String(q || '').trim().toLowerCase();
+      function drawMembers() {
+        clearEl(memListHost);
+        const filtered = memberFilter
+          ? members.filter((m) => {
+              const badges = roleBadgesByUser.get(m.id) || [];
+              const badgeTxt = badges.map((b) => b.label || '').join(' ');
+              return `${m.display_name || ''} ${m.is_teacher ? 'giáo viên' : 'học sinh'} ${badgeTxt}`
+                .toLowerCase()
+                .includes(memberFilter);
+            })
+          : members;
+
+        if (!filtered.length) {
+          memListHost.appendChild(
+            h(
+              'p',
+              { className: 'kv-app-meta', style: { margin: 0 } },
+              memberFilter ? 'Không tìm thấy thành viên khớp từ khóa.' : 'Trường chưa có thành viên nào.'
+            )
+          );
+        } else {
+          filtered.forEach((m) => {
+            memListHost.appendChild(
+              buildSchoolMemberRow(m, { sb, me, activeSchoolId, roleBadgesByUser, onReload: reload })
+            );
+          });
+        }
+
+        loadMoreRow.update({
+          hasMore,
+          loading: loadingMore,
+          shownCount: filtered.length,
+          itemLabel: 'thành viên',
+        });
+      }
+
+      ws.setTopBar({
+        title: 'Thành viên và mã mời trường',
+        searchPlaceholder: 'Tìm thành viên trường theo tên hoặc nhãn phân quyền...',
+        searchValue: memberFilter,
+        debounceMs: 120,
+        onSearch: (q) => {
+          memberFilter = String(q || '').trim().toLowerCase();
+          drawMembers();
+        },
+      });
       drawMembers();
+
+      bodyHost.appendChild(inviteCard);
+      if (reqCard) bodyHost.appendChild(reqCard);
+      bodyHost.appendChild(memCard);
     },
   });
-  drawMembers();
 
-  setSubCleanup(destroy);
-  await swapLoadingToContent(bodyHost, () => {
-    bodyHost.append(inviteCard);
-    if (reqCard) bodyHost.appendChild(reqCard);
-    bodyHost.appendChild(memCard);
+  setSubCleanup?.(() => {
+    tabCtrl.destroy();
+    disposeDrawer();
   });
+
+  await tabCtrl.run();
 }

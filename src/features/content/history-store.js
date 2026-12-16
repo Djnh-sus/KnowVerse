@@ -137,15 +137,26 @@ export async function fetchMyQuizAttempts(limit = 25) {
   const sb = window.KV_SB;
   if (!me?.id || !sb) return [];
 
-  const { data, error } = await sb
+  let res = await sb
     .from('quiz_attempts')
     .select(
-      'id, lesson_id, source, contribution_id, revision_id, question_count, correct_count, score, time_limit_sec, duration_sec, submitted_at, lessons(title, subjects(name, grade_id))'
+      'id, lesson_id, subject_id, source, contribution_id, revision_id, question_count, correct_count, score, time_limit_sec, duration_sec, submitted_at, subjects(name, full_name, grade_id), lessons(title, subjects(name, full_name, grade_id))'
     )
     .eq('user_id', me.id)
     .order('submitted_at', { ascending: false })
     .range(0, Math.max(0, limit - 1));
 
-  if (error || !Array.isArray(data)) return [];
-  return data;
+  if (res.error && isMissingSchemaError(res.error)) {
+    res = await sb
+      .from('quiz_attempts')
+      .select(
+        'id, lesson_id, source, contribution_id, revision_id, question_count, correct_count, score, time_limit_sec, duration_sec, submitted_at, lessons(title, subjects(name, grade_id))'
+      )
+      .eq('user_id', me.id)
+      .order('submitted_at', { ascending: false })
+      .range(0, Math.max(0, limit - 1));
+  }
+
+  if (res.error || !Array.isArray(res.data)) return [];
+  return res.data;
 }

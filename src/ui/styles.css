@@ -1,8 +1,57 @@
-/* src/ui/styles.css — Entry tổng hợp các module CSS giao diện ứng dụng (Vite tự đóng gói). */
-@import './styles/tokens-modal.css';
-@import './styles/components.css';
-@import './styles/content-views.css';
-@import './styles/editor-shared.css';
-@import './styles/manage-workspace.css';
-@import './styles/upload-composer.css';
-@import './styles/dock-page.css';
+/* src/ui/styles.css — Entry tổng hợp các module CSS ứng dụng theo thứ tự tầng rõ ràng (Vite tự đóng gói).
+ *
+ * KIỂM TRA AN TOÀN @layer (Spec 016):
+ * - styles/base.css và styles/portal.css (nạp unlayered từ index.html) có các rule toàn cục unlayered:
+ *   button/input/label reset (font: inherit; color: inherit; display: block; width: 100%; padding: 11px 13px)
+ *   và 23 class .kv-* trùng trực tiếp (.kv-app-body, .kv-chip, .kv-seg*, .kv-setting-*, .kv-shell-scroll, ...).
+ * - Theo CSS Cascade Level 5, CSS unlayered luôn thắng CSS trong @layer bất kể specificity.
+ * - Vì vậy chỉ đưa tầng nền không xung đột (`tokens`, `base`) vào `@layer tokens, base;`
+ *   và giữ `components`, `layout`, `features`, `overrides` unlayered theo đúng thứ tự cascade nghiêm ngặt
+ *   để 100% nút bấm, input, checkbox, modal, Quiz/Roadmap Pha 3 và bản vá mobile Spec 012 không bị ghi đè ngược.
+ */
+
+@layer tokens, base;
+
+/* 1. Tokens (@layer tokens) */
+@import './styles/tokens/tokens.css' layer(tokens);
+
+/* 2. Base utilities (@layer base) */
+@import './styles/base/scrollbar.css' layer(base);
+
+/* 3. Components (unlayered — thứ tự thấp nhất trong nhóm unlayered ứng dụng) */
+@import './styles/components/modal.css';
+@import './styles/components/toast-loader.css';
+@import './styles/components/buttons-inputs.css';
+@import './styles/components/list-rows-bulk.css';
+@import './styles/components/select-dropdown.css';
+@import './styles/components/datetime-picker.css';
+@import './styles/components/pills-tabs.css';
+
+/* 4. Layout (unlayered — manage-workspace trước shell-surface để .kv-shell-manage-wrap ghi đè sạch) */
+@import './styles/layout/manage-stage.css';
+@import './styles/layout/manage-workspace.css';
+@import './styles/layout/bottom-dock.css';
+@import './styles/layout/shell-surface.css';
+
+/* 5. Features (unlayered — mỗi phân khu 1 tệp gọn <450L) */
+@import './styles/features/reader-view.css';
+@import './styles/features/classroom-review.css';
+@import './styles/features/quiz-runner.css';
+@import './styles/features/quiz-setup.css';
+@import './styles/features/quiz-navigator.css';
+@import './styles/features/study-bank-hub.css';
+@import './styles/features/editor-tiptap.css';
+@import './styles/features/quiz-builder.css';
+@import './styles/features/upload-composer.css';
+@import './styles/features/upload-ai-share.css';
+@import './styles/features/manage-cards-tables.css';
+@import './styles/features/admin-school.css';
+@import './styles/features/system-bank-admin.css';
+@import './styles/features/profile-settings.css';
+@import './styles/features/profile-roadmap.css';
+@import './styles/features/notifications.css';
+
+/* 6. Overrides & Mobile Responsive (unlayered — nạp cuối cùng, giữ trọn Spec 012 & reduced-motion) */
+@import './styles/overrides/mobile-workspace.css';
+@import './styles/overrides/mobile-responsive.css';
+@import './styles/overrides/accessibility.css';

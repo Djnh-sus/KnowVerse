@@ -1,37 +1,14 @@
-// src/ui/datetime-picker.js — Bộ chọn ngày giờ kính tối đồng bộ giao diện KnowVerse (thay thế datetime-local mặc định).
-import { h, clearEl, svgEl } from './dom.js';
-import { prefersReducedMotion } from './modal.js';
-import { pushNavLayer, removeNavLayer, NAV_PRIORITIES } from '../app/nav-stack.js';
+// src/ui/datetime-picker.js — Bộ chọn ngày giờ kính tối đồng bộ giao diện KnowVerse (dùng popover-engine).
+import { h, clearEl } from './dom.js';
+import { iconCalendar, iconChevronLeft, iconChevronRight } from './icons.js';
+import { createFloatingPopover } from './popover-engine.js';
 
-let activePickerCloser = null;
 const PICKER_NAV_ID = 'kv-datetime-picker';
-
 const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
 const MINUTE_CHOICES = [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 59];
 
 function pad2(n) {
   return String(Math.max(0, Math.floor(Number(n) || 0))).padStart(2, '0');
-}
-
-function iconCalendar() {
-  return svgEl(
-    '0 0 24 24',
-    [
-      { tag: 'rect', x: 3, y: 4, width: 18, height: 18, rx: 2, ry: 2 },
-      { tag: 'line', x1: 16, y1: 2, x2: 16, y2: 6 },
-      { tag: 'line', x1: 8, y1: 2, x2: 8, y2: 6 },
-      { tag: 'line', x1: 3, y1: 10, x2: 21, y2: 10 },
-    ],
-    { strokeWidth: 1.9 }
-  );
-}
-
-function iconChevronLeft() {
-  return svgEl('0 0 24 24', [{ tag: 'polyline', points: '15 18 9 12 15 6' }], { strokeWidth: 2 });
-}
-
-function iconChevronRight() {
-  return svgEl('0 0 24 24', [{ tag: 'polyline', points: '9 18 15 12 9 6' }], { strokeWidth: 2 });
 }
 
 function parseDateValue(raw) {
@@ -85,6 +62,7 @@ function isSameDay(a, b) {
 
 /**
  * Tạo bộ chọn ngày & giờ kính tối thay thế <input type="datetime-local">.
+ * Trả về cả `element` lẫn `el` để tương thích ngược mọi nơi gọi.
  * @param {{ value?: string|Date|null, placeholder?: string, disabled?: boolean, ariaLabel?: string, onChange?: (localStr: string, isoStr: string|null) => void }} [cfg]
  */
 export function createCustomDateTimePicker({
@@ -98,7 +76,6 @@ export function createCustomDateTimePicker({
   let viewYear = (selectedDate || new Date()).getFullYear();
   let viewMonth = (selectedDate || new Date()).getMonth();
   let isDisabled = Boolean(disabled);
-  let isOpen = false;
 
   const labelEl = h('span', { className: 'kv-cselect-label' });
   const iconWrap = h('span', { className: 'kv-dtp-trigger-ico', 'aria-hidden': 'true' }, iconCalendar());
@@ -144,7 +121,7 @@ export function createCustomDateTimePicker({
   const doneBtn = h('button', { type: 'button', className: 'kv-app-btn kv-btn-compact is-primary' }, 'Xong');
   const footer = h('div', { className: 'kv-dtp-footer' }, clearBtn, h('div', { className: 'kv-dtp-footer-right' }, todayBtn, doneBtn));
 
-  const popover = h(
+  const popoverEl = h(
     'div',
     {
       className: 'kv-dtp-popover',
@@ -270,120 +247,33 @@ export function createCustomDateTimePicker({
     if (selM) selM.scrollIntoView({ block: 'center', behavior: 'instant' });
   }
 
-  function positionPopover() {
-    if (!isOpen || !trigger.isConnected) {
-      closePopover(true);
-      return;
-    }
-    const rect = trigger.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const popW = Math.min(392, vw - 16);
-    popover.style.width = `${popW}px`;
-
-    const estH = Math.min(popover.offsetHeight || 346, Math.max(120, vh - 16));
-    const spaceBelow = vh - rect.bottom - 10;
-    const spaceAbove = rect.top - 10;
-    const openAbove = spaceBelow < estH && spaceAbove > spaceBelow;
-
-    const maxTop = Math.max(8, vh - estH - 8);
-    const top = openAbove
-      ? Math.max(8, Math.min(maxTop, rect.top - estH - 6))
-      : Math.max(8, Math.min(maxTop, rect.bottom + 6));
-    const left = Math.max(8, Math.min(rect.left, vw - popW - 8));
-
-    popover.style.top = `${Math.round(top)}px`;
-    popover.style.left = `${Math.round(left)}px`;
-    popover.classList.toggle('is-above', openAbove);
-  }
-
-  function onOutsideDown(ev) {
-    if (!isOpen) return;
-    if (trigger.contains(ev.target) || popover.contains(ev.target)) return;
-    closePopover(false);
-  }
-
-  function onViewportChange() {
-    if (isOpen) positionPopover();
-  }
+  const popover = createFloatingPopover({
+    triggerEl: trigger,
+    popoverEl,
+    navId: PICKER_NAV_ID,
+    matchTriggerWidth: false,
+    fixedWidth: 392,
+    estimatedHeight: 346,
+    offsetY: 6,
+    enterY: 4,
+    enterDuration: 0.15,
+    exitDuration: 0.12,
+    removeOnClose: false,
+  });
 
   function openPopover() {
-    if (isDisabled || isOpen) return;
-    if (activePickerCloser && activePickerCloser !== closePopover) {
-      activePickerCloser(true);
-    }
-    isOpen = true;
-    activePickerCloser = closePopover;
+    if (isDisabled || popover.isOpen()) return;
     const ref = selectedDate || new Date();
     viewYear = ref.getFullYear();
     viewMonth = ref.getMonth();
-
     renderCalendar();
     renderTimeLists();
-
-    if (!popover.isConnected) document.body.appendChild(popover);
-    popover.hidden = false;
-    trigger.classList.add('is-open');
-    trigger.setAttribute('aria-expanded', 'true');
-    positionPopover();
+    popover.open();
     scrollTimeSelectionIntoView();
-
-    if (!prefersReducedMotion() && typeof popover.animate === 'function') {
-      popover.animate(
-        [
-          { opacity: 0, transform: 'translateY(-4px) scale(0.97)' },
-          { opacity: 1, transform: 'translateY(0) scale(1)' },
-        ],
-        { duration: 150, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }
-      );
-    }
-
-    document.addEventListener('pointerdown', onOutsideDown, true);
-    window.addEventListener('resize', onViewportChange);
-    window.addEventListener('scroll', onViewportChange, true);
-    pushNavLayer({
-      id: PICKER_NAV_ID,
-      priority: NAV_PRIORITIES.POPOVER,
-      trackHistory: false,
-      isOpen: () => isOpen && trigger.isConnected,
-      onBack: () => {
-        closePopover(true);
-        trigger.focus();
-      },
-    });
-  }
-
-  function closePopover(immediate = false) {
-    if (!isOpen) return;
-    isOpen = false;
-    if (activePickerCloser === closePopover) {
-      activePickerCloser = null;
-      removeNavLayer(PICKER_NAV_ID);
-    }
-    trigger.classList.remove('is-open');
-    trigger.setAttribute('aria-expanded', 'false');
-    document.removeEventListener('pointerdown', onOutsideDown, true);
-    window.removeEventListener('resize', onViewportChange);
-    window.removeEventListener('scroll', onViewportChange, true);
-
-    if (immediate || prefersReducedMotion() || typeof popover.animate !== 'function') {
-      popover.hidden = true;
-      return;
-    }
-    const anim = popover.animate(
-      [
-        { opacity: 1, transform: 'scale(1)' },
-        { opacity: 0, transform: 'scale(0.97)' },
-      ],
-      { duration: 120, easing: 'ease-out' }
-    );
-    anim.onfinish = () => {
-      if (!isOpen) popover.hidden = true;
-    };
   }
 
   trigger.addEventListener('click', () => {
-    if (isOpen) closePopover(false);
+    if (popover.isOpen()) popover.close(false);
     else openPopover();
   });
 
@@ -411,7 +301,7 @@ export function createCustomDateTimePicker({
     renderCalendar();
     renderTimeLists();
     notifyChange();
-    closePopover(false);
+    popover.close(false);
   });
 
   todayBtn.addEventListener('click', () => {
@@ -426,12 +316,13 @@ export function createCustomDateTimePicker({
   });
 
   doneBtn.addEventListener('click', () => {
-    closePopover(false);
+    popover.close(false);
   });
 
   syncTrigger();
 
   return {
+    element: trigger,
     el: trigger,
     getValue() {
       return formatLocalValue(selectedDate);
@@ -446,7 +337,7 @@ export function createCustomDateTimePicker({
         viewMonth = selectedDate.getMonth();
       }
       syncTrigger();
-      if (isOpen) {
+      if (popover.isOpen()) {
         renderCalendar();
         renderTimeLists();
       }
@@ -454,12 +345,11 @@ export function createCustomDateTimePicker({
     },
     setDisabled(flag) {
       isDisabled = Boolean(flag);
-      if (isDisabled) closePopover(true);
+      if (isDisabled) popover.close(true);
       syncTrigger();
     },
     destroy() {
-      closePopover(true);
-      if (popover.isConnected) popover.remove();
+      popover.destroy();
     },
   };
 }

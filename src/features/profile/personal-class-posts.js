@@ -318,6 +318,7 @@ export function openClassPostsPage({ isNavCurrent = null } = {}) {
     title: 'Bài tập của tôi',
     loadLabel: 'Đang tải bài tập...',
     skipLoader,
+    isNavCurrent,
     render(pageCtx) {
       const cardHost = h('div', { className: 'kv-shell-card kv-app-stack' });
       pageCtx.host.append(cardHost);

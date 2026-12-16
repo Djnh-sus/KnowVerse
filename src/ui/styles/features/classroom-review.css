@@ -1,0 +1,126 @@
+/* src/ui/styles/features/classroom-review.css
+ * Thanh công cụ bài học (.kv-lesson-toolbar*) và thẻ bài đóng góp / hàng chờ duyệt (.kv-contrib-card*).
+ */
+
+.kv-lesson-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  padding: 6px 4px;
+  margin-bottom: 10px;
+  flex-shrink: 0;
+}
+
+.kv-lesson-toolbar > .kv-subtabs {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.kv-lesson-toolbar > .kv-pill-row {
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.kv-lesson-toolbar.is-editor-topbar {
+  padding: 8px 4px;
+  margin-bottom: 10px;
+}
+
+.kv-contrib-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+  transition: background 0.16s var(--kv-ease-out), border-color 0.16s var(--kv-ease-out), transform 0.1s var(--kv-ease-out);
+}
+
+.kv-contrib-card > :first-child {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.kv-contrib-card > :last-child:not(:first-child) {
+  flex-shrink: 0;
+}
+
+.kv-contrib-card:active {
+  transform: scale(0.99);
+}
+
+.kv-contrib-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.kv-contrib-rank {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.16));
+  background: rgba(255, 255, 255, 0.06);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text, #eef1f6);
+  flex-shrink: 0;
+}
+
+.kv-contrib-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.kv-contrib-title {
+  margin: 0 0 4px;
+  font-size: 14.5px;
+  font-weight: 680;
+  color: var(--text, #eef1f6);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-contrib-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted, #9aa3b2);
+}
+
+.kv-contrib-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.kv-contrib-stat {
+  font-size: 12px;
+  color: var(--muted, #9aa3b2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kv-contrib-card:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: var(--line-strong, rgba(255, 255, 255, 0.3));
+  }
+}

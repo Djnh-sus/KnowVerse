@@ -49,10 +49,10 @@ function groupManagedClasses(rows) {
 
 function buildTabsForClass(cls) {
   return [
+    { key: 'roster', label: 'Danh sách học sinh' },
     { key: 'posts', label: 'Bài tập' },
     { key: 'subjects', label: cls.isHomeroom ? 'Môn của lớp' : 'Môn phụ trách' },
     { key: 'class_contribs', label: 'Bài đăng lớp' },
-    { key: 'roster', label: 'Danh sách học sinh' },
     { key: 'stats', label: 'Thống kê lớp' },
     { key: 'reports', label: 'Báo lỗi' },
   ];
@@ -114,7 +114,7 @@ export function renderClassesPanel(container, { me, goBack }) {
   }
 
   let activeClass = grouped[0];
-  let activeTab = 'posts';
+  let activeTab = 'roster';
   let subCleanup = null;
   const subjectNameCache = new Map();
 
@@ -143,7 +143,7 @@ export function renderClassesPanel(container, { me, goBack }) {
     onChange: (val) => {
       activeClass = grouped.find((c) => c.class_id === val) || grouped[0];
       renderClassMetaChips(metaLine, activeClass, subjectNameCache);
-      activeTab = ws.setTabs(buildTabsForClass(activeClass), activeTab) || 'posts';
+      activeTab = ws.setTabs(buildTabsForClass(activeClass), activeTab) || 'roster';
       renderTabBody();
     },
   });
@@ -164,7 +164,24 @@ export function renderClassesPanel(container, { me, goBack }) {
     subCleanup = fn;
   };
 
-  async function fetchClassSubjects(cls) {
+  // Gộp các lần gọi trùng (tab Bài tập, Môn của lớp, Bài đăng lớp, header) vào 1 truy vấn cho mỗi lớp
+  const subjectsPromiseByClass = new Map();
+  function fetchClassSubjects(cls) {
+    const key = cls.class_id;
+    if (!subjectsPromiseByClass.has(key)) {
+      const p = fetchClassSubjectsUncached(cls).catch((err) => {
+        subjectsPromiseByClass.delete(key);
+        throw err;
+      });
+      subjectsPromiseByClass.set(key, p);
+    }
+    return subjectsPromiseByClass.get(key).then((rows) => {
+      renderClassMetaChips(metaLine, activeClass, subjectNameCache);
+      return rows;
+    });
+  }
+
+  async function fetchClassSubjectsUncached(cls) {
     const subQuery = async () => {
       let res = await sb
         .from('subjects')

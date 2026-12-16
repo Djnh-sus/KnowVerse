@@ -70,7 +70,14 @@ function buildReportsListCard(reports) {
   } else {
     reports.forEach((rp) => {
       const statusCls = rp.status === 'resolved' ? 'is-ok' : rp.status === 'open' ? 'is-warn' : '';
-      const statusLabel = rp.status === 'resolved' ? 'Đã xử lý' : rp.status === 'open' ? 'Đang mở' : rp.status;
+      const statusLabel =
+        rp.status === 'resolved'
+          ? 'Đã xử lý'
+          : rp.status === 'open'
+            ? 'Đang mở'
+            : rp.status === 'dismissed'
+              ? 'Bỏ qua'
+              : rp.status;
       list.appendChild(
         h(
           'div',

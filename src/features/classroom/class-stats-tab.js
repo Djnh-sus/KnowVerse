@@ -1,36 +1,9 @@
 // src/features/classroom/class-stats-tab.js — Điều phối tab "Thống kê lớp" theo đúng vai trò (Quản lý lớp, Bài đã giao, Điểm mạnh & yếu).
+import { createSlidingTabs } from '../../ui/select.js';
 import { h, clearEl } from '../../ui/dom.js';
 import { renderHomeroomTaskProgressView } from './class-stats-homeroom.js';
 import { renderTeacherAssignmentsStatsView } from './class-stats-teacher-list.js';
 import { renderClassMasteryView } from './class-mastery-tab.js';
-
-function buildRoleModeTabs(isHomeroom, activeMode, onChange) {
-  const tabs = isHomeroom
-    ? [
-        { key: 'homeroom', label: 'Tiến độ lớp' },
-        { key: 'teacher', label: 'Bài tôi đã giao' },
-        { key: 'mastery', label: 'Điểm mạnh & yếu' },
-      ]
-    : [
-        { key: 'teacher', label: 'Bài tôi đã giao' },
-        { key: 'mastery', label: 'Điểm mạnh & yếu' },
-      ];
-  return h(
-    'div',
-    { className: 'kv-subtabs' },
-    tabs.map((t) =>
-      h(
-        'button',
-        {
-          type: 'button',
-          className: `kv-subtab${activeMode === t.key ? ' is-active' : ''}`,
-          onClick: () => onChange(t.key),
-        },
-        t.label
-      )
-    )
-  );
-}
 
 /**
  * Dựng tab "Thống kê lớp" trong màn Lớp của tôi:
@@ -42,10 +15,20 @@ export async function renderClassStatsTab({ sb, activeClass, bodyHost, ws, setSu
   clearEl(bodyHost);
 
   const isHomeroom = Boolean(activeClass.isHomeroom);
-  let activeMode = isHomeroom ? 'homeroom' : 'teacher';
+  const modeItems = isHomeroom
+    ? [
+        { key: 'homeroom', label: 'Tiến độ lớp' },
+        { key: 'teacher', label: 'Bài tôi đã giao' },
+        { key: 'mastery', label: 'Điểm mạnh & yếu' },
+      ]
+    : [
+        { key: 'teacher', label: 'Bài tôi đã giao' },
+        { key: 'mastery', label: 'Điểm mạnh & yếu' },
+      ];
+
+  let activeMode = modeItems[0].key;
   let viewCleanup = null;
 
-  const modeBarHost = h('div', { className: 'kv-app-stack', style: { gap: '8px' } });
   const viewHost = h('div', { className: 'kv-app-stack' });
 
   const cleanupView = () => {
@@ -58,17 +41,8 @@ export async function renderClassStatsTab({ sb, activeClass, bodyHost, ws, setSu
     viewCleanup = null;
   };
 
-  const renderMode = () => {
+  const renderActiveView = () => {
     cleanupView();
-    clearEl(modeBarHost);
-    modeBarHost.appendChild(
-      buildRoleModeTabs(isHomeroom, activeMode, (nextMode) => {
-        if (nextMode === activeMode) return;
-        activeMode = nextMode;
-        renderMode();
-      })
-    );
-
     if (activeMode === 'homeroom' && isHomeroom) {
       viewCleanup = renderHomeroomTaskProgressView({ sb, activeClass, host: viewHost });
     } else if (activeMode === 'mastery') {
@@ -78,7 +52,22 @@ export async function renderClassStatsTab({ sb, activeClass, bodyHost, ws, setSu
     }
   };
 
-  setSubCleanup(() => cleanupView());
-  bodyHost.append(modeBarHost, viewHost);
-  renderMode();
+  const tabs = createSlidingTabs({
+    items: modeItems,
+    activeKey: activeMode,
+    ariaLabel: 'Chọn chế độ thống kê lớp',
+    onChange(nextMode) {
+      if (nextMode === activeMode) return;
+      activeMode = nextMode;
+      renderActiveView();
+    },
+  });
+
+  setSubCleanup(() => {
+    cleanupView();
+    tabs.destroy();
+  });
+
+  bodyHost.append(tabs.element, viewHost);
+  renderActiveView();
 }

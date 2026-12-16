@@ -1,0 +1,442 @@
+/* src/ui/styles/features/system-bank-admin.css
+ * Ngân hàng đề hệ thống (Admin Tab, Editor, Viewer, Teacher Picker)
+ * và Màn rà soát cụm câu trùng AI (.kv-dedupe-cluster*, Pha 4).
+ */
+
+.kv-sysbank-stat-chip,
+.kv-sysbank-stat-line,
+.kv-sysbank-q-num,
+.kv-sysbank-filter-pill {
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-sysbank-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  flex-wrap: wrap;
+}
+
+.kv-sysbank-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.kv-sysbank-filter-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kv-sysbank-filter-pill {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted, #9aa3b2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 640;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--kv-ease-out),
+    border-color 160ms var(--kv-ease-out),
+    color 160ms var(--kv-ease-out),
+    transform 120ms var(--kv-ease-out);
+}
+
+.kv-sysbank-filter-pill:active {
+  transform: scale(0.97);
+}
+
+.kv-sysbank-filter-pill.is-active {
+  background: #eef1f6;
+  border-color: #eef1f6;
+  color: #0a0d14;
+  font-weight: 720;
+}
+
+.kv-sysbank-set-card {
+  transition: border-color 160ms var(--kv-ease-out);
+}
+
+.kv-sysbank-set-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kv-sysbank-set-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.kv-sysbank-tag-row {
+  gap: 6px;
+}
+
+.kv-sysbank-tag-chip {
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.kv-sysbank-tag-chip.is-mode-range {
+  border-color: rgba(147, 197, 253, 0.34);
+  background: rgba(56, 189, 248, 0.11);
+  color: #dbeafe;
+}
+
+.kv-sysbank-tag-chip.is-mode-period {
+  border-color: rgba(251, 191, 36, 0.34);
+  background: rgba(251, 191, 36, 0.11);
+  color: #fef3c7;
+}
+
+.kv-sysbank-set-actions {
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+/* Editor modal */
+.kv-sysbank-editor-host {
+  padding-bottom: 18px;
+}
+
+.kv-sysbank-desc-input {
+  min-height: 70px;
+}
+
+.kv-sysbank-tag-panel {
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.kv-sysbank-selected-chips {
+  gap: 6px;
+}
+
+.kv-sysbank-selected-chips[hidden] {
+  display: none;
+}
+
+.kv-sysbank-range-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.kv-sysbank-period-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+  gap: 8px;
+}
+
+.kv-sysbank-period-btn {
+  appearance: none;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text, #eef1f6);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 620;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    background-color 160ms var(--kv-ease-out),
+    border-color 160ms var(--kv-ease-out),
+    color 160ms var(--kv-ease-out),
+    transform 120ms var(--kv-ease-out);
+}
+
+.kv-sysbank-period-btn:active {
+  transform: scale(0.975);
+}
+
+.kv-sysbank-period-btn.is-selected {
+  background: #eef1f6;
+  border-color: #eef1f6;
+  color: #0a0d14;
+  font-weight: 720;
+}
+
+.kv-sysbank-upload-main.is-drag {
+  border-color: rgba(255, 255, 255, 0.62);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.kv-sysbank-upload-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}
+
+.kv-sysbank-raw-drawer[hidden] {
+  display: none;
+}
+
+.kv-sysbank-merge-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kv-sysbank-merge-summary {
+  font-size: 13px;
+  font-weight: 620;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-sysbank-code-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kv-sysbank-diag-bar {
+  margin: 0;
+}
+
+.kv-sysbank-val-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Viewer modal */
+.kv-sysbank-viewer-head {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.kv-sysbank-viewer-desc {
+  overflow-wrap: anywhere;
+}
+
+.kv-sysbank-viewer-filters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.kv-sysbank-viewer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 14px;
+}
+
+.kv-sysbank-q-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 15px 16px;
+  border-radius: 15px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: rgba(255, 255, 255, 0.03);
+  min-width: 0;
+}
+
+.kv-sysbank-q-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Teacher Question Bank Picker */
+.kv-sysbank-picker-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.kv-sysbank-picker-subbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.kv-sysbank-picker-subbar[hidden] {
+  display: none;
+}
+
+.kv-sysbank-picker-set-head {
+  gap: 8px 12px;
+}
+
+/* ==========================================================================
+   Màn rà soát cụm câu trùng AI (.kv-dedupe-cluster*, Pha 4)
+   ========================================================================== */
+.kv-dedupe-cluster-shell {
+  gap: 12px;
+  padding-bottom: 18px;
+}
+
+.kv-dedupe-cluster-head {
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.kv-dedupe-cluster-summary {
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-dedupe-cluster-list {
+  gap: 14px;
+}
+
+.kv-dedupe-cluster-card {
+  gap: 12px;
+  background: var(--kv-glass-surface-raised);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.kv-dedupe-cluster-card-head {
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-dedupe-cluster-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+.kv-dedupe-cluster-item {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  transition: opacity 160ms var(--kv-ease-out);
+}
+
+.kv-dedupe-cluster-item > .kv-sysbank-q-item,
+.kv-dedupe-cluster-item > .kv-app-card {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--kv-glass-surface-nested);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.kv-dedupe-cluster-item.is-hidden {
+  opacity: 0.56;
+}
+
+.kv-dedupe-cluster-item.is-hidden > .kv-sysbank-q-item,
+.kv-dedupe-cluster-item.is-hidden > .kv-app-card {
+  border-style: dashed;
+  border-color: var(--kv-danger-border);
+  background: rgba(239, 68, 68, 0.045);
+}
+
+.kv-dedupe-cluster-actions {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kv-dedupe-cluster-actions > .kv-app-btn {
+  flex: 1 1 auto;
+  min-height: 38px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kv-sysbank-filter-pill:hover:not(.is-active) {
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255, 255, 255, 0.28);
+    color: var(--text, #eef1f6);
+  }
+  .kv-sysbank-period-btn:hover:not(.is-selected) {
+    background: rgba(255, 255, 255, 0.09);
+    border-color: rgba(255, 255, 255, 0.28);
+  }
+  .kv-sysbank-set-card:hover {
+    border-color: var(--line-strong, rgba(255, 255, 255, 0.26));
+  }
+}
+
+@media (max-width: 900px) {
+  .kv-sysbank-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .kv-sysbank-toolbar-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+  .kv-sysbank-toolbar-actions > .kv-app-btn,
+  .kv-sysbank-set-actions > .kv-app-btn {
+    flex: 1 1 auto;
+  }
+  .kv-sysbank-set-actions {
+    width: 100%;
+  }
+  .kv-dedupe-cluster-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .kv-sysbank-range-grid {
+    grid-template-columns: 1fr;
+  }
+  .kv-sysbank-period-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kv-sysbank-upload-tools {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .kv-sysbank-upload-tools > .kv-pill-row > .kv-app-btn {
+    flex: 1 1 auto;
+  }
+  .kv-sysbank-q-item {
+    padding: 12px;
+  }
+  .kv-dedupe-cluster-actions > .kv-app-btn {
+    min-height: 44px;
+  }
+}

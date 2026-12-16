@@ -1,0 +1,334 @@
+/* src/ui/styles/features/profile-settings.css
+ * Trang Cá nhân (Header Avatar lớn, nút Đăng xuất, lối tắt Yêu thích/Lịch sử/Bài đăng,
+ * hàng Cài đặt mở sẵn) và Popover Avatar góc phải (#menu.kv-avatar-popover).
+ */
+
+.kv-profile-hero-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: clamp(24px, 3.2vw, 32px) clamp(16px, 2.5vw, 24px);
+}
+
+.kv-profile-logout-btn {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(248, 113, 113, 0.34);
+  background: rgba(239, 68, 68, 0.14);
+  color: #fecaca;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.14s ease;
+}
+
+.kv-profile-logout-btn:hover,
+.kv-profile-logout-btn:focus-visible {
+  background: rgba(239, 68, 68, 0.24);
+  border-color: rgba(248, 113, 113, 0.56);
+  color: #ffffff;
+}
+
+.kv-profile-logout-btn:active {
+  transform: scale(0.96);
+}
+
+.kv-setting-icon > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.kv-profile-logout-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.kv-profile-avatar-stage {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  margin-top: 6px;
+}
+
+.kv-profile-avatar-big {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.24);
+  background: linear-gradient(145deg, #27272a, #111113);
+  color: #f4f4f5;
+  font-size: 34px;
+  font-weight: 780;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45);
+}
+
+.kv-profile-avatar-big img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.kv-profile-avatar-pen {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2px solid rgba(10, 14, 24, 0.92);
+  background: #eef1f6;
+  color: #0b0f1a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+  transition: transform 0.15s ease, background 0.16s ease;
+}
+
+.kv-profile-avatar-pen:hover,
+.kv-profile-avatar-pen:focus-visible {
+  background: #ffffff;
+  transform: scale(1.07);
+}
+
+.kv-profile-avatar-pen:active {
+  transform: scale(0.93);
+}
+
+.kv-profile-avatar-pen:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.kv-profile-avatar-pen svg {
+  width: 16px;
+  height: 16px;
+}
+
+.kv-profile-hero-name {
+  margin: 4px 0 0;
+  font-size: clamp(20px, 2.4vw, 24px);
+  font-weight: 760;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.kv-profile-hero-meta {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--muted, #9aa3b2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kv-profile-provider-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.07);
+  color: #e2e8f0;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.kv-profile-bio {
+  margin: 2px 0 0;
+  max-width: 560px;
+  font-size: 13.5px;
+  color: #cbd5e1;
+  line-height: 1.5;
+}
+
+.kv-profile-hero-chips {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.kv-profile-hero-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+/* Các mục truy cập nhanh (Yêu thích, Lịch sử, Bài đăng) & dòng cài đặt mở sẵn */
+.kv-shell-nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kv-shell-nav-row {
+  width: 100%;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 15px;
+  border-radius: 15px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--kv-glass-surface-raised);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+}
+
+.kv-shell-nav-row .kv-setting-left,
+.kv-shell-nav-row .kv-setting-meta,
+#kvShellPage .kv-setting-row .kv-setting-left,
+#kvShellPage .kv-setting-row .kv-setting-meta {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+#kvShellPage .kv-setting-row {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 16px;
+}
+
+#kvShellPage .kv-setting-row .kv-setting-right {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  gap: 10px;
+}
+
+.kv-shell-nav-row:hover,
+.kv-shell-nav-row:focus-visible {
+  background: var(--kv-glass-surface-hover);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+
+.kv-shell-nav-row:active {
+  transform: scale(0.99);
+}
+
+.kv-shell-nav-chev {
+  width: 18px;
+  height: 18px;
+  color: var(--muted, #9aa3b2);
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.kv-shell-nav-chev svg {
+  width: 17px;
+  height: 17px;
+}
+
+.kv-shell-setting-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Luôn giữ hàng ngang: khối chữ trái tự co gọn (min-width: 0; flex: 1), nút bên phải không bị đẩy xuống dòng */
+.kv-shell-setting-rows .kv-setting-subrow {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--kv-glass-surface-raised);
+}
+
+.kv-shell-setting-rows .kv-setting-submeta {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.kv-shell-setting-rows .kv-setting-right {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+
+.kv-shell-setting-rows .kv-setting-right .kv-row-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Popover Avatar gọn ở góc phải (#menu) */
+#menu.kv-avatar-popover {
+  min-width: 242px;
+  max-width: min(300px, calc(100vw - 24px));
+  padding: 12px;
+}
+
+.kv-avatar-pop-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 6px 10px;
+}
+
+.kv-avatar-pop-name {
+  font-size: 15px;
+  font-weight: 720;
+  color: #f8fafc;
+  line-height: 1.25;
+  word-break: break-word;
+}
+
+.kv-avatar-pop-sub {
+  font-size: 12.5px;
+  color: var(--muted, #9aa3b2);
+  line-height: 1.35;
+  word-break: break-all;
+}
+
+.kv-avatar-pop-provider {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  margin-top: 2px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #dce4f0;
+  font-size: 11px;
+  font-weight: 620;
+}

@@ -1,0 +1,189 @@
+/* src/ui/styles/features/upload-ai-share.css
+ * Thẻ nhập mã & mở liên kết chia sẻ (.kv-code-entry-*) và thanh tiến độ AI chia đoạn (.kv-ai-progress-*, .kv-ai-seg*).
+ */
+
+/* Thẻ nhập mã & mở liên kết chia sẻ cân giữa màn hình */
+.kv-code-entry-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 12px 6px 4px;
+}
+
+.kv-code-entry-badge {
+  width: 50px;
+  height: 50px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text, #eef1f6);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.kv-code-entry-badge.is-err {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
+}
+
+.kv-code-entry-badge > svg {
+  width: 22px;
+  height: 22px;
+}
+
+.kv-code-entry-title {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 720;
+  color: var(--text, #eef1f6);
+}
+
+.kv-code-entry-sub {
+  margin: 0;
+  max-width: 340px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--muted, #9aa3b2);
+}
+
+.kv-code-entry-card .kv-code-entry-input {
+  width: 100%;
+  max-width: 280px;
+  margin-top: 4px;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-code-entry-err {
+  margin: 0;
+  font-size: 12.5px;
+  text-align: center;
+}
+
+.kv-code-entry-actions {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.kv-code-entry-cta {
+  min-width: 132px;
+  max-width: 100%;
+}
+
+.kv-share-landing-spinner {
+  width: 28px;
+  height: 28px;
+  margin: 8px 0 4px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.16);
+  border-top-color: #eef1f6;
+  animation: kvShareSpin 0.72s linear infinite;
+}
+
+@keyframes kvShareSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Thanh tiến độ AI chia đoạn theo từng phần */
+.kv-ai-progress-wrap {
+  margin-top: 8px;
+  gap: 6px;
+}
+
+.kv-ai-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.kv-ai-progress-lbl {
+  margin: 0;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted, #a1a1aa);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-ai-progress-count {
+  margin: 0;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text, #eef1f6);
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-ai-seg-track {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+}
+
+.kv-ai-seg {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  transition: background-color 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+}
+
+.kv-ai-seg.is-active {
+  background: rgba(238, 241, 246, 0.72);
+  animation: kvAiSegPulse 1.15s ease-in-out infinite;
+}
+
+.kv-ai-seg.is-done {
+  background: #eef1f6;
+  opacity: 1;
+  animation: none;
+}
+
+.kv-ai-seg.is-error {
+  background: #f87171;
+  opacity: 0.92;
+  animation: none;
+}
+
+@keyframes kvAiSegPulse {
+  0%,
+  100% {
+    opacity: 0.36;
+  }
+  50% {
+    opacity: 0.86;
+  }
+}
+
+html[data-motion='fast'] .kv-ai-seg.is-active {
+  animation: none;
+  opacity: 0.65;
+}
+
+@media (max-width: 520px) {
+  .kv-ai-seg-track {
+    gap: 3px;
+  }
+}

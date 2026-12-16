@@ -1,4 +1,5 @@
 // src/ui/dom.js — Tiện ích tạo DOM an toàn (không dùng innerHTML với dữ liệu người dùng).
+import { prefersReducedMotion, getGsap, EASE_OUT } from './motion.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -77,7 +78,18 @@ export function svgEl(viewBox, paths, attrs = {}) {
   svg.setAttribute('stroke-width', String(attrs.strokeWidth || 1.8));
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
+  const resolvedW = attrs.width ?? attrs.size ?? null;
+  const resolvedH = attrs.height ?? attrs.size ?? null;
+  if (resolvedW != null) svg.setAttribute('width', String(resolvedW));
+  if (resolvedH != null) svg.setAttribute('height', String(resolvedH));
+  const cls = attrs.className || attrs.class || '';
+  if (cls) svg.setAttribute('class', String(cls));
+  if (attrs.ariaLabel) {
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', String(attrs.ariaLabel));
+  } else {
+    svg.setAttribute('aria-hidden', 'true');
+  }
   for (const spec of paths) {
     const node = document.createElementNS(SVG_NS, spec.tag || 'path');
     for (const [k, v] of Object.entries(spec)) {
@@ -189,12 +201,6 @@ export function slugifyVi(text) {
     .slice(0, 60);
 }
 
-function isReducedMotionActive() {
-  if (typeof window === 'undefined') return true;
-  if (document.documentElement?.dataset?.motion === 'fast') return true;
-  return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
-}
-
 export function renderStateBox(kind, message, action = null, opts = null) {
   const inline = Boolean(opts?.inline || action?.inline);
   const cls = `kv-app-state is-${kind}${inline ? ' is-inline' : ''}`;
@@ -270,11 +276,12 @@ export function revealChildrenCascade(container, { targets: customTargets = null
     );
   }
 
-  if (!targets.length || !window.gsap) return;
-  window.gsap.killTweensOf(targets);
+  const gsap = getGsap();
+  if (!targets.length || !gsap) return;
+  gsap.killTweensOf(targets);
 
-  if (isReducedMotionActive()) {
-    window.gsap.fromTo(
+  if (prefersReducedMotion()) {
+    gsap.fromTo(
       targets,
       { opacity: 0 },
       { opacity: 1, duration: 0.11, ease: 'power1.out', overwrite: 'auto', clearProps: 'opacity' }
@@ -282,14 +289,14 @@ export function revealChildrenCascade(container, { targets: customTargets = null
     return;
   }
 
-  window.gsap.fromTo(
+  gsap.fromTo(
     targets,
     { autoAlpha: 0, y: -10 },
     {
       autoAlpha: 1,
       y: 0,
       duration: 0.26,
-      ease: 'power3.out',
+      ease: EASE_OUT,
       stagger: (idx) => Math.min(idx, 10) * 0.036,
       overwrite: 'auto',
       clearProps: 'transform,opacity,visibility',
@@ -317,10 +324,11 @@ export function swapLoadingToContent(host, mountFn, opts = {}) {
     revealChildrenCascade(host, opts);
   };
 
-  if (loader && window.gsap && !isReducedMotionActive() && elapsed >= 65) {
-    window.gsap.killTweensOf(loader);
+  const gsap = getGsap();
+  if (loader && gsap && !prefersReducedMotion() && elapsed >= 65) {
+    gsap.killTweensOf(loader);
     return new Promise((resolve) => {
-      window.gsap.to(loader, {
+      gsap.to(loader, {
         autoAlpha: 0,
         scale: 0.92,
         duration: 0.13,

@@ -1,32 +1,17 @@
-// src/features/editor/my-posts.js — Danh sách "Bài của tôi" gọn sạch với 1 nút "Quản lý" thống nhất mở màn quản lý toàn màn hình.
+// src/features/editor/my-posts.js — Danh sách "Bài của tôi" với phân trang "Tải thêm" server-side, AsyncTabController và thẻ bài dùng chung.
 import { getMe } from '../../app/session.js';
+import { isMissingSchemaError } from '../../app/capabilities.js';
 import { translateError } from '../../app/errors.js';
 import { openCreateContributionModal, openRevisionEditor, renderQuotaStrip } from './editor-modal.js';
 import { openMyPostManageView } from './my-post-manage-shell.js';
-import { createFlexHeadRow, createGroupedMetaLines } from '../../ui/list-rows.js';
-import { h, clearEl, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
+import { buildMyContributionCard, createLoadMoreRow } from '../shared/contribution-row.js';
+import { getKindLabel, getRevisionStatusMeta } from '../shared/labels.js';
+import { createAsyncTabController } from '../../ui/async-tab-controller.js';
+import { h, clearEl, renderStateBox } from '../../ui/dom.js';
 import { openOverlay, attachScopedLenis } from '../../ui/modal.js';
+import { showToast } from '../../ui/toast.js';
 
-const VIS_LABELS = {
-  scope: 'Công khai',
-  unlisted: 'Không công khai',
-  private: 'Riêng tư',
-};
-
-const STATUS_META = {
-  draft: { label: 'Nháp', cls: '' },
-  pending: { label: 'Chờ duyệt', cls: 'is-warn' },
-  approved: { label: 'Đã duyệt', cls: 'is-ok' },
-  rejected: { label: 'Bị từ chối', cls: 'is-bad' },
-  superseded: { label: 'Đã thay mới', cls: '' },
-};
-
-const KIND_LABELS = {
-  knowledge: 'Kiến thức',
-  quiz: 'Bộ đề',
-  summary: 'Tóm tắt',
-  artifact: 'HTML tương tác',
-};
+const PAGE_SIZE = 30;
 
 const FILTER_TABS = [
   { key: 'all', label: 'Tất cả' },
@@ -36,10 +21,39 @@ const FILTER_TABS = [
   { key: 'rejected', label: 'Bị từ chối' },
 ];
 
-async function queryMyContributions() {
+function mapContributionRow(row) {
+  const revs = Array.isArray(row.revisions)
+    ? [...row.revisions].sort((a, b) => Number(b.rev_no || 0) - Number(a.rev_no || 0))
+    : [];
+  const latest = revs[0] || null;
+  const status = latest?.status || (row.published_revision_id ? 'approved' : 'draft');
+  const stMeta = getRevisionStatusMeta(status, row.state);
+  return {
+    ...row,
+    scope: row.scope || 'public',
+    visibility: row.visibility || 'scope',
+    access_code: row.access_code || null,
+    revs,
+    latest,
+    title: latest?.title || 'Chưa đặt tiêu đề',
+    status,
+    statusLabel: stMeta.label,
+    statusClass: stMeta.cls,
+    kindLabel: getKindLabel(row.kind),
+    lessonTitle: row.lessons?.title || 'Chung của môn',
+    subjectName: row.subjects?.name || row.lessons?.subjects?.name || '',
+  };
+}
+
+async function queryMyContributionsPage({ offset = 0, limit = PAGE_SIZE } = {}) {
   const sb = window.KV_SB;
   const me = getMe();
-  if (!sb || !me?.id) return [];
+  if (!sb || !me?.id) {
+    return { items: [], hasMore: false, nextOffset: 0 };
+  }
+
+  const from = Math.max(0, Number(offset) || 0);
+  const to = from + limit; // Lấy thêm 1 dòng để xác định còn trang tiếp theo
 
   let res = await sb
     .from('contributions')
@@ -50,9 +64,9 @@ async function queryMyContributions() {
     .neq('state', 'deleted')
     .eq('is_class_assignment', false)
     .order('created_at', { ascending: false })
-    .range(0, 99);
+    .range(from, to);
 
-  if (res.error) {
+  if (res.error && isMissingSchemaError(res.error)) {
     res = await sb
       .from('contributions')
       .select(
@@ -61,95 +75,28 @@ async function queryMyContributions() {
       .eq('author_id', me.id)
       .neq('state', 'deleted')
       .order('created_at', { ascending: false })
-      .range(0, 99);
+      .range(from, to);
   }
 
   const { data, error } = res;
   if (error) throw error;
-  return (data || []).filter((r) => !r?.is_class_assignment).map((row) => {
-    const revs = Array.isArray(row.revisions)
-      ? [...row.revisions].sort((a, b) => Number(b.rev_no || 0) - Number(a.rev_no || 0))
-      : [];
-    const latest = revs[0] || null;
-    const status = latest?.status || (row.published_revision_id ? 'approved' : 'draft');
-    const stMeta = STATUS_META[status] || { label: status, cls: '' };
-    return {
-      ...row,
-      scope: row.scope || 'public',
-      visibility: row.visibility || 'scope',
-      access_code: row.access_code || null,
-      revs,
-      latest,
-      title: latest?.title || 'Chưa đặt tiêu đề',
-      status,
-      statusLabel: row.state === 'hidden' ? 'Đang bị ẩn' : stMeta.label,
-      statusClass: row.state === 'hidden' ? 'is-bad' : stMeta.cls,
-      kindLabel: KIND_LABELS[row.kind] || row.kind,
-      lessonTitle: row.lessons?.title || 'Chung của môn',
-      subjectName: row.subjects?.name || row.lessons?.subjects?.name || '',
-    };
-  });
-}
 
-function buildMyPostCard(item, { focusContributionId, modal, onReload }) {
-  const rev = item.latest;
-  const showCode = (item.visibility === 'scope' || item.visibility === 'unlisted') && item.access_code;
+  const raw = Array.isArray(data) ? data : [];
+  const hasMore = raw.length > limit;
+  const pageRaw = hasMore ? raw.slice(0, limit) : raw;
+  const items = pageRaw.filter((r) => !r?.is_class_assignment).map(mapContributionRow);
 
-  const metaNode = createGroupedMetaLines([
-    [item.kindLabel, item.subjectName, item.lessonTitle],
-    [
-      VIS_LABELS[item.visibility] || '',
-      showCode ? `Mã: ${item.access_code}` : '',
-      rev ? `Bản v${rev.rev_no}` : '',
-      formatDateTime(item.created_at),
-    ],
-  ]);
-
-  const manageBtn = h(
-    'button',
-    {
-      type: 'button',
-      className: 'kv-app-btn is-ghost is-sm',
-      onClick: () =>
-        openMyPostManageView({
-          item,
-          parentModal: modal,
-          onChanged: onReload,
-          onDeleted: onReload,
-        }),
-    },
-    'Quản lý'
-  );
-
-  const cardHead = createFlexHeadRow({
-    alignTop: true,
-    multiAction: false,
-    main: [
-      h('h3', { className: 'kv-app-card-title', style: { marginBottom: '4px' } }, item.title),
-      metaNode,
-    ],
-    right: [
-      h('span', { className: `kv-review-pill ${item.statusClass}` }, item.statusLabel),
-      manageBtn,
-    ],
-  });
-
-  return h(
-    'div',
-    {
-      className: 'kv-app-card kv-app-stack',
-      style: focusContributionId === item.id ? { borderColor: 'rgba(255,255,255,0.55)' } : null,
-    },
-    cardHead,
-    rev?.status === 'rejected' && rev.review_note
-      ? h('div', { className: 'kv-banner-err' }, `Lý do từ chối: ${rev.review_note}`)
-      : null
-  );
+  return {
+    items,
+    hasMore,
+    nextOffset: from + pageRaw.length,
+  };
 }
 
 export async function fetchBriefList() {
   try {
-    return await queryMyContributions();
+    const page = await queryMyContributionsPage({ offset: 0, limit: PAGE_SIZE });
+    return page.items;
   } catch {
     return [];
   }
@@ -169,8 +116,15 @@ export function renderMyPostsIntoHost(body, modal, focusContributionId = null, {
 
   let activeFilter = 'all';
   let allItems = [];
+  let serverOffset = 0;
+  let hasMore = false;
+  let loadingMore = false;
+  let activeToken = 0;
   let lenisCtrl = null;
+  let controller = null;
   clearEl(body);
+
+  const reload = () => controller?.reload();
 
   const quotaBar = h('div', { className: 'kv-quota-bar', hidden: true });
   const subtabs = h('div', { className: 'kv-subtabs' });
@@ -188,7 +142,7 @@ export function renderMyPostsIntoHost(body, modal, focusContributionId = null, {
     {
       type: 'button',
       className: 'kv-app-btn is-primary is-sm',
-      onClick: () => openCreateContributionModal({ onSubmitted: () => loadList() }),
+      onClick: () => openCreateContributionModal({ onSubmitted: reload }),
     },
     '+ Tạo bài mới'
   );
@@ -212,7 +166,11 @@ export function renderMyPostsIntoHost(body, modal, focusContributionId = null, {
   }
   body.append(quotaBar, toolbar, stage);
 
-  modal?.onCleanup?.(() => lenisCtrl?.destroy?.());
+  const loadMoreRow = createLoadMoreRow({
+    buttonLabel: 'Tải thêm bài viết',
+    loadingLabel: 'Đang tải thêm...',
+    onLoadMore: () => loadMoreItems(),
+  });
 
   const renderFilterButtons = () => {
     clearEl(subtabs);
@@ -237,6 +195,7 @@ export function renderMyPostsIntoHost(body, modal, focusContributionId = null, {
 
   const renderRows = () => {
     lenisCtrl?.destroy?.();
+    lenisCtrl = null;
     clearEl(listHost);
 
     const filtered = activeFilter === 'all' ? allItems : allItems.filter((it) => it.status === activeFilter);
@@ -244,45 +203,98 @@ export function renderMyPostsIntoHost(body, modal, focusContributionId = null, {
       listHost.appendChild(
         renderStateBox(
           'empty',
-          activeFilter === 'all' ? 'Bạn chưa có bài viết nào.' : 'Không có bài nào ở trạng thái này.',
+          activeFilter === 'all'
+            ? 'Bạn chưa có bài viết nào.'
+            : hasMore
+              ? 'Chưa có bài ở trạng thái này trong các trang đã tải.'
+              : 'Không có bài nào ở trạng thái này.',
           activeFilter === 'all' ? { label: '+ Tạo bài mới', onClick: () => createBtn.click() } : null
         )
       );
-      return;
+    } else {
+      filtered.forEach((item) => {
+        listHost.appendChild(
+          buildMyContributionCard(item, {
+            focusContributionId,
+            onManage: (target) =>
+              openMyPostManageView({
+                item: target,
+                parentModal: modal,
+                onChanged: reload,
+                onDeleted: reload,
+              }),
+          })
+        );
+      });
     }
 
-    filtered.forEach((item) => {
-      listHost.appendChild(
-        buildMyPostCard(item, {
-          focusContributionId,
-          modal,
-          onReload: loadList,
-        })
-      );
+    loadMoreRow.update({
+      hasMore,
+      loading: loadingMore,
+      shownCount: filtered.length,
+      itemLabel: 'bài viết',
     });
+    listHost.appendChild(loadMoreRow.element);
 
     if (!embedded && scrollWrap) {
       lenisCtrl = attachScopedLenis(scrollWrap, listHost);
     }
   };
 
-  async function loadList() {
-    renderQuotaStrip(quotaBar);
-    clearEl(listHost);
-    listHost.appendChild(renderStateBox('loading', 'Đang tải danh sách bài của tôi...'));
+  async function loadMoreItems() {
+    if (loadingMore || !hasMore || !controller) return;
+    const tokenAtStart = activeToken;
+    loadingMore = true;
+    loadMoreRow.update({
+      hasMore,
+      loading: true,
+      shownCount: activeFilter === 'all' ? allItems.length : allItems.filter((it) => it.status === activeFilter).length,
+      itemLabel: 'bài viết',
+    });
     try {
-      allItems = await queryMyContributions();
-      await swapLoadingToContent(listHost, () => {
-        renderRows();
-      });
+      const page = await queryMyContributionsPage({ offset: serverOffset, limit: PAGE_SIZE });
+      if (!controller.isCurrent(tokenAtStart)) return;
+      serverOffset = page.nextOffset;
+      hasMore = page.hasMore;
+      const seen = new Set(allItems.map((it) => it.id));
+      const nextItems = page.items.filter((it) => !seen.has(it.id));
+      allItems = allItems.concat(nextItems);
     } catch (err) {
-      clearEl(listHost);
-      listHost.appendChild(renderStateBox('error', translateError(err)));
+      if (!controller.isCurrent(tokenAtStart)) return;
+      showToast(translateError(err, 'Không tải thêm được bài viết.'));
+    } finally {
+      loadingMore = false;
+      if (controller.isCurrent(tokenAtStart)) {
+        renderRows();
+      }
     }
   }
 
+  controller = createAsyncTabController({
+    container: listHost,
+    loadingText: 'Đang tải danh sách bài của tôi...',
+    errorTitle: 'Không tải được danh sách bài viết',
+    async onLoad() {
+      renderQuotaStrip(quotaBar);
+      return queryMyContributionsPage({ offset: 0, limit: PAGE_SIZE });
+    },
+    onRender(page, { token }) {
+      activeToken = token;
+      loadingMore = false;
+      allItems = page.items;
+      serverOffset = page.nextOffset;
+      hasMore = page.hasMore;
+      renderRows();
+    },
+  });
+
+  modal?.onCleanup?.(() => {
+    controller.destroy();
+    lenisCtrl?.destroy?.();
+  });
+
   renderFilterButtons();
-  return loadList();
+  return controller.run();
 }
 
 export function openMyPostsModal(focusContributionId = null) {
