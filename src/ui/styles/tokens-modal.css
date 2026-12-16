@@ -92,6 +92,12 @@
   flex: 1;
 }
 
+.kv-app-head-left .kv-modal-title {
+  line-height: 1.38;
+  padding-top: 2px;
+  margin-top: -2px;
+}
+
 .kv-app-head-right {
   display: flex;
   align-items: center;
@@ -112,17 +118,21 @@
 }
 
 @media (max-width: 600px) {
-  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra:not(:empty)):not(:has(.kv-app-head-extra > .kv-pill-row:empty)) {
+  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra > :not([hidden]) ~ :not([hidden])),
+  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra > .kv-pill-row > :not([hidden]) ~ :not([hidden])) {
     flex-wrap: wrap;
     row-gap: 8px;
   }
-  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra:not(:empty)):not(:has(.kv-app-head-extra > .kv-pill-row:empty)) > .kv-app-head-right {
+  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra > :not([hidden]) ~ :not([hidden])) > .kv-app-head-right,
+  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra > .kv-pill-row > :not([hidden]) ~ :not([hidden])) > .kv-app-head-right {
     display: contents;
   }
-  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra:not(:empty)):not(:has(.kv-app-head-extra > .kv-pill-row:empty)) .kv-close-btn {
+  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra > :not([hidden]) ~ :not([hidden])) .kv-close-btn,
+  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra > .kv-pill-row > :not([hidden]) ~ :not([hidden])) .kv-close-btn {
     order: 2;
   }
-  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra:not(:empty)):not(:has(.kv-app-head-extra > .kv-pill-row:empty)) .kv-app-head-extra {
+  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra > :not([hidden]) ~ :not([hidden])) .kv-app-head-extra,
+  .kv-app-head:not(.kv-page-bar):has(.kv-app-head-extra > .kv-pill-row > :not([hidden]) ~ :not([hidden])) .kv-app-head-extra {
     order: 3;
     flex: 1 0 100%;
   }
@@ -473,9 +483,15 @@ body:has(.kv-app-overlay.is-page:not([hidden])) #back {
   .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar .kv-app-head-left {
     flex: 1 1 0;
     min-width: 0;
-    overflow: hidden;
   }
-  .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar .kv-modal-title,
+  .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar .kv-modal-title {
+    line-height: 1.38;
+    padding-top: 2px;
+    margin-top: -2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar .kv-modal-sub {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -550,11 +566,13 @@ body:has(.kv-app-overlay.is-page:not([hidden])) #back {
 }
 
 @media (max-width: 520px) {
-  .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar {
+  .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar:has(.kv-app-head-extra > :not([hidden]) ~ :not([hidden])),
+  .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar:has(.kv-app-head-extra > .kv-pill-row > :not([hidden]) ~ :not([hidden])) {
     flex-wrap: wrap;
     row-gap: 6px;
   }
-  .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar .kv-app-head-right {
+  .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar:has(.kv-app-head-extra > :not([hidden]) ~ :not([hidden])) .kv-app-head-right,
+  .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar:has(.kv-app-head-extra > .kv-pill-row > :not([hidden]) ~ :not([hidden])) .kv-app-head-right {
     flex: 1 0 100%;
     width: 100%;
     margin-left: 0;

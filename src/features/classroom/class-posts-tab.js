@@ -16,13 +16,13 @@ import { showToast } from '../../ui/toast.js';
 
 const SECTION_VI = {
   'ly-thuyet': 'Lý thuyết',
-  'tu-luyen': 'Tự luyện',
+  'tu-luyen': 'Luyện tập',
   'tai-len': 'Tóm tắt',
 };
 
 const KIND_VI = {
   knowledge: 'Lý thuyết',
-  quiz: 'Tự luyện',
+  quiz: 'Luyện tập',
   summary: 'Tóm tắt',
   artifact: 'HTML tương tác',
 };
@@ -55,7 +55,7 @@ async function fetchClassPosts(sb, classId) {
 function buildClassPostCard(post, { me, activeClass, grouped, subMap, onReload }) {
   const subName = subMap.get(post.subject_id) || 'Môn học';
   const secKey = post.section || (post.kind === 'notice' ? 'ly-thuyet' : 'tu-luyen');
-  const secLabel = SECTION_VI[secKey] || (post.kind === 'assignment' ? 'Tự luyện' : 'Lý thuyết');
+  const secLabel = SECTION_VI[secKey] || (post.kind === 'assignment' ? 'Luyện tập' : 'Lý thuyết');
   const urgent = isDueSoonOrOverdue(post.due_at);
   const canModify =
     activeClass.isHomeroom ||
@@ -116,7 +116,7 @@ function renderPostList(listHost, allPosts, query, cardCtx) {
   const filtered = q
     ? allPosts.filter((p) => {
         const subName = cardCtx.subMap.get(p.subject_id) || '';
-        const secLabel = SECTION_VI[p.section] || (p.kind === 'assignment' ? 'tự luyện' : 'lý thuyết');
+        const secLabel = SECTION_VI[p.section] || (p.kind === 'assignment' ? 'luyện tập' : 'lý thuyết');
         return `${p.title || ''} ${subName} ${secLabel}`.toLowerCase().includes(q);
       })
     : allPosts;
@@ -125,7 +125,7 @@ function renderPostList(listHost, allPosts, query, cardCtx) {
     listHost.appendChild(
       renderStateBox(
         'empty',
-        q ? 'Không tìm thấy bài giao lớp nào khớp từ khóa.' : 'Lớp hiện chưa có bài giao hoặc thông báo nào.'
+        q ? 'Không tìm thấy bài giao nào phù hợp.' : 'Lớp hiện chưa có bài giao hoặc thông báo nào.'
       )
     );
     return;

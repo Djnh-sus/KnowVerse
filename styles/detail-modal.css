@@ -1,5 +1,5 @@
 /* styles/detail-modal.css
- * Bảng phóng to ở giữa màn hình khi bấm vào một mục cụ thể (Lý thuyết / Tự luyện / Tóm tắt & Công thức).
+ * Bảng phóng to ở giữa màn hình khi bấm vào một mục cụ thể (Lý thuyết / Luyện tập / Tóm tắt & Công thức).
  * Khi mở và khi thu lại: khung bảng giữ nguyên độ đặc (không mờ bảng), biến đổi trực tiếp kích thước,
  * chữ tiêu đề, mô tả và nội dung về lại đúng chiếc bảng nhỏ cạnh hành tinh.
  */
@@ -47,7 +47,6 @@
     0 0 16px color-mix(in srgb, var(--accent-dark, var(--accent, #7dd3fc)) 14%, transparent),
     inset 0 1px 0 rgba(255, 255, 255, .10);
   color: var(--text);
-  will-change: transform;
   position: relative;
   z-index: 1;
   overflow: hidden;
@@ -216,7 +215,7 @@
   flex-shrink: 0;
 }
 
-/* Cụm nút chọn 1 trong 2 nguồn (Chung / Giáo viên) đồng bộ GUI kính + viền màu môn */
+/* Cụm nút chọn 1 trong 2 nguồn (Chung / Lớp học) đồng bộ GUI kính + viền màu môn */
 .detail-source-switch {
   position: relative;
   display: inline-grid;
@@ -247,7 +246,6 @@
   z-index: 0;
   transform: translate3d(calc(var(--source-idx, 0) * 100%), 0, 0);
   transition: transform .26s cubic-bezier(.22, 1, .36, 1);
-  will-change: transform;
 }
 
 .detail-source-btn {

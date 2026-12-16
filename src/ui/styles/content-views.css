@@ -527,15 +527,21 @@
 
 @media (max-width: 600px) {
   .kv-q-head.is-single-action {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 10px;
   }
   .kv-q-head.is-single-action > :first-child {
-    flex: 1 1 160px;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .kv-q-head.is-single-action > :last-child:not(:first-child) {
+    flex-shrink: 0;
   }
   .kv-q-head.is-single-action > .kv-row-actions-flex,
   .kv-q-head.is-single-action > .kv-pill-row:last-child {
-    flex-wrap: wrap;
-    justify-content: flex-start;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
   }
 }
 

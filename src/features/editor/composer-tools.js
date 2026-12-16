@@ -188,7 +188,7 @@ export function renderComposerTools(toolsBox, {
     };
 
     toolsBox.append(
-      h('p', { className: 'kv-up-tools-title' }, 'Công cụ Tự luyện'),
+      h('p', { className: 'kv-up-tools-title' }, 'Công cụ Luyện tập'),
       h('button', { type: 'button', className: 'kv-up-tool-btn', onClick: () => appendQuestion('mcq') }, '+ Thêm câu trắc nghiệm'),
       h('button', { type: 'button', className: 'kv-up-tool-btn', onClick: () => appendQuestion('tf') }, '+ Thêm câu Đúng / Sai'),
       h('button', { type: 'button', className: 'kv-up-tool-btn', onClick: () => appendQuestion('short') }, '+ Thêm câu trả lời ngắn'),

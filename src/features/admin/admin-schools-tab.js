@@ -15,6 +15,7 @@ import { createUserPicker } from '../../ui/user-picker.js';
 import { createMiniAvatar, animateSubviewSwap } from '../../ui/list-rows.js';
 import { h, clearEl, slugifyVi, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
 import { openConfirmDialog } from '../../ui/modal.js';
+import { pushNavLayer, removeNavLayer, NAV_PRIORITIES } from '../../app/nav-stack.js';
 import { showToast } from '../../ui/toast.js';
 
 function buildAdminAvatarBtn(userId, displayName, avatarPath) {
@@ -200,14 +201,27 @@ async function renderSchoolDetailMembers(detailStage, { sb, me, school, innerCle
                 {
                   type: 'button',
                   className: 'kv-app-btn is-danger is-sm',
-                  onClick: async () => {
-                    const { error } = await sb.rpc('school_remove_member', { p_school: school.id, p_user: m.id });
-                    if (error) showToast(translateError(error));
-                    else {
-                      showToast('Đã xóa tài khoản khỏi trường.');
-                      await refreshSession().catch(() => {});
-                      onReload();
-                    }
+                  onClick: () => {
+                    openConfirmDialog({
+                      title: 'Xóa thành viên khỏi trường?',
+                      message: `Xóa "${m.display_name || m.id}" khỏi trường "${school.name}"? Nếu người này còn giữ vai trò (GVCN/GVBM/Quản lý), cần gỡ vai trò trước.`,
+                      confirmText: 'Xóa khỏi trường',
+                      danger: true,
+                      onConfirm: async () => {
+                        const { error } = await sb.rpc('school_remove_member', {
+                          p_school: school.id,
+                          p_user: m.id,
+                        });
+                        if (error) {
+                          showToast(translateError(error));
+                          return false;
+                        }
+                        showToast('Đã xóa tài khoản khỏi trường.');
+                        if (m.id === (getMe()?.id || me?.id)) await refreshSession().catch(() => {});
+                        onReload();
+                        return true;
+                      },
+                    });
                   },
                 },
                 'Xóa khỏi trường'
@@ -355,7 +369,7 @@ async function renderSchoolDetailSubjects(detailStage, { sb, school, innerCleanu
 }
 
 async function renderSchoolDetailClasses(detailStage, { sb, school, innerCleanups, onReload }) {
-  const [clsRes, teachersRes, subRes, cstRes] = await Promise.all([
+  const [clsRes, teachersRes, subRes] = await Promise.all([
     sb
       .from('classes')
       .select('id, name, grade_id, homeroom_teacher_id, is_archived')
@@ -373,20 +387,38 @@ async function renderSchoolDetailClasses(detailStage, { sb, school, innerCleanup
       .select('id, name, full_name, grade_id, is_hidden, color_light, color_dark')
       .eq('school_id', school.id)
       .order('sort'),
-    sb.from('class_subject_teachers').select('class_id, subject_id, teacher_id'),
   ]);
+
+  if (clsRes.error || teachersRes.error || subRes.error) {
+    await swapLoadingToContent(detailStage, () => {
+      detailStage.appendChild(
+        renderStateBox('error', translateError(clsRes.error || teachersRes.error || subRes.error))
+      );
+    });
+    return;
+  }
 
   const classes = clsRes.data || [];
   const teachers = teachersRes.data || [];
   const subs = (subRes.data || []).filter((s) => !s.is_hidden);
-  const cstList = cstRes.data || [];
+  const classIds = classes.map((c) => c.id);
 
+  let cstList = [];
   let enabledByClass = null;
-  if (classes.length > 0) {
-    const csRes = await sb
-      .from('class_subjects')
-      .select('class_id, subject_id')
-      .in('class_id', classes.map((c) => c.id));
+  if (classIds.length > 0) {
+    const [cstRes, csRes] = await Promise.all([
+      sb
+        .from('class_subject_teachers')
+        .select('class_id, subject_id, teacher_id')
+        .in('class_id', classIds),
+      sb
+        .from('class_subjects')
+        .select('class_id, subject_id')
+        .in('class_id', classIds),
+    ]);
+    if (!cstRes.error && Array.isArray(cstRes.data)) {
+      cstList = cstRes.data;
+    }
     if (!csRes.error && Array.isArray(csRes.data)) {
       enabledByClass = new Map();
       for (const r of csRes.data) {
@@ -660,10 +692,9 @@ function buildAdminSchoolCard(s, { sb, me, mgrs, pickers, onOpenDetail, onReload
                 style: { marginLeft: '4px', textDecoration: 'none' },
                 title: 'Gỡ quyền Quản lý trường',
                 onClick: async () => {
-                  const { error } = await sb.rpc('admin_set_school_manager', {
+                  const { error } = await sb.rpc('admin_remove_school_manager', {
                     p_school: s.id,
                     p_user: m.user_id,
-                    p_on: false,
                   });
                   if (error) showToast(translateError(error));
                   else {
@@ -704,10 +735,32 @@ export async function renderAdminSchoolsTab({ sb, me, bodyHost, ws, setSubCleanu
   let schoolFilter = '';
   let cachedSchools = [];
   let cachedMgrsBySchool = new Map();
+  let activeSchoolId = null;
   let detailDisposer = null;
   const pickers = [];
+  const DETAIL_NAV_ID = 'kv-admin-school-detail';
+
+  const syncDetailNavLayer = (isDetailOpen) => {
+    if (isDetailOpen) {
+      pushNavLayer({
+        id: DETAIL_NAV_ID,
+        priority: NAV_PRIORITIES.SUBVIEW,
+        trackHistory: false,
+        isOpen: () => Boolean(activeSchoolId && bodyHost.isConnected),
+        onBack: () => {
+          if (!activeSchoolId) return;
+          renderSchoolsListShell();
+          animateSubviewSwap(bodyHost, -1);
+        },
+      });
+    } else {
+      removeNavLayer(DETAIL_NAV_ID);
+    }
+  };
 
   const cleanupDetail = () => {
+    activeSchoolId = null;
+    removeNavLayer(DETAIL_NAV_ID);
     detailDisposer?.();
     detailDisposer = null;
   };
@@ -728,11 +781,15 @@ export async function renderAdminSchoolsTab({ sb, me, bodyHost, ws, setSubCleanu
     pickers.splice(0).forEach((p) => p.destroy());
     clearEl(bodyHost);
 
+    activeSchoolId = school.id;
+    syncDetailNavLayer(true);
+
     const cleanups = [];
     const innerCleanups = [];
     cleanups.push(() => innerCleanups.splice(0).forEach((fn) => fn()));
     detailDisposer = () => cleanups.splice(0).forEach((fn) => fn());
 
+    ws.scrollToTop?.();
     ws.setTopBar({ title: `Trường ${school.name}` });
 
     const backBtn = h(

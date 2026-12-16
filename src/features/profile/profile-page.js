@@ -1,5 +1,6 @@
 // src/features/profile/profile-page.js — Trang Cá nhân toàn màn (Header Avatar lớn + nút cây bút + Đăng xuất, lối tắt Yêu thích/Lịch sử/Bài đăng lên đầu và toàn bộ Cài đặt mở sẵn dạng thẻ kính mờ).
 import { getMe, onMeChange } from '../../app/session.js';
+import { createScopedCache } from '../../app/data-cache.js';
 import { translateError } from '../../app/errors.js';
 import { h, clearEl, svgEl, iconSchool } from '../../ui/dom.js';
 import { showToast } from '../../ui/toast.js';
@@ -8,11 +9,144 @@ import {
   resolveAvatarUrl,
   uploadProfileAvatarFile,
 } from './profile-edit.js';
-import { renderFavoritesTab } from './personal-favorites.js';
-import { renderHistoryTab } from './personal-history.js';
-import { renderMyPostsIntoHost } from '../editor/my-posts.js';
-import { buildContributorRewardCard } from './contributor-reward-card.js';
+import { renderFavoritesTab, hasCachedFavorites } from './personal-favorites.js';
+import { renderHistoryTab, hasCachedHistory } from './personal-history.js';
 import { formatSchoolClassSummary, renderSchoolClassManager } from '../school/school-class-sections.js';
+
+const REWARDS_CACHE_TTL_MS = 5 * 60 * 1000;
+const rewardsCache = createScopedCache('contributor-rewards', {
+  maxEntries: 1,
+  ttlMs: REWARDS_CACHE_TTL_MS,
+});
+
+function openRewardsDetailLazy(data) {
+  import('./contributor-reward-detail.js')
+    .then((m) => m.openContributorRewardsDetailView(data))
+    .catch((err) => console.error('[KV_PROFILE] Không mở được chi tiết thưởng đóng góp:', err));
+}
+
+function paintCachedRewardCardBody(card, data) {
+  const progress = Number(data?.cycle_progress || 0);
+  const target = Number(data?.cycle_target || 3);
+  const bonusPerCycle = Number(data?.bonus_per_cycle || 2);
+  const dailyCap = Number(data?.daily_bonus_cap || 6);
+  const bonusToday = Number(data?.bonus_today || 0);
+  const remaining = Math.max(1, target - progress);
+  const pct = Math.min(100, Math.round((progress / Math.max(1, target)) * 100));
+
+  const statusPill =
+    bonusToday > 0
+      ? h('span', { className: 'kv-review-pill is-ok' }, `+${bonusToday} lượt AI hôm nay`)
+      : h('span', { className: 'kv-chip' }, `${progress}/${target} bài`);
+
+  const detailBtn = h(
+    'button',
+    {
+      type: 'button',
+      className: 'kv-row-btn is-secondary',
+      onClick: () => openRewardsDetailLazy(data),
+    },
+    'Chi tiết'
+  );
+
+  const row1 = h(
+    'div',
+    { className: 'kv-q-head is-single-action', style: { alignItems: 'center' } },
+    h(
+      'div',
+      { className: 'kv-pill-row', style: { alignItems: 'center', gap: '8px' } },
+      h('h3', { className: 'kv-app-card-title', style: { margin: 0 } }, 'Thưởng đóng góp'),
+      statusPill
+    ),
+    detailBtn
+  );
+
+  const progressText =
+    bonusToday >= dailyCap
+      ? `Đã đạt mức tối đa +${dailyCap} lượt AI hôm nay.`
+      : `Còn ${remaining} bài được duyệt để nhận +${bonusPerCycle} lượt AI.`;
+
+  const row2 = h(
+    'div',
+    { className: 'kv-app-stack', style: { gap: '8px' } },
+    h('p', { className: 'kv-app-meta', style: { margin: 0 } }, progressText),
+    h(
+      'div',
+      { className: 'kv-progress-track' },
+      h('div', { className: 'kv-progress-fill', style: { width: `${pct}%` } })
+    )
+  );
+
+  card.replaceChildren(row1, row2);
+}
+
+/**
+ * Dựng thẻ Thưởng đóng góp với cache SWR 5 phút (1 entry/user) cho RPC my_contributor_rewards.
+ * @param {object} me
+ * @returns {{ card: HTMLElement, refresh: (force?: boolean) => void }}
+ */
+function buildCachedContributorRewardCard(me) {
+  const card = h(
+    'section',
+    { className: 'kv-shell-card kv-app-stack', style: { gap: '10px' } },
+    h(
+      'div',
+      { className: 'kv-q-head is-single-action', style: { alignItems: 'center' } },
+      h('h3', { className: 'kv-app-card-title', style: { margin: 0 } }, 'Thưởng đóng góp'),
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'kv-row-btn is-secondary',
+          onClick: () => openRewardsDetailLazy(null),
+        },
+        'Chi tiết'
+      )
+    ),
+    h(
+      'div',
+      { className: 'kv-app-stack', style: { gap: '8px' } },
+      h('p', { className: 'kv-app-meta', style: { margin: 0 } }, 'Mỗi 3 bài được duyệt cộng +2 lượt AI (tối đa +6 lượt/ngày).'),
+      h(
+        'div',
+        { className: 'kv-progress-track', 'aria-hidden': 'true' },
+        h('div', { className: 'kv-progress-fill', style: { width: '0%' } })
+      )
+    )
+  );
+
+  const fetchRewards = async () => {
+    const sb = window.KV_SB;
+    if (!sb) return null;
+    const { data, error } = await sb.rpc('my_contributor_rewards');
+    if (error || !data) return null;
+    return data;
+  };
+
+  const refresh = (force = false) => {
+    const uid = getMe()?.id || me?.id;
+    if (!uid || !window.KV_SB) return;
+
+    if (!force) {
+      const cached = rewardsCache.get(uid);
+      if (cached && cached.value) {
+        paintCachedRewardCardBody(card, cached.value);
+        if (!cached.isStale) return;
+      }
+    }
+
+    rewardsCache
+      .fetchDeduped(uid, fetchRewards, { shouldCache: (val) => Boolean(val) })
+      .then((fresh) => {
+        if (!fresh || !card.isConnected) return;
+        paintCachedRewardCardBody(card, fresh);
+      })
+      .catch(() => {});
+  };
+
+  refresh(false);
+  return { card, refresh };
+}
 
 const MOTION_CHOICES = [
   { key: 'full', label: 'Đầy đủ' },
@@ -331,10 +465,11 @@ export function openFavoritesSubView(pageCtx) {
     title: 'Mục yêu thích',
     backLabel: 'Quay về',
     loadLabel: 'Đang tải danh sách yêu thích...',
-    async render(subCtx) {
+    skipLoader: hasCachedFavorites(),
+    render(subCtx) {
       const cardHost = h('div', { className: 'kv-shell-card kv-app-stack' });
       subCtx.host.append(cardHost);
-      await renderFavoritesTab({
+      return renderFavoritesTab({
         host: cardHost,
         ws: subCtx.ws,
         modal: subCtx.modal,
@@ -352,7 +487,8 @@ export function openHistorySubView(pageCtx) {
     title: 'Lịch sử học tập',
     backLabel: 'Quay về',
     loadLabel: 'Đang tải lịch sử học tập...',
-    async render(subCtx) {
+    skipLoader: hasCachedHistory(),
+    render(subCtx) {
       const cardHost = h('div', { className: 'kv-shell-card kv-app-stack' });
       subCtx.host.append(cardHost);
       let tabCleanup = null;
@@ -363,7 +499,7 @@ export function openHistorySubView(pageCtx) {
           // Bỏ qua
         }
       });
-      await renderHistoryTab({
+      return renderHistoryTab({
         host: cardHost,
         ws: subCtx.ws,
         modal: subCtx.modal,
@@ -376,18 +512,19 @@ export function openHistorySubView(pageCtx) {
 }
 
 /**
- * Mở trang con Bài đăng của bản thân (giữ nguyên toàn bộ bố cục cũ của my-posts.js).
+ * Mở trang con Bài đăng của tôi (nạp động my-posts.js để không kéo editor-modal.js vào trang Cá nhân).
  * @param {object} pageCtx
  * @param {string|null} [focusContributionId]
  */
 export function openMyPostsSubView(pageCtx, focusContributionId = null) {
   pageCtx.pushSubView({
-    title: 'Bài đăng của bản thân',
+    title: 'Bài đăng của tôi',
     backLabel: 'Quay về',
     loadLabel: 'Đang tải...',
-    render(subCtx) {
+    async render(subCtx) {
       const cardHost = h('div', { className: 'kv-shell-card kv-app-stack' });
       subCtx.host.append(cardHost);
+      const { renderMyPostsIntoHost } = await import('../editor/my-posts.js');
       return renderMyPostsIntoHost(cardHost, subCtx.modal, focusContributionId, { embedded: true });
     },
   });
@@ -449,12 +586,12 @@ function buildActivityEntryCard(pageCtx, me) {
       buildNavEntryRow({
         icon: iconHistory,
         title: 'Lịch sử học tập',
-        desc: 'Bài đã xem và kết quả tự luyện',
+        desc: 'Bài đã xem và kết quả luyện tập',
         onClick: () => openHistorySubView(pageCtx),
       }),
       buildNavEntryRow({
         icon: iconMyPosts,
-        title: 'Bài đăng của bản thân',
+        title: 'Bài đăng của tôi',
         desc: 'Bản nháp, trạng thái duyệt và bài đã đăng',
         onClick: () => openMyPostsSubView(pageCtx),
       }),
@@ -759,7 +896,7 @@ export function renderProfilePage(pageCtx) {
 
   const headerSlot = h('div', null, buildProfileHeaderCard(me));
   const activity = buildActivityEntryCard(pageCtx, me);
-  const rewardWidget = buildContributorRewardCard();
+  const rewardWidget = buildCachedContributorRewardCard(me);
   const securityCard = buildSecuritySettingsCard();
   const displayCard = buildDisplaySettingsCard();
   const notifCard = buildNotificationSettingsCard();

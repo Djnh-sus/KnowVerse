@@ -1,6 +1,5 @@
 // src/ui/shell/shell-coordinator.js — Điều phối thanh công cụ bóng nổi (#kvBottomDock) với khung trang toàn màn (#kvShellPage).
-import { getMe, onMeChange } from '../../app/session.js';
-import { dedupeMyStudentClasses } from '../../features/profile/personal-class-posts.js';
+import { getMe, onMeChange, dedupeMyStudentClasses } from '../../app/session.js';
 import {
   initBottomDock,
   updateBottomDockState,
@@ -19,6 +18,8 @@ import {
   getShellViewDepth,
   setShellLifecycleHooks,
 } from './full-page.js';
+
+let navSeq = 0;
 
 /**
  * Đếm số phân khu Quản lý mà người dùng hiện có quyền truy cập.
@@ -39,6 +40,7 @@ function countManageSectionsForUser(me) {
  */
 export function syncShellDockForUser(me = getMe()) {
   if (!me) {
+    navSeq += 1;
     closeShellPage({ immediate: true, silent: true });
     updateBottomDockState({ showClasses: false, showManage: false, loggedIn: false });
     return;
@@ -56,6 +58,8 @@ export function syncShellDockForUser(me = getMe()) {
  */
 function handleDockNavigate(key) {
   const currentId = getActiveShellPageId();
+  const mySeq = ++navSeq;
+  const isNavCurrent = () => mySeq === navSeq;
 
   if (key === 'home') {
     setBottomDockActive('home');
@@ -78,9 +82,10 @@ function handleDockNavigate(key) {
     if (isLiteFromHome) {
       window.LiteMotionFX?.stopPageLenis?.();
     }
-    const result = typeof opener === 'function' ? opener() : null;
+    const result = typeof opener === 'function' ? opener(isNavCurrent) : null;
     if (!isLiteFromHome) return;
     const resumeIfNotOpened = () => {
+      if (!isNavCurrent()) return;
       if (!getActiveShellPageId()) {
         window.LiteMotionFX?.startPageLenis?.();
       }
@@ -96,7 +101,7 @@ function handleDockNavigate(key) {
   };
 
   if (key === 'classes') {
-    openDockTarget(() => window.KV_PERSONAL?.openClasses?.());
+    openDockTarget((guard) => window.KV_PERSONAL?.openClasses?.({ isNavCurrent: guard }));
     return;
   }
   if (key === 'manage') {
@@ -104,11 +109,11 @@ function handleDockNavigate(key) {
     return;
   }
   if (key === 'notifications') {
-    openDockTarget(() => window.KV_PERSONAL?.openNotifications?.());
+    openDockTarget((guard) => window.KV_PERSONAL?.openNotifications?.({ isNavCurrent: guard }));
     return;
   }
   if (key === 'profile') {
-    openDockTarget(() => window.KV_PERSONAL?.openProfile?.());
+    openDockTarget((guard) => window.KV_PERSONAL?.openProfile?.({ isNavCurrent: guard }));
   }
 }
 
@@ -152,11 +157,12 @@ export function initShellCoordinator() {
     openNotifications: () => handleDockNavigate('notifications'),
     openClasses: () => handleDockNavigate('classes'),
     openManage: (sec) => {
+      const mySeq = ++navSeq;
       setBottomDockActive('manage');
       const leavingHome = !getActiveShellPageId() && document.body.classList.contains('lite');
       if (leavingHome) window.LiteMotionFX?.stopPageLenis?.();
       window.KV_MANAGE?.open?.(sec || null);
-      if (leavingHome && !getActiveShellPageId()) {
+      if (leavingHome && mySeq === navSeq && !getActiveShellPageId()) {
         window.LiteMotionFX?.startPageLenis?.();
       }
     },

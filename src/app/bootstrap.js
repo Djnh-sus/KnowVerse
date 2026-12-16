@@ -3,6 +3,7 @@ import '../ui/styles.css';
 
 import { initNavStack } from './nav-stack.js';
 import { initSession, onMeChange, getMe } from './session.js';
+import { initDataCacheLifecycle } from './data-cache.js';
 import { initScope } from './scope.js';
 import { consumeInitialContentRoute, parseInitialRouteInput, slugifySegment } from './content-router.js';
 import { initStudyDataAdapter } from './study-data-adapter.js';
@@ -18,6 +19,7 @@ import { translateError } from './errors.js';
 // Lõi khởi động nhẹ (không kéo TipTap, KaTeX, Mammoth, JSZip hay các trang quản trị ở màn hình đăng nhập)
 initNavStack();
 initSession();
+initDataCacheLifecycle();
 initScope();
 initStudyDataAdapter();
 initManageShell();
@@ -152,12 +154,26 @@ let personalModPromise = null;
 const loadPersonalMod = () => (personalModPromise ||= import('../features/profile/personal-hub.js'));
 let notifModPromise = null;
 const loadNotifMod = () => (notifModPromise ||= import('../features/profile/personal-notifications.js'));
+let classPostsModPromise = null;
+const loadClassPostsMod = () => (classPostsModPromise ||= import('../features/profile/personal-class-posts.js'));
 
 window.KV_PERSONAL = {
   openModal: (...args) => loadPersonalMod().then((m) => m.openPersonalHub(...args)),
-  openProfile: (...args) => loadPersonalMod().then((m) => m.openProfilePage(...args)),
-  openNotifications: (...args) => loadPersonalMod().then((m) => m.openNotificationsPage(...args)),
-  openClasses: (...args) => loadPersonalMod().then((m) => m.openClassPostsPage(...args)),
+  openProfile: (opts = {}) =>
+    loadPersonalMod().then((m) => {
+      if (opts?.isNavCurrent && !opts.isNavCurrent()) return;
+      return m.openProfilePage(opts);
+    }),
+  openNotifications: (opts = {}) =>
+    loadNotifMod().then((m) => {
+      if (opts?.isNavCurrent && !opts.isNavCurrent()) return;
+      return m.openNotificationsPage(opts);
+    }),
+  openClasses: (opts = {}) =>
+    loadClassPostsMod().then((m) => {
+      if (opts?.isNavCurrent && !opts.isNavCurrent()) return;
+      return m.openClassPostsPage(opts);
+    }),
   refreshUnread: () => loadNotifMod().then((m) => m.refreshUnreadNotifications(getMe())),
 };
 
@@ -222,6 +238,57 @@ async function resolveSubjectBySlug(slug) {
 // Tự mở bài chia sẻ bằng mã (?code=...) hoặc đường dẫn trực tiếp (/bai/<id>, /de/<id>) sau khi đăng nhập & giao diện sẵn sàng
 let latestMe = null;
 let handledInitialRoute = false;
+let idlePreloadTimer = 0;
+let idlePreloadHandle = 0;
+let preloadedUserId = null;
+
+function cancelIdleBackgroundPreload() {
+  if (idlePreloadTimer) {
+    clearTimeout(idlePreloadTimer);
+    idlePreloadTimer = 0;
+  }
+  if (idlePreloadHandle && typeof window.cancelIdleCallback === 'function') {
+    window.cancelIdleCallback(idlePreloadHandle);
+    idlePreloadHandle = 0;
+  }
+}
+
+function scheduleIdleBackgroundPreload(me) {
+  if (!me?.id || !window.KnowVersePortal?.state?.bootReady) return;
+  if (preloadedUserId === me.id) return;
+  cancelIdleBackgroundPreload();
+  const targetUid = me.id;
+
+  const runPreload = () => {
+    idlePreloadHandle = 0;
+    if (!latestMe?.id || latestMe.id !== targetUid) return;
+    preloadedUserId = targetUid;
+    loadNotifMod()
+      .then((m) => {
+        if (!latestMe?.id || latestMe.id !== targetUid) return;
+        return m.preloadNotificationsIfNeeded?.(latestMe);
+      })
+      .catch(() => {});
+    loadClassPostsMod()
+      .then((m) => {
+        if (!latestMe?.id || latestMe.id !== targetUid) return;
+        if (m.dedupeMyStudentClasses(latestMe).length > 0) {
+          return m.preloadClassPosts(latestMe);
+        }
+      })
+      .catch(() => {});
+  };
+
+  idlePreloadTimer = window.setTimeout(() => {
+    idlePreloadTimer = 0;
+    if (!latestMe?.id || latestMe.id !== targetUid) return;
+    if (typeof window.requestIdleCallback === 'function') {
+      idlePreloadHandle = window.requestIdleCallback(runPreload, { timeout: 1500 });
+    } else {
+      runPreload();
+    }
+  }, 700);
+}
 
 function openResolvedInitialRoute(route) {
   if (!route) return;
@@ -268,7 +335,7 @@ function openResolvedInitialRoute(route) {
       .then((m) =>
         m.openShareLinkLanding({
           badgeText: 'Liên kết chia sẻ',
-          heading: route.preferQuiz ? 'Đang mở bộ đề tự luyện' : 'Đang mở bài viết',
+          heading: route.preferQuiz ? 'Đang mở bộ đề luyện tập' : 'Đang mở bài viết',
           subText: 'Đang tải nội dung...',
           loadFn: () => window.KV_CONTENT?.openById?.(route.id, { preferQuiz: route.preferQuiz }),
         })
@@ -298,6 +365,8 @@ onMeChange((me) => {
   latestMe = me || null;
   if (!me?.id) {
     handledInitialRoute = false;
+    preloadedUserId = null;
+    cancelIdleBackgroundPreload();
     schedulePostUpdatePushPrompt(null);
     if (notifModPromise) {
       notifModPromise.then((m) => {
@@ -315,6 +384,7 @@ onMeChange((me) => {
     })
     .catch(() => {});
   tryConsumeInitialDeepRoute();
+  scheduleIdleBackgroundPreload(latestMe);
   if (!handledInitialRoute) {
     schedulePostUpdatePushPrompt(latestMe);
   }
@@ -322,8 +392,11 @@ onMeChange((me) => {
 
 window.addEventListener('kv:portal-ready', () => {
   tryConsumeInitialDeepRoute();
-  if (latestMe?.id && !handledInitialRoute) {
-    schedulePostUpdatePushPrompt(latestMe);
+  if (latestMe?.id) {
+    scheduleIdleBackgroundPreload(latestMe);
+    if (!handledInitialRoute) {
+      schedulePostUpdatePushPrompt(latestMe);
+    }
   }
 });
 

@@ -1,7 +1,7 @@
 /**
  * js/lite/lite-detail.js
  * Bảng phóng to danh sách chi tiết (#liteDetailOverlay) cho 3 phân hệ ở Giao diện Nhẹ:
- * - Bố cục 2 hàng .lite-detail-top đúng chuẩn HEAD (nhãn môn + đếm / chuyển nguồn Chung|Giáo viên + nút X tròn 38px;
+ * - Bố cục 2 hàng .lite-detail-top đúng chuẩn HEAD (nhãn môn + đếm / chuyển nguồn Chung|Lớp học + nút X tròn 38px;
  *   tiêu đề 22–27px; cụm nút tác vụ nhanh 34px; thanh tìm kiếm 44px + nút đăng tải 44px; khung cuộn viền nét đứt 1px).
  * - Biến hình đặc liên tục GPU (opacity = 1) qua module window.LiteDetailMorph + cuộn mượt Lenis.
  */
@@ -61,8 +61,9 @@
     morph()?.resetSubjectStageItems?.();
 
     if (overlayEl) {
+      const backdropEl = st().qs('.lite-detail-backdrop', overlayEl);
       if (global.gsap) {
-        global.gsap.killTweensOf(overlayEl);
+        global.gsap.killTweensOf(backdropEl ? [overlayEl, backdropEl] : overlayEl);
         global.gsap.set(overlayEl, { clearProps: 'opacity' });
       }
       overlayEl.hidden = true;
@@ -108,7 +109,7 @@
     emptyText.className = 'lite-empty-text';
     emptyText.textContent =
       itemsCount === 0
-        ? (source === 'teacher' ? 'Giáo viên chưa đăng nội dung nào ở mục này.' : 'Chưa có nội dung nào.')
+        ? (source === 'teacher' ? 'Chưa có nội dung lớp học nào ở mục này.' : 'Chưa có nội dung nào.')
         : 'Không tìm thấy nội dung phù hợp.';
 
     empty.append(emptyIcon, emptyText);
@@ -233,7 +234,7 @@
         });
         return;
       }
-      st().toast('Nội dung này hiện chưa sẵn sàng.');
+      st().toast('Nội dung này tạm thời chưa khả dụng, thử lại sau.');
     });
 
     fx()?.bindRowHover?.(row, idxBadge, go);
@@ -463,7 +464,7 @@
           });
           return;
         }
-        st().toast('Tính năng giao bài hiện chưa khả dụng.');
+        st().toast('Tính năng giao bài tạm thời chưa khả dụng, thử lại sau.');
       };
     } else {
       uploadBtn.hidden = false;
@@ -478,7 +479,7 @@
           });
           return;
         }
-        st().toast('Tính năng đăng bài hiện chưa khả dụng.');
+        st().toast('Tính năng đăng bài tạm thời chưa khả dụng, thử lại sau.');
       };
     }
   }
@@ -559,7 +560,7 @@
     if (searchInput) {
       searchInput.placeholder =
         detailSource === 'teacher'
-          ? `Tìm ${sec.title.toLowerCase()} của giáo viên...`
+          ? `Tìm ${sec.title.toLowerCase()} của lớp học...`
           : `Tìm trong ${sec.title.toLowerCase()}...`;
       searchInput.oninput = () => {
         if (listEl) renderDetailRows(listEl, subjectName, sec, activeItems, searchInput.value, false, detailSource);
@@ -638,7 +639,7 @@
     };
 
     const commBtn = createSourceButton('community', 'Chung', true, selectSource);
-    const teachBtn = createSourceButton('teacher', 'Giáo viên', false, selectSource);
+    const teachBtn = createSourceButton('teacher', 'Lớp học', false, selectSource);
     sourceSwitch.append(sourceThumb, commBtn, teachBtn);
     sourceSwitch.addEventListener('keydown', (e) => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -750,6 +751,10 @@
     morphArrow.innerHTML = ui().arrow || '';
     morphSide.append(morphCount, morphArrow);
 
+    const backdrop = document.createElement('div');
+    backdrop.className = 'lite-detail-backdrop';
+    backdrop.setAttribute('aria-hidden', 'true');
+
     const morphBorder = document.createElement('div');
     morphBorder.className = 'lite-morph-border';
     morphBorder.setAttribute('aria-hidden', 'true');
@@ -757,9 +762,9 @@
     global.LiteTheme?.applyCardVars?.(morphBorder, subjectName);
 
     panel.append(top, extra, morphIcon, morphSide);
-    overlayEl.replaceChildren(panel, morphBorder);
+    overlayEl.replaceChildren(backdrop, panel, morphBorder);
 
-    return { panel, morphBorder, closeBtn, listWrap, listEl };
+    return { backdrop, panel, morphBorder, closeBtn, listWrap, listEl };
   }
 
   function open(subjectName, sectionKey, animate, callbacks) {
@@ -822,7 +827,7 @@
     overlayEl.style.pointerEvents = '';
     overlayEl.hidden = false;
 
-    const { panel, morphBorder, closeBtn, listWrap, listEl } = buildPanelDom(overlayEl, subjectName, sec);
+    const { backdrop, panel, morphBorder, closeBtn, listWrap, listEl } = buildPanelDom(overlayEl, subjectName, sec);
     applyModalSourceState(panel, subjectName, sec, false);
     fx()?.initDetailLenis?.(listWrap, listEl);
 
@@ -835,6 +840,7 @@
     if (shouldAnimate && global.gsap && !isReduced() && compact) {
       morph()?.animateOpenMorph?.({
         overlayEl,
+        backdrop,
         panel,
         morphBorder,
         compact,
@@ -845,6 +851,7 @@
         onReverseComplete: () => finishDetailCloseState(overlayEl),
       });
     } else {
+      backdrop.style.opacity = '1';
       if (!isReduced()) {
         if (activeSectionCardEl) activeSectionCardEl.style.visibility = 'hidden';
         bgPeers.forEach((el) => {
@@ -979,10 +986,12 @@
     }
 
     morph()?.measurePanelMorphRest?.(panel, startRect);
+    const backdrop = qs('.lite-detail-backdrop', overlayEl);
     const morphBorder = qs('.lite-morph-border', overlayEl);
 
     morph()?.animateCloseMorph?.({
       overlayEl,
+      backdrop,
       panel,
       morphBorder,
       compact,

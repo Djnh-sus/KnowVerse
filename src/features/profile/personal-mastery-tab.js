@@ -83,14 +83,14 @@ export async function fetchMyLessonMastery(sb) {
 export function renderPersonalMasteryList(listHost, masteryData, query = '') {
   clearEl(listHost);
   if (!masteryData) {
-    listHost.appendChild(renderStateBox('empty', 'Chưa có dữ liệu bài tự luyện để phân tích.'));
+    listHost.appendChild(renderStateBox('empty', 'Chưa có dữ liệu bài luyện tập để phân tích.'));
     return;
   }
 
   const allItems = Array.isArray(masteryData.items) ? masteryData.items : [];
   if (!allItems.length) {
     listHost.appendChild(
-      renderStateBox('empty', 'Hoàn thành ít nhất một bài tự luyện để xem thống kê điểm mạnh và điểm yếu theo bài học.')
+      renderStateBox('empty', 'Hoàn thành ít nhất một bài luyện tập để xem thống kê điểm mạnh và điểm yếu theo bài học.')
     );
     return;
   }

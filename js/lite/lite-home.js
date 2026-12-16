@@ -23,7 +23,7 @@
 
     const info = document.createElement('p');
     info.className = 'lite-home-info';
-    info.textContent = 'Lý thuyết · Tự luyện · Tóm tắt và công thức';
+    info.textContent = 'Lý thuyết · Luyện tập · Tóm tắt và công thức';
 
     const divider = document.createElement('span');
     divider.className = 'lite-home-divider';

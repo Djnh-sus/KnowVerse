@@ -493,11 +493,13 @@ h4 + .kv-app-state.is-empty {
     flex-wrap: wrap;
     gap: 8px 12px;
   }
-  .kv-contrib-card {
+  .kv-contrib-card.is-multi-action,
+  .kv-contrib-card:has(.kv-contrib-right > :not([hidden]) ~ :not([hidden])) {
     flex-wrap: wrap;
     gap: 10px;
   }
-  .kv-contrib-right {
+  .kv-contrib-card.is-multi-action .kv-contrib-right,
+  .kv-contrib-card:has(.kv-contrib-right > :not([hidden]) ~ :not([hidden])) .kv-contrib-right {
     width: 100%;
     justify-content: flex-end;
   }

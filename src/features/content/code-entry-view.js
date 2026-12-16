@@ -83,7 +83,7 @@ export function openCenteredCodeEntryDialog({ onSubmitCode } = {}) {
         },
         h('div', { className: 'kv-code-entry-badge', 'aria-hidden': 'true' }, iconKeyCode()),
         h('h3', { className: 'kv-code-entry-title' }, 'Nhập mã chia sẻ'),
-        h('p', { className: 'kv-code-entry-sub' }, 'Dán mã 8 ký tự để mở trực tiếp bài học hoặc bộ đề tự luyện.'),
+        h('p', { className: 'kv-code-entry-sub' }, 'Dán mã 8 ký tự để mở trực tiếp bài học hoặc bộ đề luyện tập.'),
         inp,
         errEl,
         h('div', { className: 'kv-code-entry-actions' }, cancelBtn, openBtn)

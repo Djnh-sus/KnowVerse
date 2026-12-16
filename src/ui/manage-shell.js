@@ -621,7 +621,7 @@ function renderPlaceholderSection(container, section, me) {
       { className: 'kv-empty-stage kv-manage-empty-fill' },
       h('span', { className: 'kv-empty-icon', 'aria-hidden': 'true' }, section.icon()),
       h('p', { className: 'kv-empty-title' }, `${section.label} hiện chưa có dữ liệu`),
-      h('p', { className: 'kv-empty-desc' }, 'Mục này hiện chưa mở nội dung cho tài khoản của bạn.')
+      h('p', { className: 'kv-empty-desc' }, 'Tài khoản của bạn chưa có quyền truy cập mục này.')
     )
   );
 }

@@ -433,16 +433,27 @@
   }
 
   // ---------- Nạp CSS / JS theo chế độ đã chọn ----------
+  function withAssetVersion(url) {
+    if (IS_FILE_PROTOCOL) return url;
+    const ver = typeof window.__KV_ASSET_VER__ === 'string' ? window.__KV_ASSET_VER__.trim() : '';
+    if (!ver || typeof url !== 'string') return url;
+    if (!/^(?:js|styles)\//.test(url)) return url;
+    if (/[?&]v=/.test(url)) return url;
+    const sep = url.includes('?') ? '&' : '?';
+    return `${url}${sep}v=${encodeURIComponent(ver)}`;
+  }
+
   function loadStylesheet(href) {
     const existing = document.querySelector(`link[rel="stylesheet"][data-portal-href="${href}"]`);
     if (existing) {
       existing.disabled = false;
       return Promise.resolve();
     }
+    const resolvedHref = withAssetVersion(href);
     return new Promise((resolve) => {
       const link = document.createElement('link');
       link.rel = 'stylesheet';
-      link.href = href;
+      link.href = resolvedHref;
       link.dataset.portalHref = href;
       let settled = false;
       const done = () => {
@@ -466,9 +477,10 @@
   function loadScript(src) {
     const existing = document.querySelector(`script[data-portal-src="${src}"]`);
     if (existing) return Promise.resolve();
+    const resolvedSrc = withAssetVersion(src);
     return new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = src;
+      s.src = resolvedSrc;
       s.async = false;
       s.dataset.portalSrc = src;
       s.addEventListener('load', () => resolve(), { once: true });
@@ -513,7 +525,7 @@
         isOpen: () => Boolean(overlay && !overlay.hidden && !overlay._closing),
         onBack: () => {
           if (overlay.id === 'modeSwitchOverlay') {
-            openSettingsModal({ expandDisplay: true });
+            dismissModeSwitchOverlay(overlay);
             return;
           }
           closePortalModal(overlay);
@@ -676,10 +688,31 @@
     return hadOpen;
   }
 
+  function closeOpenPortalOverlaysForShell() {
+    ['#modeSwitchOverlay', '#accountOverlay', '#settingsOverlay'].forEach((sel) => {
+      const ov = $(sel);
+      if (ov && !ov.hidden && !ov._closing) {
+        closePortalModal(ov);
+      }
+    });
+  }
+
+  function dismissModeSwitchOverlay(overlay) {
+    const sw = overlay || $('#modeSwitchOverlay');
+    if (!sw || sw.hidden || sw._closing) return false;
+    if (window.KV_SHELL?.openProfile) {
+      closePortalModal(sw);
+      if (window.KV_SHELL.getActivePageId?.() !== 'profile') {
+        window.KV_SHELL.openProfile();
+      }
+      return true;
+    }
+    openSettingsModal({ expandDisplay: true });
+    return true;
+  }
+
   function closeAnyInfoModal() {
-    const sw = $('#modeSwitchOverlay');
-    if (sw && !sw.hidden && !sw._closing) {
-      openSettingsModal({ expandDisplay: true });
+    if (dismissModeSwitchOverlay()) {
       return true;
     }
     const acc = $('#accountOverlay');
@@ -1106,6 +1139,7 @@
   function openAccountModal() {
     closeAccountMenu(true);
     if (window.KV_SHELL?.openProfile) {
+      closeOpenPortalOverlaysForShell();
       if (window.KV_SHELL.getActivePageId?.() !== 'profile') {
         window.KV_SHELL.openProfile();
       }
@@ -1600,6 +1634,7 @@
   function openSettingsModal(options = {}) {
     closeAccountMenu(true);
     if (window.KV_SHELL?.openProfile) {
+      closeOpenPortalOverlaysForShell();
       if (window.KV_SHELL.getActivePageId?.() !== 'profile') {
         window.KV_SHELL.openProfile();
       }
@@ -1927,7 +1962,7 @@
               </div>
             </div>
             <p class="kv-mode-desc">Giao diện 2D gọn nhẹ, tối ưu cho điện thoại và thiết bị cấu hình thấp.</p>
-            <span class="kv-mode-cta">Vào Giao diện Nhẹ →</span>
+            <span class="kv-mode-cta">Vào giao diện Nhẹ →</span>
           </button>
         </div>
 

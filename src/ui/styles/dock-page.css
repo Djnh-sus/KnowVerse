@@ -45,9 +45,7 @@
   display: none !important;
 }
 
-.kv-bottom-dock.is-dock-hidden .kv-dock-pill,
-body:has(#kvShellPage:not([hidden])[data-hide-dock="1"]) #kvBottomDock .kv-dock-pill,
-body:has(.kv-app-overlay.is-page:not([hidden])) #kvBottomDock .kv-dock-pill {
+.kv-bottom-dock.is-dock-hidden .kv-dock-pill {
   opacity: 0 !important;
   pointer-events: none !important;
   transform: translate3d(0, 22px, 0) !important;
@@ -55,7 +53,9 @@ body:has(.kv-app-overlay.is-page:not([hidden])) #kvBottomDock .kv-dock-pill {
 
 .kv-dock-pill {
   position: relative;
-  display: inline-flex;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   align-items: center;
   gap: 4px;
   max-width: 100%;
@@ -72,7 +72,6 @@ body:has(.kv-app-overlay.is-page:not([hidden])) #kvBottomDock .kv-dock-pill {
   opacity: 1;
   transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
-  will-change: transform, opacity;
   transition: opacity 0.22s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: auto;
 }
@@ -86,6 +85,7 @@ body:has(.kv-app-overlay.is-page:not([hidden])) #kvBottomDock .kv-dock-pill {
   background: rgba(255, 255, 255, 0.09);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  transform-origin: 0 50%;
   pointer-events: none;
   z-index: 0;
   opacity: 0;
@@ -121,19 +121,41 @@ body:has(.kv-app-overlay.is-page:not([hidden])) #kvBottomDock .kv-dock-pill {
   transform: scale(0.95);
 }
 
-.kv-dock-item .kv-dock-icon-wrap svg,
+.kv-dock-item .kv-dock-icon-wrap {
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.kv-dock-item .kv-dock-icon-wrap::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.38) 0%,
+    rgba(255, 255, 255, 0.14) 46%,
+    transparent 74%
+  );
+  opacity: 0;
+  pointer-events: none;
+  z-index: 0;
+  transition: opacity 0.18s ease;
+}
+
 .kv-dock-item .kv-dock-label {
-  transition: filter 0.18s ease, text-shadow 0.18s ease;
+  transition: text-shadow 0.18s ease;
 }
 
 .kv-dock-item.is-lit {
   color: #ffffff;
-  transform: scale(1.06);
 }
 
-.kv-dock-item.is-lit .kv-dock-icon-wrap svg {
-  filter:
-    drop-shadow(0 0 6px rgba(255, 255, 255, 0.72));
+.kv-dock-item.is-lit .kv-dock-icon-wrap {
+  transform: scale(1.03);
+}
+
+.kv-dock-item.is-lit .kv-dock-icon-wrap::before {
+  opacity: 1;
 }
 
 .kv-dock-item.is-lit .kv-dock-label {
@@ -151,6 +173,8 @@ body:has(.kv-app-overlay.is-page:not([hidden])) #kvBottomDock .kv-dock-pill {
 }
 
 .kv-dock-icon-wrap svg {
+  position: relative;
+  z-index: 1;
   width: 20px;
   height: 20px;
   display: block;
@@ -166,6 +190,7 @@ body:has(.kv-app-overlay.is-page:not([hidden])) #kvBottomDock .kv-dock-pill {
 
 .kv-dock-badge {
   position: absolute;
+  z-index: 2;
   top: -5px;
   right: -10px;
   min-width: 17px;
@@ -228,15 +253,18 @@ body.lite:not(.is-locked):not(.locked) .lite-home-stage {
   }
 
   .kv-dock-pill {
-    width: 100%;
-    justify-content: space-between;
+    width: min(100%, calc(var(--kv-dock-count, 5) * 86px + 12px));
     padding: 4px;
     gap: 2px;
   }
 
+  .kv-dock-thumb {
+    top: 4px;
+    bottom: 4px;
+  }
+
   .kv-dock-item {
     min-width: 0;
-    flex: 1 1 0;
     height: 46px;
     padding: 4px 4px;
   }
@@ -708,7 +736,7 @@ body:has(#kvShellPage:not([hidden]) .kv-shell-layer.is-subview) #top {
 /* Gỡ will-change tĩnh của các thanh trượt sáng bên trong khung kính mờ để tránh vệt cắt 256px trên Chromium */
 #kvShellPage .kv-mws-nav-thumb,
 #kvShellPage .kv-seg-thumb,
-#kvShellPage .kv-slide-tab-thumb {
+#kvShellPage .kv-slide-tabs-thumb {
   will-change: auto;
 }
 
@@ -730,6 +758,9 @@ body:has(#kvShellPage:not([hidden]) .kv-shell-layer.is-subview) #top {
 
 .kv-shell-manage-wrap .kv-mws-topbar-title {
   min-width: 0;
+  line-height: 1.38;
+  padding-top: 2px;
+  margin-top: -2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1134,6 +1165,11 @@ body:has(#kvShellPage:not([hidden]) .kv-shell-layer.is-subview) #top {
   margin-left: 4px;
 }
 
+.kv-shell-setting-rows .kv-setting-right .kv-row-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 /* ---------- 8. Popover Avatar gọn ở góc phải (#menu) ---------- */
 #menu.kv-avatar-popover {
   min-width: 242px;
@@ -1194,21 +1230,21 @@ body:has(#kvShellPage:not([hidden]) .kv-shell-layer.is-subview) #top {
   }
 }
 
-/* Cho phép các dòng cài đặt có cụm nút dài (Đầy đủ | Nhanh hoặc nút bấm hành động) xếp dọc gọn trên màn rất hẹp <= 480px */
+/* Chỉ xếp dọc trên màn rất hẹp <= 480px khi có bộ chuyển 2 mức (.kv-seg) hoặc từ 2 nút hành động hiển thị trở lên */
 @media (max-width: 480px) {
   .kv-profile-avatar-stage {
     margin-top: 24px;
   }
 
   .kv-shell-setting-rows .kv-setting-subrow:has(.kv-seg),
-  .kv-shell-setting-rows .kv-setting-subrow:has(.kv-row-btn:not([hidden])) {
+  .kv-shell-setting-rows .kv-setting-subrow:has(.kv-setting-right > :not([hidden]) ~ :not([hidden])) {
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
   }
 
   .kv-shell-setting-rows .kv-setting-subrow:has(.kv-seg) .kv-setting-right,
-  .kv-shell-setting-rows .kv-setting-subrow:has(.kv-row-btn:not([hidden])) .kv-setting-right {
+  .kv-shell-setting-rows .kv-setting-subrow:has(.kv-setting-right > :not([hidden]) ~ :not([hidden])) .kv-setting-right {
     width: 100%;
     margin-left: 0;
     justify-content: flex-end;

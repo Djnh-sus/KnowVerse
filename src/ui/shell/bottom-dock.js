@@ -13,10 +13,15 @@ let pendingManageCount = 0;
 let currentFlags = { showClasses: false, showManage: false };
 const suppressReasons = new Set();
 let bodyObserver = null;
+let pillResizeObserver = null;
 let resizeBound = false;
 let isDockVisible = false;
 let thumbInitialized = false;
 let isMutatingBodyClass = false;
+let measuredMetrics = null;
+let lastMeasuredPillW = 0;
+let thumbBaseWidth = 0;
+let thumbState = { x: 0, w: 0 };
 
 /**
  * Tạo icon Trang chủ nét mảnh rõ nghĩa.
@@ -166,7 +171,7 @@ export function refreshDockVisibility() {
 
   // Chỉ định vị lại tức thời khi chuyển từ ẩn sang hiện hoặc lần dựng đầu tiên (không hủy tween đang trượt)
   if (visible && (!wasVisible || !thumbInitialized)) {
-    requestAnimationFrame(() => moveActiveThumb(false));
+    requestAnimationFrame(() => moveActiveThumb(false, true));
   }
 }
 
@@ -200,58 +205,103 @@ function syncLitItemByThumbPosition(thumbX, thumbW, ranges) {
 }
 
 /**
- * Di chuyển ô chọn mềm trên thanh công cụ và chỉ phát sáng icon + chữ khi ô chạy tới phạm vi nút đó.
- * @param {boolean} animate
+ * Đo trước tọa độ { x, w } của toàn bộ nút trên thanh dock trong 1 lượt đọc layout duy nhất.
+ * @param {boolean} force
+ * @returns {Map<string, { key: string, el: HTMLElement, x: number, w: number, left: number, right: number }> | null}
  */
-function moveActiveThumb(animate = true) {
+function measureDockMetrics(force = false) {
+  if (!dockPillEl || !itemButtons.size) return null;
+  const pillRect = dockPillEl.getBoundingClientRect();
+  if (pillRect.width <= 0) return null;
+
+  if (!force && measuredMetrics && Math.abs(pillRect.width - lastMeasuredPillW) < 0.5) {
+    return measuredMetrics;
+  }
+
+  const originLeft = pillRect.left + dockPillEl.clientLeft;
+  const nextMap = new Map();
+  for (const [key, el] of itemButtons.entries()) {
+    const rect = el.getBoundingClientRect();
+    const x = rect.left - originLeft;
+    const w = rect.width;
+    nextMap.set(key, { key, el, x, w, left: x, right: x + w });
+  }
+  measuredMetrics = nextMap;
+  lastMeasuredPillW = pillRect.width;
+  return measuredMetrics;
+}
+
+/**
+ * Di chuyển ô chọn mềm trên thanh công cụ bằng GPU (translate3d + scaleX) và phát sáng nút đi qua bằng proxy số.
+ * @param {boolean} animate
+ * @param {boolean} forceMeasure
+ */
+function moveActiveThumb(animate = true, forceMeasure = false) {
   if (!thumbEl || !dockPillEl) return;
-  const btn = itemButtons.get(activeKey);
-  if (!btn || btn.offsetWidth <= 0) {
+  const metrics = measureDockMetrics(forceMeasure || !thumbInitialized);
+  const target = metrics?.get(activeKey);
+  if (!target || target.w <= 0) {
     thumbEl.style.opacity = '0';
     return;
   }
 
-  const left = btn.offsetLeft;
-  const width = btn.offsetWidth;
-  thumbInitialized = true;
+  const wasInitialized = thumbInitialized;
+  const needWidthLock = forceMeasure || !wasInitialized || thumbBaseWidth <= 0;
+  if (needWidthLock) {
+    thumbBaseWidth = target.w;
+    thumbEl.style.width = `${thumbBaseWidth}px`;
+  }
 
-  if (!animate || isShellMotionReduced() || !window.gsap) {
+  thumbInitialized = true;
+  const targetX = target.x;
+  const targetW = target.w;
+  const targetScaleX = thumbBaseWidth > 0 ? targetW / thumbBaseWidth : 1;
+
+  if (!animate || !wasInitialized || isShellMotionReduced() || !window.gsap) {
+    thumbState.x = targetX;
+    thumbState.w = targetW;
     if (window.gsap) {
       window.gsap.killTweensOf(thumbEl);
-      window.gsap.set(thumbEl, { x: left, width, scale: 1, opacity: 1, force3D: true });
+      window.gsap.set(thumbEl, {
+        x: targetX,
+        scaleX: targetScaleX,
+        scaleY: 1,
+        opacity: 1,
+        force3D: true,
+      });
     } else {
-      thumbEl.style.width = `${width}px`;
-      thumbEl.style.transform = `translate3d(${left}px, 0, 0) scale(1)`;
+      thumbEl.style.transform = `translate3d(${targetX}px, 0, 0) scaleX(${targetScaleX})`;
       thumbEl.style.opacity = '1';
     }
     setLitDockItem(activeKey);
     return;
   }
 
-  // Đọc sẵn phạm vi từng nút 1 lần trước khi chạy tween để onUpdate không gây reflow
-  const buttonRanges = Array.from(itemButtons.entries()).map(([key, el]) => ({
-    key,
-    el,
-    left: el.offsetLeft,
-    right: el.offsetLeft + el.offsetWidth,
-  }));
+  const startX = thumbState.x;
+  const startW = thumbState.w > 0 ? thumbState.w : thumbBaseWidth;
+  const ranges = Array.from(metrics.values());
   const targetKey = activeKey;
 
   window.gsap.killTweensOf(thumbEl);
-  window.gsap.to(thumbEl, {
-    x: left,
-    width,
+  const tween = window.gsap.to(thumbEl, {
+    x: targetX,
+    scaleX: targetScaleX,
     opacity: 1,
     duration: 0.34,
     ease: 'power3.out',
     force3D: true,
     onUpdate: () => {
       if (!thumbEl) return;
-      const curX = Number(window.gsap.getProperty(thumbEl, 'x')) || 0;
-      const curW = Number(window.gsap.getProperty(thumbEl, 'width')) || width;
-      syncLitItemByThumbPosition(curX, curW, buttonRanges);
+      const p = typeof tween.ratio === 'number' ? tween.ratio : tween.progress();
+      const curX = startX + (targetX - startX) * p;
+      const curW = startW + (targetW - startW) * p;
+      thumbState.x = curX;
+      thumbState.w = curW;
+      syncLitItemByThumbPosition(curX, curW, ranges);
     },
     onComplete: () => {
+      thumbState.x = targetX;
+      thumbState.w = targetW;
       if (activeKey === targetKey) {
         setLitDockItem(targetKey);
       }
@@ -285,12 +335,16 @@ function renderDockButtons() {
   if (!dockPillEl) return;
   clearEl(dockPillEl);
   itemButtons.clear();
+  measuredMetrics = null;
+  lastMeasuredPillW = 0;
+  thumbBaseWidth = 0;
   thumbInitialized = false;
 
   thumbEl = h('span', { className: 'kv-dock-thumb', 'aria-hidden': 'true' });
   dockPillEl.appendChild(thumbEl);
 
   const items = buildDockItems(currentFlags);
+  dockPillEl.style.setProperty('--kv-dock-count', String(items.length));
   if (!items.some((it) => it.key === activeKey)) {
     activeKey = 'home';
   }
@@ -324,7 +378,26 @@ function renderDockButtons() {
   }
 
   syncDockBadges();
-  requestAnimationFrame(() => moveActiveThumb(false));
+  requestAnimationFrame(() => moveActiveThumb(false, true));
+}
+
+function detachPillResizeObserver() {
+  if (pillResizeObserver) {
+    pillResizeObserver.disconnect();
+    pillResizeObserver = null;
+  }
+}
+
+function attachPillResizeObserver() {
+  detachPillResizeObserver();
+  if (!dockPillEl || typeof ResizeObserver !== 'function') return;
+  pillResizeObserver = new ResizeObserver(() => {
+    if (!dockPillEl || !dockPillEl.isConnected) return;
+    if (isDockVisible || (dockNavEl && !dockNavEl.hidden)) {
+      moveActiveThumb(false, true);
+    }
+  });
+  pillResizeObserver.observe(dockPillEl);
 }
 
 /**
@@ -334,6 +407,7 @@ function renderDockButtons() {
 export function initBottomDock({ onNavigate }) {
   navigateHandler = onNavigate;
   if (!dockNavEl || !dockNavEl.isConnected) {
+    detachPillResizeObserver();
     dockPillEl = h('div', { className: 'kv-dock-pill' });
     dockNavEl = h(
       'nav',
@@ -348,6 +422,7 @@ export function initBottomDock({ onNavigate }) {
     document.body.appendChild(dockNavEl);
   }
 
+  attachPillResizeObserver();
   renderDockButtons();
   refreshDockVisibility();
 
@@ -362,7 +437,7 @@ export function initBottomDock({ onNavigate }) {
   if (!resizeBound) {
     resizeBound = true;
     window.addEventListener('resize', () => {
-      if (isDockVisible) moveActiveThumb(false);
+      if (isDockVisible) moveActiveThumb(false, true);
     }, { passive: true });
     window.addEventListener('kv:portal-ready', () => refreshDockVisibility());
   }
@@ -397,17 +472,21 @@ export function updateBottomDockState({ showClasses = false, showManage = false,
 /**
  * Đặt mục đang được chọn trên thanh công cụ bóng nổi và kích hoạt trượt ô sáng.
  * @param {string} key
+ * @param {boolean} [forceMeasure=false]
  */
-export function setBottomDockActive(key) {
+export function setBottomDockActive(key, forceMeasure = false) {
   if (!key || !itemButtons.has(key)) key = 'home';
-  if (key === activeKey && thumbInitialized) return;
+  const currentPillW = dockPillEl ? dockPillEl.getBoundingClientRect().width : 0;
+  const sizeChanged = currentPillW > 0 && Math.abs(currentPillW - lastMeasuredPillW) >= 0.5;
+  if (key === activeKey && thumbInitialized && !forceMeasure && !sizeChanged) return;
+  const sameKey = key === activeKey;
   activeKey = key;
   for (const [k, btn] of itemButtons.entries()) {
     const isAct = k === activeKey;
     btn.classList.toggle('is-active', isAct);
     btn.setAttribute('aria-current', isAct ? 'page' : 'false');
   }
-  moveActiveThumb(true);
+  moveActiveThumb(!sameKey && !forceMeasure && !sizeChanged, forceMeasure || sizeChanged);
 }
 
 /**

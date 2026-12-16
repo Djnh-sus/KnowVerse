@@ -6,12 +6,12 @@ import { renderClassPostReportView } from './class-post-manage-stats.js';
 
 const SECTION_VI = {
   'ly-thuyet': 'Lý thuyết',
-  'tu-luyen': 'Tự luyện',
+  'tu-luyen': 'Luyện tập',
   'tai-len': 'Tóm tắt',
 };
 
 function buildTeacherAssignmentCard(post, onOpenDetail) {
-  const secLabel = SECTION_VI[post.section] || (post.contrib_kind === 'quiz' ? 'Tự luyện' : 'Bài giao');
+  const secLabel = SECTION_VI[post.section] || (post.contrib_kind === 'quiz' ? 'Luyện tập' : 'Bài giao');
   const doneTxt = `Đã làm ${Number(post.done_count || 0)}/${Number(post.total_students || 0)}`;
   const avgTxt = post.avg_score != null ? `Điểm TB ${post.avg_score}/10` : '';
   const dueTxt = post.due_at ? `Hạn ${formatDateTime(post.due_at)}` : 'Không đặt hạn';

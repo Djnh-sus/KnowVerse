@@ -157,12 +157,48 @@ function applyEntryScrollSync(entry, targetTop) {
 }
 
 /**
+ * Kiểm tra tầng view có chứa khung Quản lý (.kv-mws / .kv-shell-manage-wrap) đã tự quản lý cuộn riêng hay không.
+ * @param {object} entry
+ * @returns {boolean}
+ */
+function hasOwnScrollWorkspace(entry) {
+  return Boolean(entry?.contentEl?.querySelector('.kv-mws, :scope > .kv-shell-manage-wrap'));
+}
+
+/**
+ * Gắn hoặc đồng bộ Lenis cho tầng view, tránh tạo Lenis bọc ngoài thừa khi trang con là .kv-mws.
+ * @param {object} entry
+ */
+function syncEntryLenis(entry) {
+  if (!entry || !entry.layerEl?.isConnected) return;
+  if (hasOwnScrollWorkspace(entry)) {
+    if (entry.lenisCtrl) {
+      entry.lenisCtrl.destroy();
+      entry.lenisCtrl = null;
+    }
+    return;
+  }
+  if (!entry.lenisCtrl) {
+    entry.lenisCtrl = attachScopedLenis(entry.scrollEl, entry.containerEl);
+  }
+  if (entry.layerEl.hidden || entry.layerEl.classList.contains('is-obscured')) return;
+  const lenis = entry.lenisCtrl?.instance;
+  if (!lenis) return;
+  if (lenis.isScrolling === 'smooth') {
+    lenis.dimensions?.resize?.();
+  } else {
+    lenis.resize?.();
+  }
+}
+
+/**
  * Khôi phục vị trí cuộn của một tầng view đồng bộ ngay khi quay lại.
  * @param {object} entry
  * @returns {number}
  */
 function restoreEntryScroll(entry) {
   if (!entry?.scrollEl) return 0;
+  entry.lenisCtrl?.resume?.();
   const targetTop = Math.max(0, Number(entry.savedScrollTop) || 0);
   applyEntryScrollSync(entry, targetTop);
   const lenis = entry.lenisCtrl?.instance;
@@ -357,17 +393,28 @@ function buildViewLayer({
     scrollEl
   );
 
-  const lenisCtrl = attachScopedLenis(scrollEl, containerEl);
+  const entry = {
+    isSubView,
+    layerEl,
+    loaderStageEl,
+    scrollEl,
+    containerEl,
+    headEl,
+    barSlot,
+    contentEl,
+    wsAdapter: null,
+    lenisCtrl: null,
+    cleanups,
+    savedScrollTop: 0,
+    swipeCleanup: null,
+    navId: null,
+    beforeClose: null,
+  };
+
   const syncLenisBounds = () => {
     requestAnimationFrame(() => {
       if (!layerEl.isConnected || layerEl.hidden || layerEl.classList.contains('is-obscured')) return;
-      const lenis = lenisCtrl?.instance;
-      if (!lenis) return;
-      if (lenis.isScrolling === 'smooth') {
-        lenis.dimensions?.resize?.();
-      } else {
-        lenis.resize?.();
-      }
+      syncEntryLenis(entry);
     });
   };
 
@@ -377,28 +424,13 @@ function buildViewLayer({
     backHomeSlot,
     onLayoutChange: syncLenisBounds,
   });
+  entry.wsAdapter = wsAdapter;
   cleanups.push(() => wsAdapter.destroy());
 
   window.addEventListener('resize', syncLenisBounds, { passive: true });
   cleanups.push(() => window.removeEventListener('resize', syncLenisBounds));
 
-  return {
-    isSubView,
-    layerEl,
-    loaderStageEl,
-    scrollEl,
-    containerEl,
-    headEl,
-    barSlot,
-    contentEl,
-    wsAdapter,
-    lenisCtrl,
-    cleanups,
-    savedScrollTop: 0,
-    swipeCleanup: null,
-    navId: null,
-    beforeClose: null,
-  };
+  return entry;
 }
 
 /**
@@ -458,25 +490,78 @@ function blurDimOutLayer(el) {
 }
 
 /**
+ * Hoàn tất mở nội dung và chạy hiệu ứng hiện từ trên xuống gọn mượt.
+ * @param {object} entry
+ */
+function finalizeRevealEntry(entry) {
+  entry.loaderStageEl.hidden = true;
+  clearEl(entry.loaderStageEl);
+  syncEntryLenis(entry);
+  if ((entry.scrollEl.scrollTop || 0) > 1) {
+    applyEntryScrollSync(entry, 0);
+  }
+  entry.scrollEl.classList.remove('is-loading-hidden');
+  entry.lenisCtrl?.instance?.dimensions?.resize?.();
+
+  // Chỉ reset đúng các khối top-level sắp reveal (tránh đụng transform của thumb thanh trượt bên trong)
+  const revealBlocks = collectRevealBlocks(entry);
+  if (window.gsap && revealBlocks.length) {
+    window.gsap.killTweensOf(revealBlocks);
+    window.gsap.set(revealBlocks, { clearProps: 'transform,opacity,visibility' });
+  }
+  revealTopToBottom(entry.containerEl, { targets: revealBlocks });
+}
+
+/**
  * Chạy chu trình load chuẩn cô lập hoàn toàn:
- * ẩn sạch toàn bộ nội dung -> hiện mỗi loader 12 chấm -> chờ tải xong -> tắt loader -> hiện từ trên xuống 1 lần duy nhất.
+ * - Nếu skipLoader = true hoặc renderTask() hoàn thành đồng bộ (không trả Promise): bỏ qua loader 12 chấm và MIN_LOAD_BEAT_MS, chỉ hiện chuyển cảnh mượt 0ms.
+ * - Nếu bất đồng bộ (cold load): ẩn nội dung -> hiện loader 12 chấm -> chờ tải xong -> tắt loader -> hiện từ trên xuống 1 lần duy nhất.
  * @param {object} entry
  * @param {() => Promise<void>|void} renderTask
- * @param {{ loadLabel?: string, isStillValid: () => boolean }} opts
+ * @param {{ loadLabel?: string, isStillValid: () => boolean, skipLoader?: boolean }} opts
  */
-async function executeIsolatedLoad(entry, renderTask, { loadLabel = 'Đang tải...', isStillValid }) {
+async function executeIsolatedLoad(entry, renderTask, { loadLabel = 'Đang tải...', isStillValid, skipLoader = false }) {
   const reduced = isShellMotionReduced();
   const minHold = reduced ? 0 : MIN_LOAD_BEAT_MS;
 
   entry.scrollEl.classList.add('is-loading-hidden');
   clearEl(entry.loaderStageEl);
+  entry.loaderStageEl.hidden = true;
+
+  let renderResult;
+  const startedAt = Date.now();
+  try {
+    renderResult = renderTask();
+  } catch (err) {
+    if (!isStillValid()) return;
+    entry.loaderStageEl.hidden = true;
+    clearEl(entry.loaderStageEl);
+    entry.scrollEl.classList.remove('is-loading-hidden');
+    throw err;
+  }
+
+  const isThenable = Boolean(renderResult && typeof renderResult.then === 'function');
+  if (skipLoader || !isThenable) {
+    if (isThenable) {
+      try {
+        await renderResult;
+      } catch (err) {
+        if (!isStillValid()) return;
+        entry.scrollEl.classList.remove('is-loading-hidden');
+        throw err;
+      }
+    }
+    if (!isStillValid()) return;
+    finalizeRevealEntry(entry);
+    return;
+  }
+
   const loaderEl = createPageLoaderElement({ label: loadLabel, fullscreen: true });
   entry.loaderStageEl.appendChild(loaderEl);
   entry.loaderStageEl.hidden = false;
 
-  const startedAt = Date.now();
   try {
-    await renderTask();
+    await renderResult;
   } catch (err) {
     if (!isStillValid()) return;
     entry.loaderStageEl.hidden = true;
@@ -506,33 +591,20 @@ async function executeIsolatedLoad(entry, renderTask, { loadLabel = 'Đang tải
   }
   if (!isStillValid()) return;
 
-  entry.loaderStageEl.hidden = true;
-  clearEl(entry.loaderStageEl);
-  if ((entry.scrollEl.scrollTop || 0) > 1) {
-    applyEntryScrollSync(entry, 0);
-  }
-  entry.scrollEl.classList.remove('is-loading-hidden');
-  entry.lenisCtrl?.instance?.dimensions?.resize?.();
-
-  // Chỉ reset đúng các khối top-level sắp reveal (tránh đụng transform của thumb thanh trượt bên trong)
-  const revealBlocks = collectRevealBlocks(entry);
-  if (window.gsap && revealBlocks.length) {
-    window.gsap.killTweensOf(revealBlocks);
-    window.gsap.set(revealBlocks, { clearProps: 'transform,opacity,visibility' });
-  }
-  revealTopToBottom(entry.containerEl, { targets: revealBlocks });
+  finalizeRevealEntry(entry);
 }
 
 /**
  * Đẩy một trang con mới vào trong trang hiện tại:
- * dùng thống nhất trên mọi cỡ màn hình: mờ lớp cũ -> loader 12 chấm -> load xong hiện từ trên xuống + nút Quay về.
- * @param {{ title?: string, backLabel?: string, loadLabel?: string, render: (ctx: object) => Promise<void>|void }} opts
+ * dùng thống nhất trên mọi cỡ màn hình: mờ lớp cũ -> (loader 12 chấm nếu cold) -> hiện từ trên xuống + nút Quay về.
+ * @param {{ title?: string, hideHeader?: boolean, backLabel?: string, loadLabel?: string, skipLoader?: boolean, render: (ctx: object) => Promise<void>|void }} opts
  */
 export async function pushShellSubView({
   title = '',
   hideHeader = false,
   backLabel = 'Quay về',
   loadLabel = 'Đang tải...',
+  skipLoader = false,
   render,
 }) {
   if (!activePageId || !stageHostEl || typeof render !== 'function') return;
@@ -541,7 +613,7 @@ export async function pushShellSubView({
   const parentEntry = viewStack[viewStack.length - 1] || null;
   if (parentEntry) {
     parentEntry.savedScrollTop = Math.max(0, parentEntry.scrollEl.scrollTop || 0);
-    parentEntry.lenisCtrl?.instance?.stop?.();
+    parentEntry.lenisCtrl?.pause?.();
     parentEntry.layerEl.style.pointerEvents = 'none';
   }
 
@@ -600,6 +672,9 @@ export async function pushShellSubView({
     if (mySeq !== pageSessionSeq || !viewStack.includes(nextEntry)) {
       parentEntry.layerEl.style.pointerEvents = '';
       parentEntry.layerEl.style.filter = '';
+      if (!parentEntry.layerEl.classList.contains('is-obscured')) {
+        parentEntry.lenisCtrl?.resume?.();
+      }
       return;
     }
     parentEntry.layerEl.classList.add('is-obscured');
@@ -612,6 +687,7 @@ export async function pushShellSubView({
 
   await executeIsolatedLoad(nextEntry, () => render(ctx), {
     loadLabel,
+    skipLoader,
     isStillValid: () => mySeq === pageSessionSeq && viewStack.includes(nextEntry),
   });
 }
@@ -634,7 +710,7 @@ export async function popShellSubView() {
       popped.navId = null;
       removeNavLayer(navId);
     }
-    popped?.lenisCtrl?.instance?.stop?.();
+    popped?.lenisCtrl?.pause?.();
     if (popped?.layerEl) popped.layerEl.style.pointerEvents = 'none';
 
     if (!reduced) {
@@ -675,8 +751,8 @@ export async function popShellSubView() {
 
 /**
  * Mở một trang chức năng chính toàn màn hình (Bài tập, Quản lý, Thông báo, Cá nhân):
- * luôn ẩn nội dung cũ -> xoay loader 12 chấm -> tải xong mới hiện từ trên xuống.
- * @param {{ id: string, dockKey?: string, title?: string, showTitle?: boolean, loadLabel?: string, render: (ctx: object) => Promise<void>|void }} opts
+ * nếu đã có cache/render đồng bộ thì mở tức thì không hiện loader 12 chấm, ngược lại hiện loader 12 chấm rồi reveal từ trên xuống.
+ * @param {{ id: string, dockKey?: string, title?: string, showTitle?: boolean, loadLabel?: string, skipLoader?: boolean, render: (ctx: object) => Promise<void>|void }} opts
  */
 export async function openShellPage({
   id,
@@ -684,6 +760,7 @@ export async function openShellPage({
   title = 'Trang chức năng',
   showTitle = true,
   loadLabel = 'Đang tải...',
+  skipLoader = false,
   render,
 }) {
   if (!id || typeof render !== 'function') return;
@@ -697,7 +774,7 @@ export async function openShellPage({
 
   if (wasOpen && !isShellMotionReduced() && viewStack.length > 0) {
     const prevTop = viewStack[viewStack.length - 1];
-    prevTop.lenisCtrl?.instance?.stop?.();
+    prevTop.lenisCtrl?.pause?.();
     if (prevTop.layerEl) prevTop.layerEl.style.pointerEvents = 'none';
     await blurDimOutLayer(prevTop.layerEl);
     if (mySeq !== pageSessionSeq) return;
@@ -787,6 +864,7 @@ export async function openShellPage({
 
   await executeIsolatedLoad(rootEntry, () => render(ctx), {
     loadLabel,
+    skipLoader,
     isStillValid: () => mySeq === pageSessionSeq && activePageId === id,
   });
 }

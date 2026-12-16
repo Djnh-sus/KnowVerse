@@ -1677,7 +1677,7 @@ function renderStep2Composer({
           (lockedFromContext && state.selectedKind !== 'quiz') ||
           (state.isClassAssignment && state.attachMode === 'notice')
         ) {
-          showToast('Tệp này chứa câu hỏi Tự luyện, hãy mở ở mục Tự luyện để nạp.');
+          showToast('Tệp này chứa câu hỏi Luyện tập, hãy mở ở mục Luyện tập để nạp.');
           return;
         }
         state.selectedKind = 'quiz';
@@ -1789,7 +1789,7 @@ function renderStep2Composer({
   async function handleImportedAnswerFile(file) {
     if (!file) return;
     if (state.selectedKind !== 'quiz') {
-      showToast('Chức năng nhập tệp đáp án riêng chỉ áp dụng cho mục Tự luyện.');
+      showToast('Chức năng nhập tệp đáp án riêng chỉ áp dụng cho mục Luyện tập.');
       return;
     }
     try {

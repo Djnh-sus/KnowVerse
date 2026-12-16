@@ -13,7 +13,7 @@ import { showToast } from '../../ui/toast.js';
 
 const KIND_VI = {
   knowledge: 'Lý thuyết',
-  quiz: 'Tự luyện',
+  quiz: 'Luyện tập',
   summary: 'Tóm tắt',
   artifact: 'HTML tương tác',
 };

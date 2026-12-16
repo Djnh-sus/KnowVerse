@@ -1,5 +1,6 @@
 // src/features/profile/profile-edit.js — Chỉnh sửa hồ sơ cá nhân gọn sạch (Ảnh đại diện, Tên hiển thị, Giới thiệu) & đồng bộ Avatar ngoài 0ms.
 import { getMe, onMeChange, refreshSession } from '../../app/session.js';
+import { createScopedCache } from '../../app/data-cache.js';
 import { translateError } from '../../app/errors.js';
 import { h, clearEl } from '../../ui/dom.js';
 import { openOverlay, attachScopedLenis } from '../../ui/modal.js';
@@ -9,24 +10,72 @@ const MAX_AVATAR_BYTES = 1024 * 1024; // 1 MB đúng cấu hình bucket avatars
 const ALLOWED_AVATAR_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 const AVATAR_SIGNED_TTL_SEC = 3600;
 const AVATAR_CACHE_MS = 50 * 60 * 1000; // 50 phút
-const avatarUrlCache = new Map();
+const AVATAR_CACHE_MAX_ENTRIES = 60;
+const AVATAR_STORAGE_PREFIX = 'kv_avt_url_';
+const avatarUrlCache = createScopedCache('avatar-urls', {
+  maxEntries: AVATAR_CACHE_MAX_ENTRIES,
+  ttlMs: AVATAR_CACHE_MS,
+});
 const avatarInFlight = new Map();
 let outerAvatarSeq = 0;
+let avatarStoragePruned = false;
 
 function storageCacheKey(avatarPath) {
-  return `kv_avt_url_${avatarPath}`;
+  return `${AVATAR_STORAGE_PREFIX}${avatarPath}`;
+}
+
+/**
+ * Tự dọn 1 lần lúc khởi động các key kv_avt_url_* đã hết hạn hoặc hỏng trong localStorage.
+ */
+function pruneExpiredAvatarStorageOnce() {
+  if (avatarStoragePruned) return;
+  avatarStoragePruned = true;
+  try {
+    const now = Date.now();
+    const validKeys = [];
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith(AVATAR_STORAGE_PREFIX)) continue;
+      try {
+        const raw = localStorage.getItem(key);
+        const parsed = raw ? JSON.parse(raw) : null;
+        if (!parsed?.url || typeof parsed.exp !== 'number' || parsed.exp <= now) {
+          keysToRemove.push(key);
+        } else {
+          validKeys.push({ key, exp: parsed.exp });
+        }
+      } catch {
+        keysToRemove.push(key);
+      }
+    }
+    if (validKeys.length > AVATAR_CACHE_MAX_ENTRIES) {
+      validKeys.sort((a, b) => a.exp - b.exp);
+      const excess = validKeys.length - AVATAR_CACHE_MAX_ENTRIES;
+      for (let i = 0; i < excess; i += 1) {
+        keysToRemove.push(validKeys[i].key);
+      }
+    }
+    for (const k of keysToRemove) {
+      localStorage.removeItem(k);
+    }
+  } catch {
+    // Bỏ qua nếu localStorage không khả dụng
+  }
 }
 
 export function getCachedAvatarUrlSync(avatarPath) {
   if (!avatarPath) return null;
   const mem = avatarUrlCache.get(avatarPath);
-  if (mem && mem.exp > Date.now()) return mem.url;
+  if (mem && !mem.isStale && mem.value?.url && mem.value.exp > Date.now()) {
+    return mem.value.url;
+  }
   try {
     const raw = localStorage.getItem(storageCacheKey(avatarPath));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed?.url && parsed.exp > Date.now()) {
-      avatarUrlCache.set(avatarPath, parsed);
+      avatarUrlCache.set(avatarPath, parsed, Math.max(1000, parsed.exp - Date.now()));
       return parsed.url;
     }
     localStorage.removeItem(storageCacheKey(avatarPath));
@@ -51,7 +100,7 @@ export async function resolveAvatarUrl(avatarPath) {
     if (error || !data?.signedUrl) return null;
 
     const entry = { url: data.signedUrl, exp: Date.now() + AVATAR_CACHE_MS };
-    avatarUrlCache.set(avatarPath, entry);
+    avatarUrlCache.set(avatarPath, entry, AVATAR_CACHE_MS);
     try {
       localStorage.setItem(storageCacheKey(avatarPath), JSON.stringify(entry));
     } catch {
@@ -378,6 +427,7 @@ export function openEditProfileDialog({ returnToSettings = true } = {}) {
 }
 
 export function initProfileFeature() {
+  pruneExpiredAvatarStorageOnce();
   onMeChange((me) => {
     syncOuterTopAvatar(me);
   });

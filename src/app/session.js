@@ -2,6 +2,8 @@
 import { showToast } from '../ui/toast.js';
 import { isMissingSchemaError, setCapability } from './capabilities.js';
 
+const ME_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
 let currentMe = null;
 let currentAuthUser = null;
 let loadSeq = 0;
@@ -18,7 +20,13 @@ function readCachedMe(uid) {
     const raw = localStorage.getItem(meCacheKey(uid));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && parsed.id === uid) return parsed;
+    if (!parsed || parsed.id !== uid) return null;
+    const cachedAt = Number(parsed._cachedAt);
+    if (!Number.isFinite(cachedAt) || Date.now() - cachedAt > ME_CACHE_TTL_MS) {
+      localStorage.removeItem(meCacheKey(uid));
+      return null;
+    }
+    return parsed;
   } catch {
     // Bỏ qua nếu bộ nhớ cục bộ bị khóa
   }
@@ -26,10 +34,14 @@ function readCachedMe(uid) {
 }
 
 function writeCachedMe(me) {
-  if (!me?.id) return;
+  if (!me?.id || me._isFallback) return;
   try {
     localStorage.removeItem(`kv_me_cache_v2_${me.id}`);
-    localStorage.setItem(meCacheKey(me.id), JSON.stringify(me));
+    const { _fromCache, _isFallback, _cachedAt, ...cleanMe } = me;
+    localStorage.setItem(
+      meCacheKey(me.id),
+      JSON.stringify({ ...cleanMe, _cachedAt: Date.now() })
+    );
   } catch {
     // Bỏ qua
   }
@@ -45,10 +57,75 @@ function removeCachedMe(uid) {
   }
 }
 
-function emitMe(me) {
+function buildMeSignature(me) {
+  if (!me?.id) return '';
+  const sortStr = (arr) => (Array.isArray(arr) ? arr.filter(Boolean).map(String).sort() : []);
+  const normClasses = Array.isArray(me.classes)
+    ? me.classes
+        .filter(Boolean)
+        .map(
+          (c) =>
+            `${c.class_id || ''}:${c.school_id || ''}:${c.name || ''}:${c.grade_id ?? ''}:${c.my_role || ''}:${c.subject_id || ''}:${c.is_archived ? 1 : 0}`
+        )
+        .sort()
+    : [];
+  const normSchoolSubEntries = Array.isArray(me.schoolSubjectEntries)
+    ? me.schoolSubjectEntries
+        .filter(Boolean)
+        .map((r) => `${r.school_id || ''}:${r.subject_id || ''}`)
+        .sort()
+    : [];
+  const normBadges = Array.isArray(me.roleBadges)
+    ? me.roleBadges
+        .filter(Boolean)
+        .map((b) => `${b.kind || ''}:${b.label || ''}`)
+    : [];
+  const normScopes = Array.isArray(me.scopes)
+    ? me.scopes
+        .filter(Boolean)
+        .map((s) => `${s.scope || ''}:${s.scope_id || ''}:${s.name || ''}:${s.grade_id ?? ''}`)
+    : null;
+
+  return JSON.stringify({
+    id: me.id,
+    name: me.name || '',
+    email: me.email || '',
+    avatarPath: me.avatarPath || null,
+    bio: me.bio ?? null,
+    role: me.role || 'user',
+    provider: me.provider || 'email',
+    isAdmin: Boolean(me.isAdmin),
+    isTeacher: Boolean(me.isTeacher),
+    schoolId: me.schoolId || null,
+    schoolName: me.schoolName || null,
+    managedSchoolIds: sortStr(me.managedSchoolIds),
+    managedSubjectIds: sortStr(me.managedSubjectIds),
+    schoolSubjectIds: sortStr(me.schoolSubjectIds),
+    schoolSubjectEntries: normSchoolSubEntries,
+    classes: normClasses,
+    roleBadges: normBadges,
+    scopes: normScopes,
+    pendingReviewCount: typeof me.pendingReviewCount === 'number' ? me.pendingReviewCount : null,
+    isSchoolManager: Boolean(me.isSchoolManager),
+    isSchoolSubjectManager: Boolean(me.isSchoolSubjectManager),
+    canAdmin: Boolean(me.canAdmin),
+    canManageSchool: Boolean(me.canManageSchool),
+    canReview: Boolean(me.canReview),
+    canTeachClass: Boolean(me.canTeachClass),
+    hasManageMenu: Boolean(me.hasManageMenu),
+  });
+}
+
+function emitMe(me, { skipCacheWrite = false, skipIfUnchanged = false } = {}) {
+  const prevMe = currentMe;
+  const prevSig = prevMe ? buildMeSignature(prevMe) : '';
+  const nextSig = me ? buildMeSignature(me) : '';
+
   currentMe = me;
   window.KV_ME = me;
-  if (me?.id) writeCachedMe(me);
+  if (me?.id && !me._fromCache && !me._isFallback && !skipCacheWrite) {
+    writeCachedMe(me);
+  }
 
   if (me && window.KnowVersePortal?.state?.user && window.KnowVersePortal.state.user.id === me.id) {
     Object.assign(window.KnowVersePortal.state.user, {
@@ -63,6 +140,26 @@ function emitMe(me) {
     });
     window.KnowVersePortal?.syncTopAccount?.(window.KnowVersePortal.state.user);
   }
+
+  // Nếu dữ liệu vừa nạp từ mạng giống hệt bản cache đã emit trước đó (và không thiếu dữ liệu nền DB cũ),
+  // chỉ âm thầm cập nhật currentMe / gỡ _fromCache để tránh bắn lặp lại toàn bộ listeners gây bão nạp dữ liệu.
+  const needsFreshLegacyHydration =
+    Boolean(prevMe?._fromCache) &&
+    Boolean(me && !me._fromCache) &&
+    (
+      !(Array.isArray(me.scopes) && me.scopes.length > 0) ||
+      (Boolean(me.canReview) && typeof me.pendingReviewCount !== 'number')
+    );
+
+  const canSkipListeners =
+    skipIfUnchanged &&
+    Boolean(prevMe?.id && me?.id && prevMe.id === me.id) &&
+    !prevMe._isFallback &&
+    !me._isFallback &&
+    !needsFreshLegacyHydration &&
+    prevSig === nextSig;
+
+  if (canSkipListeners) return;
 
   for (const fn of listeners) {
     try {
@@ -376,7 +473,7 @@ async function loadSession(authUser, { preferCache = true } = {}) {
         emitMe(null);
         return null;
       }
-      emitMe(me);
+      emitMe(me, { skipIfUnchanged: Boolean(preferCache) });
       return me;
     } catch (err) {
       if (seq !== loadSeq) return currentMe;
@@ -410,8 +507,9 @@ async function loadSession(authUser, { preferCache = true } = {}) {
         canReview: authUser.role === 'admin',
         canTeachClass: false,
         hasManageMenu: authUser.role === 'admin',
+        _isFallback: true,
       };
-      emitMe(fallbackMe);
+      emitMe(fallbackMe, { skipCacheWrite: true });
       return fallbackMe;
     }
   })();
@@ -422,6 +520,26 @@ async function loadSession(authUser, { preferCache = true } = {}) {
 
 export function getMe() {
   return currentMe;
+}
+
+export function dedupeMyStudentClasses(me) {
+  const rows = Array.isArray(me?.studentClasses)
+    ? me.studentClasses
+    : Array.isArray(me?.classes)
+      ? me.classes.filter((r) => r && r.my_role === 'student')
+      : [];
+  const map = new Map();
+  for (const r of rows) {
+    if (!r?.class_id || r.my_role !== 'student' || map.has(r.class_id)) continue;
+    map.set(r.class_id, {
+      class_id: r.class_id,
+      school_id: r.school_id,
+      name: r.name,
+      grade_id: r.grade_id,
+      is_archived: Boolean(r.is_archived),
+    });
+  }
+  return Array.from(map.values());
 }
 
 /**

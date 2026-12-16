@@ -17,7 +17,7 @@ const MAX_ATTEMPTS_OPTIONS = [
 
 export const TEACHER_SECTION_CHOICES = [
   { value: 'ly-thuyet', label: 'Lý thuyết', defaultKind: 'knowledge', postKind: 'notice' },
-  { value: 'tu-luyen', label: 'Tự luyện', defaultKind: 'quiz', postKind: 'assignment' },
+  { value: 'tu-luyen', label: 'Luyện tập', defaultKind: 'quiz', postKind: 'assignment' },
   { value: 'tai-len', label: 'Tóm tắt', defaultKind: 'summary', postKind: 'assignment' },
 ];
 
@@ -165,7 +165,7 @@ export async function loadAttachableQuizzesForSubject(sb, subjectId, classIds) {
       const scopeTag = c.scope === 'class' ? 'Lớp' : c.scope === 'school' ? 'Trường' : 'Chung';
       return {
         value: c.id,
-        label: `[${scopeTag}] ${rev?.title || 'Bộ đề tự luyện'}`,
+        label: `[${scopeTag}] ${rev?.title || 'Bộ đề luyện tập'}`,
       };
     });
   } catch {
@@ -277,7 +277,7 @@ export function mountTeacherAssignPanel({
     value: state.attachedContributionId || '',
     disabled: isEditPost,
     searchPlaceholder: 'Tìm bộ đề...',
-    ariaLabel: 'Chọn bộ đề tự luyện có sẵn',
+    ariaLabel: 'Chọn bộ đề luyện tập có sẵn',
     onChange: (val) => {
       state.attachedContributionId = val || null;
       state.dirty = true;
@@ -302,7 +302,7 @@ export function mountTeacherAssignPanel({
       'div',
       { className: 'kv-up-teacher-head' },
       h('span', { className: 'kv-up-setting-label' }, isEditPost ? 'Đang sửa bài giao lớp' : 'Thiết lập giao bài lớp'),
-      h('span', { className: 'kv-chip' }, 'Giáo viên')
+      h('span', { className: 'kv-chip' }, 'Giao cho lớp')
     )
   );
 

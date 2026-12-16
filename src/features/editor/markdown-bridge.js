@@ -1,5 +1,5 @@
 // src/features/editor/markdown-bridge.js — Chuyển đổi hai chiều an toàn giữa TipTap Doc JSON và Markdown (giữ nguyên LaTeX & ảnh content-images).
-import { sanitizeDoc, sanitizeLatex, isSafeHttpUrl, isSafeStoragePath } from './doc.js';
+import { sanitizeDoc, sanitizeLatex, isSafeHttpUrl, isSafeStoragePath } from './doc/doc-sanitize.js';
 
 function escapeTablePipes(str) {
   return String(str || '').replace(/\|/g, '\\|');

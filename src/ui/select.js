@@ -265,10 +265,25 @@ export function createCustomSelect({
     }
   };
 
+  let posRafId = 0;
+  const schedulePositionMenu = () => {
+    if (posRafId) return;
+    posRafId = requestAnimationFrame(() => {
+      posRafId = 0;
+      if (isOpen) positionMenu();
+    });
+  };
+  const cancelScheduledPosition = () => {
+    if (posRafId) {
+      cancelAnimationFrame(posRafId);
+      posRafId = 0;
+    }
+  };
+
   const onViewportChange = (e) => {
     if (!isOpen) return;
     if (e && e.target && menu.contains(e.target)) return;
-    positionMenu();
+    schedulePositionMenu();
   };
 
   function openMenu() {
@@ -297,8 +312,8 @@ export function createCustomSelect({
 
     document.addEventListener('pointerdown', onDocPointerDown, true);
     document.addEventListener('keydown', onDocKeyDown, true);
-    window.addEventListener('resize', onViewportChange);
-    window.addEventListener('scroll', onViewportChange, true);
+    window.addEventListener('resize', onViewportChange, { passive: true });
+    window.addEventListener('scroll', onViewportChange, { passive: true, capture: true });
     pushNavLayer({
       id: SELECT_NAV_ID,
       priority: NAV_PRIORITIES.POPOVER,
@@ -335,6 +350,7 @@ export function createCustomSelect({
     }
     trigger.classList.remove('is-open');
     trigger.setAttribute('aria-expanded', 'false');
+    cancelScheduledPosition();
     document.removeEventListener('pointerdown', onDocPointerDown, true);
     document.removeEventListener('keydown', onDocKeyDown, true);
     window.removeEventListener('resize', onViewportChange);
@@ -384,14 +400,6 @@ export function createCustomSelect({
     renderOptions();
   });
 
-  // Tự dọn menu nổi nếu trigger bị gỡ khỏi DOM (khi chuyển tab hoặc đóng modal)
-  const mo =
-    typeof MutationObserver === 'function'
-      ? new MutationObserver(() => {
-          if (isOpen && !trigger.isConnected) closeMenu(true);
-        })
-      : null;
-
   syncTrigger();
 
   return {
@@ -421,7 +429,6 @@ export function createCustomSelect({
       syncTrigger();
     },
     destroy() {
-      mo?.disconnect();
       closeMenu(true);
     },
   };
@@ -776,10 +783,25 @@ export function createMultiSelectDropdown({
     closeMenu();
   };
 
+  let posRafId = 0;
+  const schedulePositionMenu = () => {
+    if (posRafId) return;
+    posRafId = requestAnimationFrame(() => {
+      posRafId = 0;
+      if (isOpen) positionMenu();
+    });
+  };
+  const cancelScheduledPosition = () => {
+    if (posRafId) {
+      cancelAnimationFrame(posRafId);
+      posRafId = 0;
+    }
+  };
+
   const onViewportChange = (e) => {
     if (!isOpen) return;
     if (e && e.target && menu.contains(e.target)) return;
-    positionMenu();
+    schedulePositionMenu();
   };
 
   function openMenu() {
@@ -801,7 +823,7 @@ export function createMultiSelectDropdown({
 
     document.addEventListener('pointerdown', onDocPointerDown, true);
     window.addEventListener('resize', onViewportChange, { passive: true });
-    window.addEventListener('scroll', onViewportChange, true);
+    window.addEventListener('scroll', onViewportChange, { passive: true, capture: true });
     pushNavLayer({
       id: SELECT_NAV_ID,
       priority: NAV_PRIORITIES.POPOVER,
@@ -833,6 +855,7 @@ export function createMultiSelectDropdown({
     }
     trigger.classList.remove('is-open');
     trigger.setAttribute('aria-expanded', 'false');
+    cancelScheduledPosition();
     document.removeEventListener('pointerdown', onDocPointerDown, true);
     window.removeEventListener('resize', onViewportChange);
     window.removeEventListener('scroll', onViewportChange, true);
@@ -928,34 +951,97 @@ export function createSlidingTabs({
     thumb
   );
 
-  function syncThumb(animate = true) {
-    const activeBtn = btns.get(curKey);
-    if (!activeBtn || activeBtn.offsetWidth <= 0) {
+  let tabMetrics = null;
+  let lastRootW = 0;
+  let appliedThumbW = 0;
+  let thumbReady = false;
+  const thumbState = { x: 0, w: 0 };
+
+  function measureTabs(force = false) {
+    if (!btns.size) return null;
+    const rootRect = root.getBoundingClientRect();
+    if (rootRect.width <= 0) return null;
+    if (!force && tabMetrics && Math.abs(rootRect.width - lastRootW) < 0.5) {
+      return tabMetrics;
+    }
+    const originLeft = rootRect.left + root.clientLeft - root.scrollLeft;
+    const next = new Map();
+    for (const [key, btn] of btns.entries()) {
+      const r = btn.getBoundingClientRect();
+      next.set(key, { x: r.left - originLeft, w: r.width });
+    }
+    tabMetrics = next;
+    lastRootW = rootRect.width;
+    return tabMetrics;
+  }
+
+  function syncThumb(animate = true, forceMeasure = false) {
+    const metrics = measureTabs(forceMeasure || !thumbReady);
+    const target = metrics?.get(curKey);
+    if (!target || target.w <= 0) {
       thumb.style.opacity = '0';
       return;
     }
-    const x = activeBtn.offsetLeft;
-    const w = activeBtn.offsetWidth;
-    if (animate && window.gsap && !prefersReducedMotion()) {
-      window.gsap.to(thumb, {
+    const x = target.x;
+    const w = target.w;
+    const wasReady = thumbReady;
+    thumbReady = true;
+
+    if (!animate || !wasReady || !window.gsap || prefersReducedMotion()) {
+      if (window.gsap) window.gsap.killTweensOf(thumb);
+      appliedThumbW = w;
+      thumbState.x = x;
+      thumbState.w = w;
+      thumb.style.width = `${w}px`;
+      if (window.gsap) {
+        window.gsap.set(thumb, { x, scaleX: 1, opacity: 1, force3D: true });
+      } else {
+        thumb.style.transform = `translate3d(${x}px, 0, 0) scaleX(1)`;
+        thumb.style.opacity = '1';
+      }
+      return;
+    }
+
+    const startX = thumbState.x;
+    const startW = thumbState.w > 0 ? thumbState.w : w;
+    if (Math.abs(appliedThumbW - w) >= 0.25) {
+      appliedThumbW = w;
+      thumb.style.width = `${w}px`;
+    }
+    const startScaleX = w > 0 ? startW / w : 1;
+
+    window.gsap.killTweensOf(thumb);
+    const tween = window.gsap.fromTo(
+      thumb,
+      { x: startX, scaleX: startScaleX, opacity: 1, force3D: true },
+      {
         x,
-        width: w,
+        scaleX: 1,
         opacity: 1,
         duration: 0.28,
         ease: 'power3.out',
+        force3D: true,
         overwrite: 'auto',
-      });
-    } else {
-      if (window.gsap) window.gsap.killTweensOf(thumb);
-      thumb.style.width = `${w}px`;
-      thumb.style.transform = `translate3d(${x}px, 0, 0)`;
-      thumb.style.opacity = '1';
-    }
+        onUpdate: () => {
+          const p = typeof tween.ratio === 'number' ? tween.ratio : tween.progress();
+          thumbState.x = startX + (x - startX) * p;
+          thumbState.w = startW + (w - startW) * p;
+        },
+        onComplete: () => {
+          thumbState.x = x;
+          thumbState.w = w;
+        },
+      }
+    );
   }
 
   function render() {
     clearEl(root);
     btns.clear();
+    tabMetrics = null;
+    lastRootW = 0;
+    appliedThumbW = 0;
+    thumbReady = false;
     root.appendChild(thumb);
     list.forEach((it) => {
       const isAct = it.key === curKey;
@@ -985,10 +1071,10 @@ export function createSlidingTabs({
       btns.set(it.key, btn);
       root.appendChild(btn);
     });
-    requestAnimationFrame(() => syncThumb(false));
+    requestAnimationFrame(() => syncThumb(false, true));
   }
 
-  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => syncThumb(false)) : null;
+  const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => syncThumb(false, true)) : null;
   ro?.observe(root);
   render();
 

@@ -50,16 +50,17 @@
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 145%;
-  height: 230%;
+  width: 165%;
+  height: 260%;
   border-radius: 999px;
   background: radial-gradient(
     ellipse at center,
-    rgba(255, 255, 255, 0.14) 0%,
-    rgba(255, 255, 255, 0.045) 44%,
-    transparent 72%
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(255, 255, 255, 0.095) 20%,
+    rgba(255, 255, 255, 0.048) 42%,
+    rgba(255, 255, 255, 0.016) 60%,
+    transparent 76%
   );
-  filter: blur(22px);
   pointer-events: none;
   z-index: -1;
 }

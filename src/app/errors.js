@@ -18,7 +18,7 @@ export const ERROR_MESSAGES = Object.freeze({
   no_class: 'Bạn chưa thuộc lớp nào.',
   bad_scope: 'Phạm vi hiển thị không hợp lệ.',
   grade_mismatch: 'Môn và lớp không cùng khối.',
-  invalid_state: 'Bài đang ở trạng thái không thể làm thao tác này.',
+  invalid_state: 'Không thể thực hiện thao tác này với bài viết hiện tại.',
   note_required: 'Cần ghi lý do khi từ chối.',
   self_review: 'Bạn không thể duyệt bài của chính mình.',
   contribution_inactive: 'Bài này đã bị ẩn hoặc xóa.',

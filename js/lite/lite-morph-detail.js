@@ -7,9 +7,6 @@
 (function (global) {
   'use strict';
 
-  const BACKDROP_OPEN = 'rgba(0, 0, 0, 0.72)';
-  const BACKDROP_CLEAR = 'rgba(0, 0, 0, 0)';
-
   let detailTl = null;
 
   const st = () => global.LiteState;
@@ -117,6 +114,14 @@
     panel.style.transformOrigin = '0 0';
     panel.style.width = `${baseW.toFixed(2)}px`;
     panel.style.height = `${baseH.toFixed(2)}px`;
+    panel.style.opacity = '1';
+
+    rest._lastPanelRx = null;
+    rest._lastPanelRy = null;
+    rest._lastBorderRadius = null;
+
+    if (rest.h2 && !compact.titleMultiLine) rest.h2.style.opacity = '1';
+    if (rest.desc && !compact.descMultiLine) rest.desc.style.opacity = '1';
 
     const { morphIcon, morphSide } = rest;
     const borderL = Number.isFinite(rest.borderL) ? rest.borderL : 0;
@@ -153,15 +158,34 @@
     const sx = Math.max(0.05, curW / baseW);
     const sy = Math.max(0.05, curH / baseH);
 
+    const panelRx = curRadius / sx;
+    const panelRy = curRadius / sy;
+    const isEndpoint = t === 0 || t === 1;
+
     panel.style.transform = `translate3d(${curLeft.toFixed(2)}px, ${curTop.toFixed(2)}px, 0) scale(${sx.toFixed(5)}, ${sy.toFixed(5)})`;
-    panel.style.borderRadius = `${(curRadius / sx).toFixed(2)}px / ${(curRadius / sy).toFixed(2)}px`;
-    panel.style.opacity = '1';
+    if (
+      isEndpoint ||
+      rest._lastPanelRx === null ||
+      Math.abs(panelRx - rest._lastPanelRx) > 0.5 ||
+      Math.abs(panelRy - rest._lastPanelRy) > 0.5
+    ) {
+      panel.style.borderRadius = `${panelRx.toFixed(2)}px / ${panelRy.toFixed(2)}px`;
+      rest._lastPanelRx = panelRx;
+      rest._lastPanelRy = panelRy;
+    }
 
     if (morphBorder && !morphBorder.hidden) {
       morphBorder.style.transform = `translate3d(${curLeft.toFixed(2)}px, ${curTop.toFixed(2)}px, 0)`;
       morphBorder.style.width = `${curW.toFixed(2)}px`;
       morphBorder.style.height = `${curH.toFixed(2)}px`;
-      morphBorder.style.borderRadius = `${curRadius.toFixed(2)}px`;
+      if (
+        isEndpoint ||
+        rest._lastBorderRadius === null ||
+        Math.abs(curRadius - rest._lastBorderRadius) > 0.5
+      ) {
+        morphBorder.style.borderRadius = `${curRadius.toFixed(2)}px`;
+        rest._lastBorderRadius = curRadius;
+      }
     }
 
     if (h2) {
@@ -172,7 +196,7 @@
       const titleScale0 = compact.titlePx / Math.max(1, rest.targetTitlePx);
       const ts = titleScale0 + (1 - titleScale0) * t;
       h2.style.transform = `translate3d(${titleTx.toFixed(2)}px, ${titleTy.toFixed(2)}px, 0) scale(${(ts / sx).toFixed(4)}, ${(ts / sy).toFixed(4)})`;
-      h2.style.opacity = compact.titleMultiLine ? Math.max(0.22, t).toFixed(3) : '1';
+      if (compact.titleMultiLine) h2.style.opacity = Math.max(0.22, t).toFixed(3);
     }
 
     if (desc) {
@@ -183,7 +207,7 @@
       const descScale0 = compact.descPx / Math.max(1, rest.targetDescPx);
       const ds = descScale0 + (1 - descScale0) * t;
       desc.style.transform = `translate3d(${descTx.toFixed(2)}px, ${descTy.toFixed(2)}px, 0) scale(${(ds / sx).toFixed(4)}, ${(ds / sy).toFixed(4)})`;
-      desc.style.opacity = compact.descMultiLine ? Math.max(0.18, t).toFixed(3) : '1';
+      if (compact.descMultiLine) desc.style.opacity = Math.max(0.18, t).toFixed(3);
     }
 
     const cardChromeOp = Math.max(0, Math.min(1, (u - 0.35) / 0.65));
@@ -237,6 +261,11 @@
       const morphSide = qs('.lite-morph-sec-side', panel);
 
       panel.classList.remove('is-morphing');
+      if (panel._morphRest) {
+        panel._morphRest._lastPanelRx = null;
+        panel._morphRest._lastPanelRy = null;
+        panel._morphRest._lastBorderRadius = null;
+      }
       if (gsap) {
         gsap.set(panel, { clearProps: 'left,top,width,height,padding,borderRadius,transform,transformOrigin,opacity' });
         gsap.set([h2, desc, pills, closeBtn, quickActions, extra].filter(Boolean), {
@@ -262,6 +291,10 @@
         morphBorder.style.height = '';
         morphBorder.style.borderRadius = '';
       }
+    }
+    const backdrop = overlayEl ? qs('.lite-detail-backdrop', overlayEl) : null;
+    if (backdrop) {
+      backdrop.style.opacity = '1';
     }
     if (overlayEl) {
       overlayEl.style.pointerEvents = '';
@@ -331,14 +364,17 @@
 
   function animateOpenMorph(opts) {
     const gsap = global.gsap;
+    const { qs } = st();
     const { overlayEl, panel, morphBorder, compact, targetRect, anchorCard, bgPeers, onComplete, onReverseComplete } = opts;
     if (!gsap || !overlayEl || !panel || !compact) return null;
 
     killTimeline();
     const rest = panel._morphRest;
+    const backdropEl = opts.backdrop || qs('.lite-detail-backdrop', overlayEl);
     const useMorphBorder = Boolean(morphBorder && rest?.isBorderless);
     const killList = [
       overlayEl,
+      backdropEl,
       panel,
       morphBorder,
       rest?.h2,
@@ -367,6 +403,7 @@
 
     setupDetailMorphChrome(panel, compact, targetRect);
     applyDetailMorphFrame(panel, compact, targetRect, 0);
+    if (backdropEl) backdropEl.style.opacity = '0';
 
     const morphState = { t: 0 };
     const ease = getEase();
@@ -388,12 +425,14 @@
     };
     detailTl = tl;
 
-    tl.fromTo(
-      overlayEl,
-      { backgroundColor: BACKDROP_CLEAR },
-      { backgroundColor: BACKDROP_OPEN, duration: 0.34, ease: 'power2.out' },
-      0
-    );
+    if (backdropEl) {
+      tl.fromTo(
+        backdropEl,
+        { opacity: 0 },
+        { opacity: 1, duration: 0.34, ease: 'power2.out' },
+        0
+      );
+    }
 
     if (useMorphBorder) {
       tl.fromTo(
@@ -436,13 +475,16 @@
 
   function animateCloseMorph(opts) {
     const gsap = global.gsap;
+    const { qs } = st();
     const { overlayEl, panel, morphBorder, compact, startRect, anchorCard, bgPeers, peerRects, onComplete, onReverseComplete } = opts;
     if (!gsap || !overlayEl || !panel || !compact) return null;
 
     const rest = panel._morphRest;
+    const backdropEl = opts.backdrop || qs('.lite-detail-backdrop', overlayEl);
     const useMorphBorder = Boolean(morphBorder && rest?.isBorderless);
     const killList = [
       overlayEl,
+      backdropEl,
       panel,
       morphBorder,
       rest?.h2,
@@ -490,11 +532,13 @@
     };
     detailTl = tl;
 
-    tl.to(
-      overlayEl,
-      { backgroundColor: BACKDROP_CLEAR, duration: 0.3, ease: 'power2.out' },
-      0
-    );
+    if (backdropEl) {
+      tl.to(
+        backdropEl,
+        { opacity: 0, duration: 0.3, ease: 'power2.out' },
+        0
+      );
+    }
 
     if (useMorphBorder) {
       // Hiện viền lên 100% trong 1/4 đầu nhịp thu (90ms / 360ms) để đáp khớp lên thẻ không giật viền

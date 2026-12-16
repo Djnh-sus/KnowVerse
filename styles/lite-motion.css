@@ -27,7 +27,7 @@
 
 .lite-subject-card,
 .lite-section-card {
-  will-change: transform, opacity;
+  contain: layout style;
 }
 
 .lite-subject-hero.is-morphing,

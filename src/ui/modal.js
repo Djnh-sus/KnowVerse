@@ -6,6 +6,7 @@ import { pushNavLayer, removeNavLayer, NAV_PRIORITIES } from '../app/nav-stack.j
 const openStack = [];
 const activeLenis = new Set();
 const lenisByWrapper = new WeakMap();
+const lenisCtrlByWrapper = new WeakMap();
 let navLayerSeq = 0;
 let lenisTickerBound = false;
 let savedLiteScrollY = null;
@@ -44,12 +45,43 @@ export function attachScopedLenis(wrapperEl, contentEl) {
     });
     activeLenis.add(instance);
     lenisByWrapper.set(wrapperEl, instance);
-    return {
+    let destroyed = false;
+    let paused = false;
+    const ctrl = {
       instance,
+      pause() {
+        if (destroyed || paused) return;
+        paused = true;
+        activeLenis.delete(instance);
+        try {
+          instance.stop?.();
+        } catch {
+          // Bỏ qua nếu DOM đã tách
+        }
+      },
+      resume() {
+        if (destroyed || !paused) return;
+        paused = false;
+        activeLenis.add(instance);
+        try {
+          instance.start?.();
+        } catch {
+          // Bỏ qua nếu DOM đã tách
+        }
+      },
+      isPaused() {
+        return paused;
+      },
       destroy() {
+        if (destroyed) return;
+        destroyed = true;
+        paused = false;
         activeLenis.delete(instance);
         if (lenisByWrapper.get(wrapperEl) === instance) {
           lenisByWrapper.delete(wrapperEl);
+        }
+        if (lenisCtrlByWrapper.get(wrapperEl) === ctrl) {
+          lenisCtrlByWrapper.delete(wrapperEl);
         }
         try {
           instance.destroy();
@@ -58,6 +90,8 @@ export function attachScopedLenis(wrapperEl, contentEl) {
         }
       },
     };
+    lenisCtrlByWrapper.set(wrapperEl, ctrl);
+    return ctrl;
   } catch {
     return null;
   }
@@ -261,12 +295,16 @@ export function openOverlay(options = {}) {
   const releaseRoute = routePath ? pushContentRoute(routePath, () => handle.close()) : null;
   if (releaseRoute) cleanups.push(releaseRoute);
 
-  // Ghi nhận vị trí cuộn của overlay hoặc trang toàn màn bên dưới và tạm dừng Lenis cha để không trượt/giật khi đóng
+  // Ghi nhận vị trí cuộn của overlay hoặc trang toàn màn bên dưới và tạm dừng (gỡ khỏi activeLenis) Lenis cha để không tốn 60fps hay giật khi đóng
   const prevOverlayHandle = openStack.length > 0 ? openStack[openStack.length - 1] : null;
   const prevScrollEl = resolveBackdropScrollEl(prevOverlayHandle);
   const prevScrollTop = prevScrollEl ? prevScrollEl.scrollTop : 0;
-  const prevScrollLenis = prevScrollEl ? lenisByWrapper.get(prevScrollEl) || null : null;
-  if (prevScrollLenis && typeof prevScrollLenis.stop === 'function') {
+  const prevScrollCtrl = prevScrollEl ? lenisCtrlByWrapper.get(prevScrollEl) || null : null;
+  const prevScrollLenis = prevScrollCtrl?.instance || (prevScrollEl ? lenisByWrapper.get(prevScrollEl) || null : null);
+  const pausedByOverlay = Boolean(prevScrollCtrl && !prevScrollCtrl.isPaused());
+  if (pausedByOverlay) {
+    prevScrollCtrl.pause();
+  } else if (!prevScrollCtrl && prevScrollLenis && typeof prevScrollLenis.stop === 'function') {
     prevScrollLenis.stop();
   }
 
@@ -361,6 +399,10 @@ export function openOverlay(options = {}) {
         }
         if (prevScrollEl && prevScrollEl.isConnected) {
           const targetTop = Math.max(0, Number(prevScrollTop) || 0);
+          const ctrlStillAlive = prevScrollCtrl && lenisCtrlByWrapper.get(prevScrollEl) === prevScrollCtrl;
+          if (ctrlStillAlive && pausedByOverlay) {
+            prevScrollCtrl.resume();
+          }
           if (prevScrollLenis && activeLenis.has(prevScrollLenis)) {
             prevScrollLenis.dimensions?.resize?.();
             const prevTop = prevScrollEl.scrollTop || 0;

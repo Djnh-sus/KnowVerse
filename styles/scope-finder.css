@@ -284,7 +284,9 @@
   font-size: 13px;
   font-weight: 700;
   letter-spacing: -0.01em;
-  line-height: 1.25;
+  line-height: 1.38;
+  padding-top: 2px;
+  margin-top: -2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -294,7 +296,9 @@
   font-size: 11px;
   font-weight: 560;
   color: var(--muted, #9aa3b2);
-  line-height: 1.25;
+  line-height: 1.38;
+  padding-top: 2px;
+  margin-top: -2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -304,7 +308,9 @@
   font-size: 14px;
   font-weight: 720;
   letter-spacing: -0.01em;
-  line-height: 1.25;
+  line-height: 1.38;
+  padding-top: 2px;
+  margin-top: -2px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

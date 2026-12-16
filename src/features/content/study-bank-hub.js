@@ -1,10 +1,12 @@
 // src/features/content/study-bank-hub.js — Không gian luyện tập thống nhất 2 tab (Ngân hàng đề | Ôn câu sai) với bộ lọc 4 chế độ và thiết lập 1 bước.
+import { getMe } from '../../app/session.js';
+import { createScopedCache } from '../../app/data-cache.js';
 import { translateError } from '../../app/errors.js';
 import { buildContentRoutePath, replaceActiveContentRoute } from '../../app/content-router.js';
-import { buildSubjectAccentVars } from './reader-view.js';
+import { buildSubjectPageVars } from '../../app/subject-backdrop.js';
 import { openQuizRunner } from './quiz-runner.js';
 import { selectDiverseQuestions } from '../upload/question-fingerprint.js';
-import { buildSegmentedControl } from '../editor/editor-helpers.js';
+import { buildSegmentedControl } from '../../ui/segmented-control.js';
 import {
   countQuestionsByType,
   normalizeTypeQuotas,
@@ -42,6 +44,11 @@ const HUB_TIME_CHOICES = Object.freeze([
 ]);
 
 const STANDARD_EXAM_TARGET = Object.freeze({ mcq: 12, tf: 4, short: 6 });
+const BANK_META_TTL_MS = 5 * 60 * 1000;
+const bankMetaCache = createScopedCache('study-bank-meta', {
+  maxEntries: 6,
+  ttlMs: BANK_META_TTL_MS,
+});
 
 function iconCheckTiny() {
   return svgEl('0 0 24 24', [{ tag: 'polyline', points: '20 6 9 17 4 12' }], { strokeWidth: 2.5 });
@@ -125,7 +132,7 @@ export function openStudyBankHub({
     subtitle: initHeader.subtitle,
     size: 'page',
     subjectPill: resolvedSubject || 'Ngân hàng đề',
-    accentVars: buildSubjectAccentVars(resolvedSubject),
+    accentVars: buildSubjectPageVars(resolvedSubject),
     routePath: buildContentRoutePath('quiz', activeTab === 'wrong' ? 'wrong' : 'system_bank', resolvedSubject),
     renderBody(body, modal) {
       const stage = h('div', { className: 'kv-manage-stage kv-bank-hub-stage' });
@@ -993,6 +1000,7 @@ export function openStudyBankHub({
                 source: activeTab === 'wrong' ? 'pool' : 'system_bank',
                 mode: activeTab === 'wrong' ? 'wrong' : 'system_bank',
                 preloadedQuestions: dedupedPool,
+                skipDedupe: true,
                 skipSetup: true,
                 initialSessionCfg: sessionCfg,
                 onAttemptSaved: () => {
@@ -1162,50 +1170,93 @@ export function openStudyBankHub({
         rebuildLenis();
       }
 
-      async function loadMeta({ initial = false } = {}) {
+      const metaCacheKey = `${getMe()?.id || 'anon'}:${resolvedSubjectId}`;
+
+      function applyMetaPayload(meta) {
+        lessons = Array.isArray(meta?.lessons)
+          ? [...meta.lessons]
+              .filter((l) => l && l.id)
+              .sort((a, b) => Number(a.sort ?? 0) - Number(b.sort ?? 0))
+          : [];
+        periodCounts = parsePeriodCountMap(meta?.exam_periods);
+        totalBankQuestions = Math.max(0, Number(meta?.total_bank_questions || 0));
+        totalWrongQuestions = Math.max(0, Number(meta?.total_wrong_questions || 0));
+      }
+
+      function applyInitialMetaDefaults() {
+        if (lessons.length > 0) {
+          fromLessonId = lessons[0].id;
+          toLessonId = lessons[lessons.length - 1].id;
+        }
+        const firstNonZeroPeriod = EXAM_PERIODS.find((p) => (periodCounts.get(p.key) || 0) > 0);
+        if (firstNonZeroPeriod) selectedPeriod = firstNonZeroPeriod.key;
+
+        // Áp dụng presetLessonId (khi mở từ màn bài học)
+        if (presetLessonId) {
+          const directMatch = lessons.find((l) => l.id === presetLessonId);
+          const titleMatch =
+            !directMatch && presetLessonTitle
+              ? lessons.find((l) => normalizeTextKey(l.title) === normalizeTextKey(presetLessonTitle))
+              : null;
+          const matched = directMatch || titleMatch || null;
+          if (matched) {
+            selectedLessonIds.add(matched.id);
+            filterMode = 'lessons';
+          }
+        }
+      }
+
+      async function fetchMetaFromServer() {
+        const { data, error } = await sb.rpc('system_bank_filter_meta', { p_subject: resolvedSubjectId });
+        if (error) throw error;
+        return Array.isArray(data) ? data[0] || {} : data || {};
+      }
+
+      async function loadMeta({ initial = false, force = false } = {}) {
         const seq = ++metaSeq;
+
+        if (initial && !force) {
+          const cached = bankMetaCache.get(metaCacheKey);
+          if (cached && cached.value) {
+            applyMetaPayload(cached.value);
+            metaLoaded = true;
+            applyInitialMetaDefaults();
+            mountHubShell();
+            if (cached.isStale) {
+              bankMetaCache
+                .fetchDeduped(metaCacheKey, fetchMetaFromServer)
+                .then((freshMeta) => {
+                  if (destroyed || seq !== metaSeq || !freshMeta) return;
+                  applyMetaPayload(freshMeta);
+                  syncTabBadges();
+                  if (filterMode === 'exam_period') renderFilterBody(false);
+                })
+                .catch(() => {});
+            }
+            await fetchMatchedPool();
+            return;
+          }
+        }
+
         if (initial) {
           clearEl(host);
           host.appendChild(renderStateBox('loading', 'Đang tải kho đề...'));
         }
 
         try {
-          const { data, error } = await sb.rpc('system_bank_filter_meta', { p_subject: resolvedSubjectId });
+          const meta = force
+            ? await fetchMetaFromServer().then((m) => {
+                bankMetaCache.set(metaCacheKey, m);
+                return m;
+              })
+            : await bankMetaCache.fetchDeduped(metaCacheKey, fetchMetaFromServer);
           if (destroyed || seq !== metaSeq) return;
-          if (error) throw error;
 
-          const meta = Array.isArray(data) ? data[0] || {} : data || {};
-          lessons = Array.isArray(meta.lessons)
-            ? [...meta.lessons]
-                .filter((l) => l && l.id)
-                .sort((a, b) => Number(a.sort ?? 0) - Number(b.sort ?? 0))
-            : [];
-          periodCounts = parsePeriodCountMap(meta.exam_periods);
-          totalBankQuestions = Math.max(0, Number(meta.total_bank_questions || 0));
-          totalWrongQuestions = Math.max(0, Number(meta.total_wrong_questions || 0));
+          applyMetaPayload(meta);
 
           if (!metaLoaded) {
             metaLoaded = true;
-            if (lessons.length > 0) {
-              fromLessonId = lessons[0].id;
-              toLessonId = lessons[lessons.length - 1].id;
-            }
-            const firstNonZeroPeriod = EXAM_PERIODS.find((p) => (periodCounts.get(p.key) || 0) > 0);
-            if (firstNonZeroPeriod) selectedPeriod = firstNonZeroPeriod.key;
-
-            // Áp dụng presetLessonId (khi mở từ màn bài học)
-            if (presetLessonId) {
-              const directMatch = lessons.find((l) => l.id === presetLessonId);
-              const titleMatch =
-                !directMatch && presetLessonTitle
-                  ? lessons.find((l) => normalizeTextKey(l.title) === normalizeTextKey(presetLessonTitle))
-                  : null;
-              const matched = directMatch || titleMatch || null;
-              if (matched) {
-                selectedLessonIds.add(matched.id);
-                filterMode = 'lessons';
-              }
-            }
+            applyInitialMetaDefaults();
 
             await swapLoadingToContent(host, () => {
               mountHubShell();
@@ -1223,7 +1274,7 @@ export function openStudyBankHub({
             host.appendChild(
               renderStateBox('error', translateError(err, 'Không tải được dữ liệu Ngân hàng đề.'), {
                 label: 'Thử lại',
-                onClick: () => loadMeta({ initial: true }),
+                onClick: () => loadMeta({ initial: true, force: true }),
               })
             );
           }
@@ -1231,7 +1282,7 @@ export function openStudyBankHub({
       }
 
       function refreshMetaAndPool() {
-        loadMeta({ initial: false });
+        loadMeta({ initial: false, force: true });
       }
 
       loadMeta({ initial: true });

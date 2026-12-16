@@ -14,15 +14,25 @@
   align-items: center;
   justify-content: center;
   padding: clamp(14px, 2.8vw, 28px);
-  background: rgba(0, 0, 0, 0.72);
+  background: transparent;
 }
 
 .lite-detail-overlay[hidden] {
   display: none !important;
 }
 
+.lite-detail-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: rgba(0, 0, 0, 0.72);
+  pointer-events: none;
+  will-change: opacity;
+}
+
 .lite-detail-panel {
   position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   width: min(94vw, 940px);
@@ -182,7 +192,7 @@
   display: none !important;
 }
 
-/* Thanh chuyển nguồn Chung | Giáo viên (112px/tab, viên thuốc trượt GPU) */
+/* Thanh chuyển nguồn Chung | Lớp học (112px/tab, viên thuốc trượt GPU) */
 .lite-source-switch {
   position: relative;
   display: inline-grid;
@@ -208,7 +218,6 @@
   z-index: 0;
   transform: translate3d(calc(var(--source-idx, 0) * 100%), 0, 0);
   transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
 }
 
 .lite-source-btn {
@@ -706,6 +715,7 @@
 
 .lite-row {
   box-sizing: border-box;
+  contain: layout style;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -962,7 +972,7 @@
     padding: 0;
     align-items: stretch;
     justify-content: stretch;
-    background: rgba(0, 0, 0, 0.72);
+    background: transparent;
   }
 
   .lite-detail-panel {

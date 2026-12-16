@@ -17,7 +17,7 @@ import { openOverlay, attachScopedLenis } from '../../ui/modal.js';
 import { showToast } from '../../ui/toast.js';
 
 function getRevisionKindLabel(kind) {
-  if (kind === 'quiz') return 'Bộ đề tự luyện';
+  if (kind === 'quiz') return 'Bộ đề luyện tập';
   if (kind === 'artifact') return 'Tệp HTML tương tác';
   if (kind === 'summary') return 'Tóm tắt & Công thức';
   return 'Bài kiến thức';

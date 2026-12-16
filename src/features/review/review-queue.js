@@ -1,10 +1,11 @@
 // src/features/review/review-queue.js — Hàng đợi duyệt bài dùng chung (Giao cho tôi / Cả trường / Tất cả) + Xem trước + Duyệt/Từ chối/Đổi người duyệt.
 import { getMe, fetchSchoolManagersWithProfiles } from '../../app/session.js';
+import { createScopedCache } from '../../app/data-cache.js';
 import { probeSchema05b, isMissingSchemaError } from '../../app/capabilities.js';
 import { translateError } from '../../app/errors.js';
 import { triggerMailOutbox } from '../../app/mail-trigger.js';
 import { triggerPushOutbox } from '../../app/push-client.js';
-import { renderDoc } from '../editor/doc.js';
+import { renderDoc, renderOptionContent } from '../editor/doc.js';
 import { openPublicProfileCard } from '../content/reader-view.js';
 import { registerManageTab, setReviewBadgeCount, createManageWorkspace } from '../../ui/manage-shell.js';
 import { createCustomSelect } from '../../ui/select.js';
@@ -25,6 +26,17 @@ const SCOPE_LABELS = {
   class: 'Lớp',
 };
 
+const REVIEW_QUEUE_TTL_MS = 45 * 1000;
+const reviewQueueCache = createScopedCache('review-queue', {
+  maxEntries: 8,
+  ttlMs: REVIEW_QUEUE_TTL_MS,
+});
+
+function buildReviewQueueSignature(rows) {
+  if (!Array.isArray(rows) || !rows.length) return '0';
+  return `${rows.length}:${rows.map((r) => `${r.revision_id || r.id || ''}:${r.reviewer_id || ''}:${r.submitted_at || ''}`).join(',')}`;
+}
+
 function renderQuizReviewPreview(container, questions) {
   const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
   const tfLetters = ['a', 'b', 'c', 'd'];
@@ -41,14 +53,14 @@ function renderQuizReviewPreview(container, questions) {
       h(
         'div',
         { className: 'kv-q-head' },
-        h('span', { className: 'kv-chip' }, `Câu ${idx + 1} · ${q.qtype.toUpperCase()}`),
+        h('span', { className: 'kv-chip' }, `Câu ${idx + 1} · ${String(q.qtype || '').toUpperCase()}`),
         isInvalid
           ? h('span', { className: 'kv-review-pill is-bad' }, 'Câu chưa hợp lệ')
           : h('span', { className: 'kv-review-pill is-ok' }, 'Hợp lệ')
       )
     );
 
-    const stemBox = h('div', null);
+    const stemBox = h('div', { className: 'kv-q-stem' });
     renderDoc(q.content, stemBox, { sb: window.KV_SB });
     card.appendChild(stemBox);
 
@@ -60,9 +72,8 @@ function renderQuizReviewPreview(container, questions) {
         const isCorrect = ansIdx === oIdx;
         const row = h('div', { className: `kv-q-opt-static${isCorrect ? ' is-correct' : ''}` });
         row.appendChild(h('strong', null, `${letters[oIdx] || oIdx + 1}.`));
-        const body = h('div', null);
-        if (typeof o === 'string') body.textContent = o;
-        else renderDoc(o, body, { sb: window.KV_SB });
+        const body = h('div', { className: 'kv-q-opt-body' });
+        renderOptionContent(o, body, { sb: window.KV_SB });
         row.appendChild(body);
         optList.appendChild(row);
       });
@@ -70,18 +81,17 @@ function renderQuizReviewPreview(container, questions) {
     } else if (q.qtype === 'tf') {
       const opts = Array.isArray(q.options) ? q.options : [];
       const vals = Array.isArray(q.answer?.values) ? q.answer.values : [];
+      const optList = h('div', { className: 'kv-q-options' });
       opts.forEach((o, i) => {
-        const text = typeof o === 'string' ? o : '';
         const ans = vals[i] === true ? 'Đúng' : vals[i] === false ? 'Sai' : 'Chưa đặt';
-        card.appendChild(
-          h(
-            'div',
-            { className: 'kv-q-tf-row' },
-            h('span', null, `${tfLetters[i]}) ${text}`),
-            h('span', { className: 'kv-chip' }, `Đáp án: ${ans}`)
-          )
-        );
+        const row = h('div', { className: 'kv-q-opt-static' });
+        row.appendChild(h('strong', null, `${tfLetters[i] || i + 1})`));
+        const body = h('div', { className: 'kv-q-opt-body' });
+        renderOptionContent(o, body, { sb: window.KV_SB });
+        row.append(body, h('span', { className: 'kv-chip', style: { flexShrink: 0 } }, `Đáp án: ${ans}`));
+        optList.appendChild(row);
       });
+      card.appendChild(optList);
     } else if (q.qtype === 'short') {
       const accepted = Array.isArray(q.answer?.accepted) ? q.answer.accepted.join(' | ') : '(Trống)';
       card.appendChild(h('p', { className: 'kv-app-desc' }, `Đáp án chấp nhận: ${accepted}`));
@@ -441,6 +451,8 @@ export function renderReviewQueuePanel(
   let searchQuery = '';
   let disposed = false;
   let filterSelectCtrl = null;
+  let queueLoadSeq = 0;
+  let lastQueueSig = '';
 
   function destroyFilterSelect() {
     filterSelectCtrl?.destroy?.();
@@ -497,7 +509,10 @@ export function renderReviewQueuePanel(
         searchQuery = String(q || '').trim().toLowerCase();
         drawRows();
       },
-      reload: () => loadQueue(),
+      reload: () => {
+        reviewQueueCache.clear();
+        return loadQueue({ force: true });
+      },
     });
   }
 
@@ -514,6 +529,11 @@ export function renderReviewQueuePanel(
       selectedSchoolId = schoolsList[0].id;
     }
   }
+
+  const invalidateAndReload = () => {
+    reviewQueueCache.clear();
+    loadQueue({ force: true });
+  };
 
   function drawRows() {
     clearEl(listHost);
@@ -553,7 +573,7 @@ export function renderReviewQueuePanel(
           className: 'kv-row-btn',
           onClick: (e) => {
             e.stopPropagation();
-            openReviewDetailModal(item, { me, onReviewed: () => loadQueue() });
+            openReviewDetailModal(item, { me, onReviewed: invalidateAndReload });
           },
         },
         'Xem & duyệt'
@@ -562,7 +582,7 @@ export function renderReviewQueuePanel(
       listHost.appendChild(
         h(
           'div',
-          { className: 'kv-contrib-card', onClick: () => openReviewDetailModal(item, { me, onReviewed: () => loadQueue() }) },
+          { className: 'kv-contrib-card', onClick: () => openReviewDetailModal(item, { me, onReviewed: invalidateAndReload }) },
           h(
             'div',
             { className: 'kv-contrib-info' },
@@ -612,25 +632,24 @@ export function renderReviewQueuePanel(
     });
   }
 
-  async function loadQueue() {
-    if (disposed) return;
-    clearEl(listHost);
-    listHost.appendChild(renderStateBox('loading', 'Đang tải hàng chờ duyệt...'));
+  function buildQueueCacheKey() {
+    const scopePart =
+      mode === 'school'
+        ? selectedSchoolId || ''
+        : mode === 'class'
+          ? selectedClassId || ''
+          : '';
+    return `${me.id}:${mode}:${scopePart}`;
+  }
 
-    const has05b = await probeSchema05b(sb);
-    if (!has05b) {
-      await swapLoadingToContent(listHost, () => {
-        listHost.appendChild(renderStateBox('empty', 'Hàng chờ duyệt hiện chưa mở trên máy chủ.'));
-      });
-      return;
-    }
-
+  async function mountFilterPickerIfNeeded() {
     destroyFilterSelect();
     clearEl(schoolSelWrap);
     schoolSelWrap.hidden = true;
 
     if (mode === 'school' && !fixedSchoolId) {
       await ensureSchoolsForPicker();
+      if (disposed) return;
       if (schoolsList.length > 1) {
         schoolSelWrap.hidden = false;
         filterSelectCtrl = createCustomSelect({
@@ -674,51 +693,126 @@ export function renderReviewQueuePanel(
         filterSelectCtrl.element
       );
     }
+  }
+
+  async function fetchQueueRows(activeMode, activeSchoolId, activeClassId) {
+    const v2Params =
+      activeMode === 'all'
+        ? { p_all: true, p_school: null, p_class: null }
+        : activeMode === 'school'
+          ? { p_all: false, p_school: activeSchoolId, p_class: null }
+          : activeMode === 'class'
+            ? { p_all: false, p_school: null, p_class: activeClassId }
+            : { p_all: false, p_school: null, p_class: null };
+
+    let res = await sb.rpc('my_review_queue_v2', v2Params);
+    if (res.error && isMissingSchemaError(res.error)) {
+      const legacyParams =
+        activeMode === 'all'
+          ? { p_all: true, p_school: null }
+          : activeMode === 'school'
+            ? { p_all: false, p_school: activeSchoolId }
+            : { p_all: false, p_school: null };
+      res = await sb.rpc('my_review_queue', legacyParams);
+    }
+    if (res.error) throw res.error;
+
+    let rows = Array.isArray(res.data) ? res.data : [];
+    if (activeMode === 'class' && activeClassId && rows.length && rows[0]?.class_id === undefined) {
+      const targetCls = uniqueManagedClasses.find((c) => c.class_id === activeClassId);
+      if (targetCls?.name) {
+        rows = rows.filter((r) => r.scope === 'class' && r.class_name === targetCls.name);
+      }
+    }
+
+    return rows.sort(
+      (a, b) => new Date(a.submitted_at || 0).getTime() - new Date(b.submitted_at || 0).getTime()
+    );
+  }
+
+  async function loadQueue({ force = false, silent = false } = {}) {
+    if (disposed) return;
+    const seq = ++queueLoadSeq;
+    const activeMode = mode;
+
+    const has05b = await probeSchema05b(sb);
+    if (disposed || seq !== queueLoadSeq) return;
+    if (!has05b) {
+      clearEl(listHost);
+      listHost.appendChild(renderStateBox('empty', 'Hàng chờ duyệt hiện chưa mở trên máy chủ.'));
+      return;
+    }
+
+    if (!silent) {
+      await mountFilterPickerIfNeeded();
+      if (disposed || seq !== queueLoadSeq) return;
+    }
+
+    const effectiveSchoolId = selectedSchoolId;
+    const effectiveClassId = selectedClassId;
+    const cacheKey = buildQueueCacheKey();
+    if (!force) {
+      const cached = reviewQueueCache.get(cacheKey);
+      if (cached && Array.isArray(cached.value)) {
+        cachedRows = cached.value;
+        lastQueueSig = buildReviewQueueSignature(cachedRows);
+        if (activeMode === 'assigned') {
+          setReviewBadgeCount(cachedRows.length);
+        }
+        drawRows();
+        if (cached.isStale) {
+          reviewQueueCache
+            .fetchDeduped(cacheKey, () => fetchQueueRows(activeMode, effectiveSchoolId, effectiveClassId))
+            .then((fresh) => {
+              if (disposed || seq !== queueLoadSeq || !Array.isArray(fresh)) return;
+              if (activeMode === 'assigned') {
+                setReviewBadgeCount(fresh.length);
+              }
+              const nextSig = buildReviewQueueSignature(fresh);
+              if (nextSig !== lastQueueSig) {
+                cachedRows = fresh;
+                lastQueueSig = nextSig;
+                drawRows();
+              }
+            })
+            .catch(() => {});
+        }
+        return;
+      }
+    }
+
+    if (!silent) {
+      clearEl(listHost);
+      listHost.appendChild(renderStateBox('loading', 'Đang tải hàng chờ duyệt...'));
+    }
 
     try {
-      const v2Params =
-        mode === 'all'
-          ? { p_all: true, p_school: null, p_class: null }
-          : mode === 'school'
-            ? { p_all: false, p_school: selectedSchoolId, p_class: null }
-            : mode === 'class'
-              ? { p_all: false, p_school: null, p_class: selectedClassId }
-              : { p_all: false, p_school: null, p_class: null };
+      const rows = force
+        ? await fetchQueueRows(activeMode, effectiveSchoolId, effectiveClassId).then((r) => {
+            reviewQueueCache.set(cacheKey, r);
+            return r;
+          })
+        : await reviewQueueCache.fetchDeduped(cacheKey, () =>
+            fetchQueueRows(activeMode, effectiveSchoolId, effectiveClassId)
+          );
+      if (disposed || seq !== queueLoadSeq) return;
 
-      let res = await sb.rpc('my_review_queue_v2', v2Params);
-      if (res.error && isMissingSchemaError(res.error)) {
-        const legacyParams =
-          mode === 'all'
-            ? { p_all: true, p_school: null }
-            : mode === 'school'
-              ? { p_all: false, p_school: selectedSchoolId }
-              : { p_all: false, p_school: null };
-        res = await sb.rpc('my_review_queue', legacyParams);
-      }
-      if (disposed) return;
-      if (res.error) throw res.error;
+      cachedRows = rows;
+      lastQueueSig = buildReviewQueueSignature(rows);
 
-      let rows = Array.isArray(res.data) ? res.data : [];
-      if (mode === 'class' && selectedClassId && rows.length && rows[0]?.class_id === undefined) {
-        const targetCls = uniqueManagedClasses.find((c) => c.class_id === selectedClassId);
-        if (targetCls?.name) {
-          rows = rows.filter((r) => r.scope === 'class' && r.class_name === targetCls.name);
-        }
-      }
-
-      cachedRows = rows.sort(
-        (a, b) => new Date(a.submitted_at || 0).getTime() - new Date(b.submitted_at || 0).getTime()
-      );
-
-      if (mode === 'assigned') {
+      if (activeMode === 'assigned') {
         setReviewBadgeCount(cachedRows.length);
       }
 
-      await swapLoadingToContent(listHost, () => {
+      if (silent) {
         drawRows();
-      });
+      } else {
+        await swapLoadingToContent(listHost, () => {
+          drawRows();
+        });
+      }
     } catch (err) {
-      if (disposed) return;
+      if (disposed || seq !== queueLoadSeq || silent) return;
       await swapLoadingToContent(listHost, () => {
         listHost.appendChild(renderStateBox('error', translateError(err)));
       });
@@ -727,10 +821,10 @@ export function renderReviewQueuePanel(
 
   loadQueue();
 
-  // Tự làm mới mỗi 60 giây & khi quay lại tab trình duyệt (spec 01 §6)
-  const intervalId = setInterval(loadQueue, 60000);
+  // Tự làm mới mỗi 60 giây & khi quay lại tab trình duyệt (dùng cache SWR 45s để tránh gọi thừa)
+  const intervalId = setInterval(() => loadQueue({ silent: true }), 60000);
   const onVisChange = () => {
-    if (document.visibilityState === 'visible') loadQueue();
+    if (document.visibilityState === 'visible') loadQueue({ silent: true });
   };
   document.addEventListener('visibilitychange', onVisChange);
 

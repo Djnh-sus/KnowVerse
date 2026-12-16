@@ -6,7 +6,7 @@ const MAX_ATTEMPTS = 4;
 export function getVapidConfig() {
   const publicKey = (process.env.VAPID_PUBLIC_KEY || '').trim();
   const privateKey = (process.env.VAPID_PRIVATE_KEY || '').trim();
-  const subject = (process.env.VAPID_SUBJECT || 'mailto:knowverse.app@gmail.com').trim();
+  const subject = (process.env.VAPID_SUBJECT || 'mailto:knowverse1225@gmail.com').trim();
   if (!publicKey || !privateKey) return null;
   return { publicKey, privateKey, subject };
 }

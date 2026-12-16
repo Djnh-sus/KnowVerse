@@ -1,6 +1,7 @@
 // src/app/study-data-adapter.js — Nạp Khối / Môn / Bài học / Bài tập lớp từ Supabase vào window.StudyData cho cả 3D & Nhẹ.
 import { getMe, onMeChange } from './session.js';
 import { getScope, getScopeKey, onScopeChange } from './scope.js';
+import { createScopedCache } from './data-cache.js';
 import { probeSchema05b, isMissingSchemaError } from './capabilities.js';
 import {
   filterLessonsForScope,
@@ -11,11 +12,21 @@ import {
 } from './lesson-filters.js';
 import { formatDate } from '../ui/dom.js';
 
-const dataCache = new Map();
+const STUDY_DATA_TTL_MS = 5 * 60 * 1000;
+const LOAD_COALESCE_MS = 16;
+const studyDataCache = createScopedCache('study-data', {
+  maxEntries: 4,
+  ttlMs: STUDY_DATA_TTL_MS,
+});
 const subjectMetaStore = new Map();
 let currentGrade = 12;
 let loadSeq = 0;
 let activeLoadSeq = 0;
+let gradesSynced = false;
+let gradesSyncPromise = null;
+let coalescedTimer = 0;
+let coalescedOpts = null;
+let coalescedWaiters = [];
 
 function clearDemoAssignments() {
   const SD = window.StudyData;
@@ -88,25 +99,39 @@ export function setSelectedGrade(gradeId) {
   if (![10, 11, 12].includes(g)) return;
   if (currentGrade === g) return;
   currentGrade = g;
-  loadForCurrentState({ force: true, reason: 'grade' });
+  loadForCurrentState({ reason: 'grade' });
 }
 
 export function invalidateDataCache() {
-  dataCache.clear();
+  studyDataCache.clear();
+  gradesSynced = false;
 }
 
-async function syncGradesFromDb(sb) {
+async function syncGradesFromDb(sb, { force = false } = {}) {
   const SD = window.StudyData;
   if (!sb || !SD || !Array.isArray(SD.GRADES)) return;
-  const { data, error } = await sb.from('grades').select('id, name, is_open').order('id');
-  if (error || !Array.isArray(data) || !data.length) return;
-  for (const row of data) {
-    const target = SD.GRADES.find((g) => g.grade === Number(row.id));
-    if (target) {
-      target.active = Boolean(row.is_open);
-      target.status = row.is_open ? 'Đang mở' : 'Sắp mở';
+  if (gradesSynced && !force) return;
+  if (gradesSyncPromise && !force) return gradesSyncPromise;
+
+  const task = (async () => {
+    try {
+      const { data, error } = await sb.from('grades').select('id, name, is_open').order('id');
+      if (error || !Array.isArray(data) || !data.length) return;
+      for (const row of data) {
+        const target = SD.GRADES.find((g) => g.grade === Number(row.id));
+        if (target) {
+          target.active = Boolean(row.is_open);
+          target.status = row.is_open ? 'Đang mở' : 'Sắp mở';
+        }
+      }
+      gradesSynced = true;
+    } finally {
+      if (gradesSyncPromise === task) gradesSyncPromise = null;
     }
-  }
+  })();
+
+  gradesSyncPromise = task;
+  return task;
 }
 
 function resolveActiveSchoolId(scope) {
@@ -248,7 +273,56 @@ function applyPayloadToStudyData(payload) {
   );
 }
 
-export async function loadForCurrentState(options = {}) {
+function cancelPendingCoalescedLoads() {
+  if (coalescedTimer) {
+    clearTimeout(coalescedTimer);
+    coalescedTimer = 0;
+  }
+  coalescedOpts = null;
+  if (coalescedWaiters.length) {
+    const waiters = coalescedWaiters;
+    coalescedWaiters = [];
+    for (const w of waiters) w.resolve(null);
+  }
+}
+
+function flushCoalescedLoad() {
+  coalescedTimer = 0;
+  const opts = coalescedOpts || {};
+  const waiters = coalescedWaiters;
+  coalescedOpts = null;
+  coalescedWaiters = [];
+
+  const promise = runLoadForCurrentState(opts);
+  for (const w of waiters) {
+    promise.then(w.resolve, w.reject);
+  }
+}
+
+export function loadForCurrentState(options = {}) {
+  if (!window.KV_SB || !getMe()) return Promise.resolve(null);
+  if (options.immediate) {
+    return runLoadForCurrentState(options);
+  }
+  if (!coalescedOpts) {
+    coalescedOpts = { ...options };
+  } else {
+    coalescedOpts = {
+      ...coalescedOpts,
+      ...options,
+      force: Boolean(coalescedOpts.force || options.force),
+      reason: options.reason || coalescedOpts.reason || 'auto',
+    };
+  }
+  return new Promise((resolve, reject) => {
+    coalescedWaiters.push({ resolve, reject });
+    if (!coalescedTimer) {
+      coalescedTimer = window.setTimeout(flushCoalescedLoad, LOAD_COALESCE_MS);
+    }
+  });
+}
+
+async function runLoadForCurrentState(options = {}) {
   const sb = window.KV_SB;
   const me = getMe();
   if (!sb || !me) return null;
@@ -257,14 +331,37 @@ export async function loadForCurrentState(options = {}) {
   const gradeId = getEffectiveGrade();
   const scopeKey = getScopeKey(scope);
   const cacheKey = `${gradeId}::${scopeKey}`;
+  const reason = options.reason || 'auto';
 
-  if (!options.force && dataCache.has(cacheKey)) {
-    const cached = dataCache.get(cacheKey);
-    applyPayloadToStudyData(cached);
-    return cached;
+  if (!options.force) {
+    const cached = studyDataCache.get(cacheKey);
+    if (cached && cached.value) {
+      const hitSeq = ++loadSeq;
+      activeLoadSeq = 0;
+      applyPayloadToStudyData(cached.value);
+      window.dispatchEvent(
+        new CustomEvent('kv:subjects-load-end', {
+          detail: { reason, seq: hitSeq, gradeId, scopeKey, fromCache: true },
+        })
+      );
+      if (cached.isStale) {
+        const expectedUid = me.id;
+        studyDataCache
+          .fetchDeduped(cacheKey, () => fetchStatePayload(sb, me, scope, gradeId, scopeKey), {
+            shouldCache: (val) => Boolean(val),
+          })
+          .then((fresh) => {
+            if (!fresh || hitSeq !== loadSeq) return;
+            if (getMe()?.id !== expectedUid) return;
+            if (getEffectiveGrade() !== gradeId || getScopeKey(getScope()) !== scopeKey) return;
+            applyPayloadToStudyData(fresh);
+          })
+          .catch(() => {});
+      }
+      return cached.value;
+    }
   }
 
-  const reason = options.reason || 'auto';
   const seq = ++loadSeq;
   activeLoadSeq = seq;
   window.dispatchEvent(
@@ -286,53 +383,66 @@ export async function loadForCurrentState(options = {}) {
   }
 }
 
-async function executeLoadForState(seq, sb, me, scope, gradeId, scopeKey, cacheKey) {
+async function fetchStatePayload(sb, me, scope, gradeId, scopeKey, isStillCurrent = () => true) {
   const has05b = await probeSchema05b(sb);
 
-  await syncGradesFromDb(sb);
-
-  let subjectRows = [];
-  let subjectQueryFailed = false;
-  if (has05b) {
-    // Đọc cột full_name, màu 2 tông và visuals AI (06k); fallback sang 05b nếu DB cũ
-    const res06 = await sb
-      .from('subjects')
-      .select('id, grade_id, name, full_name, slug, sort, is_hidden, school_id, color_light, color_dark, visuals')
-      .eq('grade_id', gradeId)
-      .order('sort', { ascending: true });
-    if (!res06.error && Array.isArray(res06.data)) {
-      subjectRows = res06.data;
-    } else if (res06.error && isMissingSchemaError(res06.error)) {
-      const res05 = await sb
+  const gradesPromise = syncGradesFromDb(sb);
+  const subjectsPromise = (async () => {
+    let subjectRows = [];
+    let subjectQueryFailed = false;
+    if (has05b) {
+      // Đọc cột full_name, màu 2 tông và visuals AI (06k); fallback sang 05b nếu DB cũ
+      const res06 = await sb
         .from('subjects')
-        .select('id, grade_id, name, slug, sort, is_hidden, school_id')
+        .select('id, grade_id, name, full_name, slug, sort, is_hidden, school_id, color_light, color_dark, visuals')
         .eq('grade_id', gradeId)
         .order('sort', { ascending: true });
-      if (!res05.error && Array.isArray(res05.data)) {
-        subjectRows = res05.data;
-      } else {
-        const fb = await sb
+      if (!res06.error && Array.isArray(res06.data)) {
+        subjectRows = res06.data;
+      } else if (res06.error && isMissingSchemaError(res06.error)) {
+        const res05 = await sb
           .from('subjects')
-          .select('id, grade_id, name, slug, sort')
+          .select('id, grade_id, name, slug, sort, is_hidden, school_id')
           .eq('grade_id', gradeId)
           .order('sort', { ascending: true });
-        if (fb.error) subjectQueryFailed = true;
-        subjectRows = Array.isArray(fb.data) ? fb.data : [];
+        if (!res05.error && Array.isArray(res05.data)) {
+          subjectRows = res05.data;
+        } else {
+          const fb = await sb
+            .from('subjects')
+            .select('id, grade_id, name, slug, sort')
+            .eq('grade_id', gradeId)
+            .order('sort', { ascending: true });
+          if (fb.error) subjectQueryFailed = true;
+          subjectRows = Array.isArray(fb.data) ? fb.data : [];
+        }
+      } else if (res06.error) {
+        subjectQueryFailed = true;
       }
-    } else if (res06.error) {
-      subjectQueryFailed = true;
+    } else {
+      const fb = await sb
+        .from('subjects')
+        .select('id, grade_id, name, slug, sort')
+        .eq('grade_id', gradeId)
+        .order('sort', { ascending: true });
+      if (fb.error) subjectQueryFailed = true;
+      subjectRows = Array.isArray(fb.data) ? fb.data : [];
     }
-  } else {
-    const fb = await sb
-      .from('subjects')
-      .select('id, grade_id, name, slug, sort')
-      .eq('grade_id', gradeId)
-      .order('sort', { ascending: true });
-    if (fb.error) subjectQueryFailed = true;
-    subjectRows = Array.isArray(fb.data) ? fb.data : [];
-  }
+    return { subjectRows, subjectQueryFailed };
+  })();
 
-  if (seq !== loadSeq) return null;
+  const classSubsPromise =
+    has05b && scope.type === 'class' && scope.id
+      ? sb.from('class_subjects').select('subject_id').eq('class_id', scope.id)
+      : Promise.resolve(null);
+
+  const [, { subjectRows, subjectQueryFailed }, csRes] = await Promise.all([
+    gradesPromise,
+    subjectsPromise,
+    classSubsPromise,
+  ]);
+
+  if (!isStillCurrent()) return null;
   // Nếu mạng chập chờn gây lỗi truy vấn, giữ nguyên giao diện môn học hiện có thay vì xóa trắng danh sách môn
   if (subjectQueryFailed && subjectRows.length === 0) {
     if (window.StudyData) window.StudyData.__kvSubjectsLoaded = true;
@@ -341,13 +451,22 @@ async function executeLoadForState(seq, sb, me, scope, gradeId, scopeKey, cacheK
   }
 
   let allowedClassSubjectIds = null;
-  if (has05b && scope.type === 'class' && scope.id) {
-    const csRes = await sb.from('class_subjects').select('subject_id').eq('class_id', scope.id);
-    if (!csRes.error && Array.isArray(csRes.data)) {
+  if (has05b && scope.type === 'class' && scope.id && csRes) {
+    if (csRes.error) {
+      if (!isMissingSchemaError(csRes.error)) {
+        // Không bỏ qua bước lọc theo lớp khi class_subjects lỗi mạng (tránh lộ toàn bộ môn của trường)
+        console.warn('[KV_ADAPTER] Lỗi tải danh sách môn của lớp:', csRes.error);
+        if (window.StudyData) window.StudyData.__kvSubjectsLoaded = true;
+        window.dispatchEvent(new CustomEvent('kv:subjects-ready', { detail: { count: 0, error: true } }));
+        return null;
+      }
+    } else if (Array.isArray(csRes.data)) {
       allowedClassSubjectIds = new Set(csRes.data.map((r) => r.subject_id));
+    } else {
+      allowedClassSubjectIds = new Set();
     }
   }
-  if (seq !== loadSeq) return null;
+  if (!isStillCurrent()) return null;
 
   const visibleSubjects = filterVisibleSubjects(subjectRows, scope, me, allowedClassSubjectIds);
   const subjectIds = visibleSubjects.map((s) => s.id).filter(Boolean);
@@ -524,7 +643,7 @@ async function executeLoadForState(seq, sb, me, scope, gradeId, scopeKey, cacheK
         const lessonTitle = c.lessons?.title || '';
         const bucket = ensureBucket(subId);
         bucket['tai-len'].push({
-          title: pubRev.title || 'Tài liệu giáo viên',
+          title: pubRev.title || 'Tài liệu lớp học',
           meta: [isArtifact ? 'HTML tương tác' : 'Tóm tắt & Công thức', authorName, lessonTitle]
             .filter(Boolean)
             .join(' · '),
@@ -537,7 +656,7 @@ async function executeLoadForState(seq, sb, me, scope, gradeId, scopeKey, cacheK
             card: {
               contribution_id: c.id,
               revision_id: pubRev.id,
-              title: pubRev.title || 'Tài liệu giáo viên',
+              title: pubRev.title || 'Tài liệu lớp học',
               kind: c.kind,
               author_id: c.author_id,
               author_name: authorName,
@@ -550,9 +669,9 @@ async function executeLoadForState(seq, sb, me, scope, gradeId, scopeKey, cacheK
     }
   }
 
-  if (seq !== loadSeq) return null;
+  if (!isStillCurrent()) return null;
 
-  const payload = {
+  return {
     gradeId,
     scopeKey,
     subjects: visibleSubjects,
@@ -563,8 +682,13 @@ async function executeLoadForState(seq, sb, me, scope, gradeId, scopeKey, cacheK
     classHomeroomTeachers,
     classPostsBySubject,
   };
+}
 
-  dataCache.set(cacheKey, payload);
+async function executeLoadForState(seq, sb, me, scope, gradeId, scopeKey, cacheKey) {
+  const payload = await fetchStatePayload(sb, me, scope, gradeId, scopeKey, () => seq === loadSeq);
+  if (!payload || seq !== loadSeq) return null;
+
+  studyDataCache.set(cacheKey, payload);
   applyPayloadToStudyData(payload);
   return payload;
 }
@@ -720,7 +844,7 @@ async function fetchPublishedContributionsForScope(sb, subjectIds, scope, has05b
 
 function handleScopeChanged() {
   if (!getMe()) return;
-  loadForCurrentState({ force: true, reason: 'scope' });
+  loadForCurrentState({ reason: 'scope' });
 }
 
 export function getSubjectRecord(subjectName) {
@@ -734,9 +858,22 @@ export function initStudyDataAdapter() {
   window.dispatchEvent(new CustomEvent('knowverse:class-assignments-changed', { detail: { type: 'hook-installed' } }));
 
   onMeChange((me) => {
-    invalidateDataCache();
-    if (!me) return;
-    loadForCurrentState({ force: true });
+    studyDataCache.clear();
+    if (!me) {
+      gradesSynced = false;
+      cancelPendingCoalescedLoads();
+      if (activeLoadSeq > 0) {
+        const cancelledSeq = ++loadSeq;
+        activeLoadSeq = 0;
+        window.dispatchEvent(
+          new CustomEvent('kv:subjects-load-end', {
+            detail: { reason: 'logout', seq: cancelledSeq, gradeId: getEffectiveGrade(), scopeKey: getScopeKey(getScope()) },
+          })
+        );
+      }
+      return;
+    }
+    loadForCurrentState({ force: true, reason: 'me' });
   });
 
   onScopeChange(handleScopeChanged);

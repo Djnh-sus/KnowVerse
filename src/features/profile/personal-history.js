@@ -1,9 +1,43 @@
-// src/features/profile/personal-history.js — Tab "Lịch sử" (Bài đã xem, Tự luyện đã làm & Điểm mạnh yếu cá nhân).
+// src/features/profile/personal-history.js — Tab "Lịch sử" (Bài đã xem, Luyện tập đã làm & Điểm mạnh yếu cá nhân, cache SWR 2 phút).
+import { getMe } from '../../app/session.js';
+import { createScopedCache } from '../../app/data-cache.js';
 import { fetchMyViewHistory, fetchMyQuizAttempts } from '../content/history-store.js';
 import { createSlidingTabs } from '../../ui/select.js';
-import { h, clearEl, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
+import { h, clearEl, formatDateTime, renderStateBox } from '../../ui/dom.js';
 import { openSavedContribution } from './personal-favorites.js';
 import { fetchMyLessonMastery, renderPersonalMasteryList } from './personal-mastery-tab.js';
+
+const HISTORY_TTL_MS = 2 * 60 * 1000;
+const historyCache = createScopedCache('personal-history', {
+  maxEntries: 2,
+  ttlMs: HISTORY_TTL_MS,
+});
+
+function buildHistorySignature(bundle) {
+  if (!bundle) return '0';
+  const v = Array.isArray(bundle.viewsList) ? bundle.viewsList : [];
+  const a = Array.isArray(bundle.attemptsList) ? bundle.attemptsList : [];
+  const mLen = Array.isArray(bundle.masteryData?.rows) ? bundle.masteryData.rows.length : 0;
+  return `${v.length}:${v[0]?.contributionId || ''}:${v[0]?.viewedAt || ''}|${a.length}:${a[0]?.id || ''}:${a[0]?.submitted_at || ''}|${mLen}`;
+}
+
+export function hasCachedHistory(me = getMe()) {
+  if (!me?.id) return false;
+  return Boolean(historyCache.get(me.id, { touch: false }));
+}
+
+async function fetchHistoryBundle() {
+  const [viewsRes, attRes, masteryRes] = await Promise.all([
+    Promise.resolve(fetchMyViewHistory()).catch(() => []),
+    Promise.resolve(fetchMyQuizAttempts(30)).catch(() => []),
+    Promise.resolve(fetchMyLessonMastery(window.KV_SB)).catch(() => null),
+  ]);
+  return {
+    viewsList: Array.isArray(viewsRes) ? viewsRes : [],
+    attemptsList: Array.isArray(attRes) ? attRes : [],
+    masteryData: masteryRes,
+  };
+}
 
 function buildViewHistoryCard(viewItem, modal) {
   return h(
@@ -44,7 +78,7 @@ function buildViewHistoryCard(viewItem, modal) {
 function buildAttemptHistoryCard(attempt, modal) {
   const subName = attempt.lessons?.subjects?.name || '';
   const title =
-    attempt.lessons?.title || (attempt.source === 'pool' ? 'Trộn đề ngân hàng câu hỏi' : 'Bộ đề tự luyện');
+    attempt.lessons?.title || (attempt.source === 'pool' ? 'Trộn đề ngân hàng câu hỏi' : 'Bộ đề luyện tập');
   const dur =
     attempt.duration_sec != null
       ? `${Math.floor(attempt.duration_sec / 60)}p${String(attempt.duration_sec % 60).padStart(2, '0')}s`
@@ -140,8 +174,8 @@ function renderHistoryList(listHost, { mode, query, viewsList, attemptsList, mas
       renderStateBox(
         'empty',
         q
-          ? 'Không tìm thấy lượt tự luyện phù hợp.'
-          : 'Chưa có lịch sử làm bài tự luyện.'
+          ? 'Không tìm thấy lượt luyện tập phù hợp.'
+          : 'Chưa có lịch sử làm bài luyện tập.'
       )
     );
     return;
@@ -150,13 +184,16 @@ function renderHistoryList(listHost, { mode, query, viewsList, attemptsList, mas
   filtered.forEach((a) => listHost.appendChild(buildAttemptHistoryCard(a, modal)));
 }
 
-export async function renderHistoryTab({ host, ws, modal, setTabCleanup }) {
+export function renderHistoryTab({ host, ws, modal, setTabCleanup }) {
+  const uid = getMe()?.id || null;
   let historyMode = 'views';
   let historyFilter = '';
   let viewsList = [];
   let attemptsList = [];
   let masteryData = null;
   let loaded = false;
+  let lastSig = '';
+  let disposed = false;
 
   const listHost = h('div', { className: 'kv-app-stack' });
   const draw = () =>
@@ -172,7 +209,7 @@ export async function renderHistoryTab({ host, ws, modal, setTabCleanup }) {
   const slideBar = createSlidingTabs({
     items: [
       { key: 'views', label: 'Bài đã xem' },
-      { key: 'attempts', label: 'Bài tự luyện đã làm' },
+      { key: 'attempts', label: 'Bài luyện tập đã làm' },
       { key: 'mastery', label: 'Điểm mạnh & yếu' },
     ],
     activeKey: historyMode,
@@ -182,7 +219,10 @@ export async function renderHistoryTab({ host, ws, modal, setTabCleanup }) {
       if (loaded) draw();
     },
   });
-  setTabCleanup(() => slideBar.destroy());
+  setTabCleanup?.(() => {
+    disposed = true;
+    slideBar.destroy();
+  });
 
   ws.setTopBar({
     title: 'Lịch sử học tập',
@@ -194,26 +234,42 @@ export async function renderHistoryTab({ host, ws, modal, setTabCleanup }) {
     },
   });
 
-  const histLoaderWrap = h(
-    'div',
-    { className: 'kv-app-stack' },
-    renderStateBox('loading', 'Đang tải lịch sử học tập...')
-  );
-  clearEl(host);
-  host.append(h('div', null, slideBar.element), histLoaderWrap);
-
-  const [viewsRes, attRes, masteryRes] = await Promise.all([
-    Promise.resolve(fetchMyViewHistory()).catch(() => []),
-    Promise.resolve(fetchMyQuizAttempts(30)).catch(() => []),
-    Promise.resolve(fetchMyLessonMastery(window.KV_SB)).catch(() => null),
-  ]);
-  viewsList = Array.isArray(viewsRes) ? viewsRes : [];
-  attemptsList = Array.isArray(attRes) ? attRes : [];
-  masteryData = masteryRes;
-  loaded = true;
-
-  await swapLoadingToContent(histLoaderWrap, () => {
-    histLoaderWrap.appendChild(listHost);
+  const mountBundle = (bundle) => {
+    viewsList = Array.isArray(bundle?.viewsList) ? bundle.viewsList : [];
+    attemptsList = Array.isArray(bundle?.attemptsList) ? bundle.attemptsList : [];
+    masteryData = bundle?.masteryData ?? null;
+    loaded = true;
+    lastSig = buildHistorySignature(bundle);
+    clearEl(host);
+    host.append(h('div', null, slideBar.element), listHost);
     draw();
-  });
+  };
+
+  if (!uid) {
+    mountBundle({ viewsList: [], attemptsList: [], masteryData: null });
+    return;
+  }
+
+  const cached = historyCache.get(uid);
+  if (cached && cached.value) {
+    mountBundle(cached.value);
+    if (cached.isStale) {
+      historyCache
+        .fetchDeduped(uid, fetchHistoryBundle)
+        .then((fresh) => {
+          if (disposed || !host.isConnected || !fresh) return;
+          if (buildHistorySignature(fresh) !== lastSig) {
+            mountBundle(fresh);
+          }
+        })
+        .catch(() => {});
+    }
+    return;
+  }
+
+  return (async () => {
+    const bundle = await historyCache.fetchDeduped(uid, fetchHistoryBundle);
+    if (disposed || !host.isConnected) return;
+    mountBundle(bundle);
+  })();
 }

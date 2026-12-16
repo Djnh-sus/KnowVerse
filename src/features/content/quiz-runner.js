@@ -234,7 +234,7 @@ async function fetchSubjectWrongQuestions(sb, subjectId, lessons) {
 
 export function openQuizRunner(options = {}) {
   const {
-    title = 'Tự luyện',
+    title = 'Luyện tập',
     subjectId = null,
     subjectName = '',
     lessonTitle = '',

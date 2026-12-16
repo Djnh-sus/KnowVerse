@@ -1,16 +1,14 @@
 // src/features/profile/personal-hub.js — Điều phối các trang toàn màn Cá nhân, Thông báo và Bài tập lớp.
 import { getMe, onMeChange } from '../../app/session.js';
-import { h } from '../../ui/dom.js';
 import { openShellPage } from '../../ui/shell/full-page.js';
 import {
-  getUnreadCount,
   updateNotifBadge,
   refreshUnreadNotifications,
   setupRealtimeNotifications,
   teardownRealtimeNotifications,
-  renderNotificationsTab,
+  openNotificationsPage,
 } from './personal-notifications.js';
-import { dedupeMyStudentClasses, renderClassPostsTab } from './personal-class-posts.js';
+import { openClassPostsPage } from './personal-class-posts.js';
 import {
   renderProfilePage,
   openFavoritesSubView,
@@ -18,11 +16,18 @@ import {
   openMyPostsSubView,
 } from './profile-page.js';
 
+export { openNotificationsPage, openClassPostsPage };
+
 /**
  * Mở trang Cá nhân toàn màn hình (Hồ sơ, lối tắt Yêu thích/Lịch sử/Bài đăng và toàn bộ Cài đặt mở sẵn).
- * @param {{ initialSubView?: 'favorites'|'history'|'my_posts'|null, focusContributionId?: string|null }} [opts]
+ * @param {{ initialSubView?: 'favorites'|'history'|'my_posts'|null, focusContributionId?: string|null, isNavCurrent?: () => boolean }} [opts]
  */
-export async function openProfilePage({ initialSubView = null, focusContributionId = null } = {}) {
+export async function openProfilePage({
+  initialSubView = null,
+  focusContributionId = null,
+  isNavCurrent = null,
+} = {}) {
+  if (isNavCurrent && !isNavCurrent()) return;
   const me = getMe();
   if (!me) return;
 
@@ -32,13 +37,14 @@ export async function openProfilePage({ initialSubView = null, focusContribution
     dockKey: 'profile',
     title: 'Cá nhân',
     loadLabel: 'Đang tải trang cá nhân...',
+    skipLoader: true,
     render(pageCtx) {
       capturedCtx = pageCtx;
       renderProfilePage(pageCtx);
     },
   });
 
-  if (!capturedCtx) return;
+  if (!capturedCtx || (isNavCurrent && !isNavCurrent())) return;
   if (initialSubView === 'favorites') {
     openFavoritesSubView(capturedCtx);
   } else if (initialSubView === 'history') {
@@ -46,94 +52,6 @@ export async function openProfilePage({ initialSubView = null, focusContribution
   } else if (initialSubView === 'my_posts') {
     openMyPostsSubView(capturedCtx, focusContributionId);
   }
-}
-
-/**
- * Mở trang Thông báo toàn màn hình (giữ nguyên bố cục danh sách thông báo cũ bên trong thẻ kính mờ).
- */
-export async function openNotificationsPage() {
-  const sb = window.KV_SB;
-  const me = getMe();
-  if (!me) return;
-
-  const hasClasses = dedupeMyStudentClasses(me).length > 0;
-
-  await openShellPage({
-    id: 'notifications',
-    dockKey: 'notifications',
-    title: 'Thông báo',
-    loadLabel: 'Đang tải thông báo...',
-    async render(pageCtx) {
-      const cardHost = h('div', { className: 'kv-shell-card kv-app-stack' });
-      pageCtx.host.append(cardHost);
-
-      let tabCleanup = null;
-      pageCtx.onCleanup(() => {
-        try {
-          tabCleanup?.();
-        } catch {
-          // Bỏ qua
-        }
-      });
-
-      await renderNotificationsTab({
-        sb,
-        me,
-        host: cardHost,
-        ws: pageCtx.ws,
-        modal: pageCtx.modal,
-        hasClasses,
-        syncTabs: () => updateNotifBadge(getUnreadCount()),
-        switchToClassPosts: () => openClassPostsPage(),
-        setTabCleanup: (fn) => {
-          tabCleanup = fn;
-        },
-      });
-    },
-  });
-}
-
-/**
- * Mở trang Bài tập của tôi (bài của các lớp học sinh đang tham gia) ở chế độ toàn màn hình.
- */
-export async function openClassPostsPage() {
-  const sb = window.KV_SB;
-  const me = getMe();
-  if (!me) return;
-
-  const myClasses = dedupeMyStudentClasses(me);
-
-  await openShellPage({
-    id: 'classes',
-    dockKey: 'classes',
-    title: 'Bài tập của tôi',
-    loadLabel: 'Đang tải bài tập...',
-    async render(pageCtx) {
-      const cardHost = h('div', { className: 'kv-shell-card kv-app-stack' });
-      pageCtx.host.append(cardHost);
-
-      let tabCleanup = null;
-      pageCtx.onCleanup(() => {
-        try {
-          tabCleanup?.();
-        } catch {
-          // Bỏ qua
-        }
-      });
-
-      await renderClassPostsTab({
-        sb,
-        me,
-        host: cardHost,
-        ws: pageCtx.ws,
-        modal: pageCtx.modal,
-        myClasses,
-        setTabCleanup: (fn) => {
-          tabCleanup = fn;
-        },
-      });
-    },
-  });
 }
 
 /**

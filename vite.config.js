@@ -1,7 +1,65 @@
 import { defineConfig, loadEnv } from 'vite';
-import { cpSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+function extractModeAssetsFromPortal(portalSource) {
+  const assets = [];
+  for (const name of ['MODE_CSS', 'MODE_JS']) {
+    const blockMatch = portalSource.match(new RegExp(`const\\s+${name}\\s*=\\s*\\{([^}]*)\\};`));
+    if (!blockMatch) {
+      throw new Error(`[copy-legacy-assets] Không tìm thấy khai báo ${name} trong js/portal.js`);
+    }
+    const strRe = /['"]((?:js|styles)\/[^'"]+)['"]/g;
+    let m;
+    while ((m = strRe.exec(blockMatch[1])) !== null) {
+      assets.push(m[1]);
+    }
+  }
+  return [...new Set(assets)];
+}
+
+// Chống Version Skew trên bản build HTTP: gắn ?v=BUILD_VER cho asset tĩnh js/ & styles/ và khai báo window.__KV_ASSET_VER__ cho portal.js.
+const assetVersioning = () => {
+  let buildVer = '';
+  return {
+    name: 'knowverse-asset-versioning',
+    apply: 'build',
+    buildStart() {
+      if (!buildVer) {
+        buildVer = Date.now().toString(36);
+      }
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        if (!ctx?.bundle) return html;
+        const ver = buildVer || Date.now().toString(36);
+        let out = html.replace(
+          /(<(?:link|script)\b[^>]*?\b(?:href|src)=["'])((?:styles|js)\/[^"'?#]+(?:\?[^"'#]*)?)(["'])/gi,
+          (match, prefix, url, suffix) => {
+            if (/[?&]v=/.test(url)) return match;
+            const sep = url.includes('?') ? '&' : '?';
+            return `${prefix}${url}${sep}v=${ver}${suffix}`;
+          }
+        );
+        out = out.replace(
+          /l\.rel\s*=\s*['"]preload['"];\s*l\.as\s*=\s*as;\s*l\.href\s*=\s*href;/,
+          `l.rel = 'preload'; l.as = as; l.href = (window.__KV_ASSET_VER__ && location.protocol !== 'file:' && /^(?:js|styles)\\//.test(href) && href.indexOf('?v=') === -1) ? (href + '?v=' + window.__KV_ASSET_VER__) : href;`
+        );
+        const verScript = `  <script>window.__KV_ASSET_VER__=${JSON.stringify(ver)};</script>`;
+        if (out.includes('<title>')) {
+          out = out.replace('<title>', `${verScript}\n  <title>`);
+        } else if (out.includes('</head>')) {
+          out = out.replace('</head>', `${verScript}\n</head>`);
+        } else {
+          out = `${verScript}\n${out}`;
+        }
+        return out;
+      },
+    },
+  };
+};
 
 // js/, styles/ và vendor/ chứa script & stylesheet thường nạp động bởi portal.js nên chép nguyên sang dist khi build.
 const copyLegacyAssets = () => ({
@@ -10,6 +68,17 @@ const copyLegacyAssets = () => ({
   closeBundle() {
     for (const dir of ['js', 'styles', 'vendor']) {
       cpSync(dir, `dist/${dir}`, { recursive: true });
+    }
+    const portalSource = readFileSync(resolve(process.cwd(), 'js/portal.js'), 'utf8');
+    const declaredAssets = extractModeAssetsFromPortal(portalSource);
+    if (!declaredAssets.length) {
+      throw new Error('[copy-legacy-assets] Danh sách MODE_CSS/MODE_JS trong js/portal.js rỗng.');
+    }
+    const missing = declaredAssets.filter((relPath) => !existsSync(resolve(process.cwd(), 'dist', relPath)));
+    if (missing.length > 0) {
+      throw new Error(
+        `[copy-legacy-assets] Thiếu ${missing.length} tệp tài nguyên trong dist/ được khai báo tại MODE_CSS/MODE_JS: ${missing.join(', ')}`
+      );
     }
   },
 });
@@ -80,6 +149,6 @@ const localApiMiddleware = (env) => ({
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   return {
-    plugins: [copyLegacyAssets(), localApiMiddleware(env)],
+    plugins: [assetVersioning(), copyLegacyAssets(), localApiMiddleware(env)],
   };
 });

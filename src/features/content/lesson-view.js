@@ -104,7 +104,7 @@ export function openLessonContributionsModal(ref) {
 
   const sectionLabel =
     sectionKey === 'tu-luyen'
-      ? 'Tự luyện & Bộ đề'
+      ? 'Luyện tập & Bộ đề'
       : sectionKey === 'tai-len'
         ? 'Tóm tắt & HTML tương tác'
         : 'Lý thuyết';
@@ -160,7 +160,7 @@ export function openLessonContributionsModal(ref) {
                 onSubmitted: () => loadList(),
               });
             } else {
-              showToast('Trình soạn bài hiện chưa sẵn sàng.');
+              showToast('Trình soạn bài tạm thời chưa khả dụng, thử lại sau.');
             }
           },
         },
@@ -398,7 +398,7 @@ export function handleSectionUploadClick({ subject, section, source }) {
         sectionKey: section,
       });
     } else {
-      showToast('Chức năng giao bài lớp hiện chưa sẵn sàng.');
+      showToast('Chức năng giao bài lớp tạm thời chưa khả dụng, thử lại sau.');
     }
     return;
   }
@@ -420,7 +420,7 @@ export function handleSectionUploadClick({ subject, section, source }) {
     return;
   }
 
-  showToast('Trình soạn bài hiện chưa sẵn sàng.');
+  showToast('Trình soạn bài tạm thời chưa khả dụng, thử lại sau.');
 }
 
 export function initContentFeature() {

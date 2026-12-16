@@ -174,6 +174,8 @@
     const arrowAx = arrowRx * baseW - (heroBorderL + arrowW * 0.5);
     const arrowAy = arrowRy * baseH - (heroBorderT + arrowH * 0.5);
     const isStackMode = Boolean(global.matchMedia?.(STACK_MQ)?.matches);
+    let lastBorderRadiusX = null;
+    let lastBorderRadiusY = null;
 
     function applyFrame(t) {
       const u = 1 - t;
@@ -183,9 +185,21 @@
       const curH = cardRect.height + (baseH - cardRect.height) * t;
       const sx = Math.max(0.05, curW / baseW);
       const sy = Math.max(0.05, curH / baseH);
+      const rx = baseRadius / sx;
+      const ry = baseRadius / sy;
 
       hero.style.transform = `translate3d(${curLeft.toFixed(2)}px, ${curTop.toFixed(2)}px, 0) scale(${sx.toFixed(5)}, ${sy.toFixed(5)})`;
-      hero.style.borderRadius = `${(baseRadius / sx).toFixed(2)}px / ${(baseRadius / sy).toFixed(2)}px`;
+      if (
+        t === 0 ||
+        t === 1 ||
+        lastBorderRadiusX === null ||
+        Math.abs(rx - lastBorderRadiusX) > 0.5 ||
+        Math.abs(ry - lastBorderRadiusY) > 0.5
+      ) {
+        hero.style.borderRadius = `${rx.toFixed(2)}px / ${ry.toFixed(2)}px`;
+        lastBorderRadiusX = rx;
+        lastBorderRadiusY = ry;
+      }
 
       if (heroEmblem) {
         const es = coreScale0 + (1 - coreScale0) * t;

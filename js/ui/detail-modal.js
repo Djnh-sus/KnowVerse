@@ -149,39 +149,47 @@
       return panel._morphRest;
     }
 
-    function setupMorphChrome(panel, modalRect) {
+    function setupMorphChrome(panel, compact, modalRect) {
+      const rest = panel?._morphRest;
       const baseW = Math.max(1, modalRect.width);
       const baseH = Math.max(1, modalRect.height);
       panel.style.transformOrigin = '0 0';
       panel.style.width = `${baseW.toFixed(2)}px`;
       panel.style.height = `${baseH.toFixed(2)}px`;
+      panel.style.opacity = '1';
+      if (rest) {
+        rest._lastPanelRx = null;
+        rest._lastPanelRy = null;
+        rest._lastBorderRadius = null;
+        if (rest.h2 && compact && !compact.titleMultiLine) rest.h2.style.opacity = '1';
+        if (rest.desc && compact && !compact.descMultiLine) rest.desc.style.opacity = '1';
+      }
     }
 
     /**
      * Nội suy liên tục giữa thẻ nhỏ (t = 0) và bảng chi tiết (t = 1) trên GPU:
-     * giữ khóa layout gốc baseW × baseH, không đổi left/top/width/height/padding/fontSize trong onUpdate.
+     * giữ khóa layout gốc baseW × baseH, tách bạch read phase trước write phase để tránh forced reflow.
      */
     function applyMorphFrame(panel, compact, modalRect, t, trackLiveAnchor = false) {
       const rest = panel?._morphRest;
       if (!rest || !compact) return;
 
+      // Read phase: đọc tọa độ thực (nếu đang bám neo) trước mọi thao tác ghi style
+      const liveRect =
+        trackLiveAnchor && activeAnchorEl && activeAnchorEl.isConnected
+          ? activeAnchorEl.getBoundingClientRect()
+          : null;
+
       const clampedT = Math.max(0, Math.min(1, t));
       const u = 1 - clampedT;
+      const isEndpoint = clampedT === 0 || clampedT === 1;
       const { h2, desc, pills, closeBtn, quickActions, extra } = rest;
 
-      let cLeft = compact.left;
-      let cTop = compact.top;
-      let cW = compact.width;
-      let cH = compact.height;
-      if (trackLiveAnchor && activeAnchorEl && activeAnchorEl.isConnected) {
-        const lr = activeAnchorEl.getBoundingClientRect();
-        if (lr.width >= 10 && lr.height >= 10) {
-          cLeft = lr.left;
-          cTop = lr.top;
-          cW = lr.width;
-          cH = lr.height;
-        }
-      }
+      const useLive = Boolean(liveRect && liveRect.width >= 10 && liveRect.height >= 10);
+      const cLeft = useLive ? liveRect.left : compact.left;
+      const cTop = useLive ? liveRect.top : compact.top;
+      const cW = useLive ? liveRect.width : compact.width;
+      const cH = useLive ? liveRect.height : compact.height;
 
       const baseW = Math.max(1, modalRect.width);
       const baseH = Math.max(1, modalRect.height);
@@ -193,15 +201,34 @@
       const sy = Math.max(0.05, curH / baseH);
 
       const targetRadius = compact.radius + (rest.baseRadius - compact.radius) * clampedT;
+      const panelRx = targetRadius / sx;
+      const panelRy = targetRadius / sy;
+
+      // Write phase
       panel.style.transform = `translate3d(${curLeft.toFixed(2)}px, ${curTop.toFixed(2)}px, 0) scale(${sx.toFixed(5)}, ${sy.toFixed(5)})`;
-      panel.style.borderRadius = `${(targetRadius / sx).toFixed(2)}px / ${(targetRadius / sy).toFixed(2)}px`;
-      panel.style.opacity = '1';
+      if (
+        isEndpoint ||
+        rest._lastPanelRx === null ||
+        Math.abs(panelRx - rest._lastPanelRx) > 0.5 ||
+        Math.abs(panelRy - rest._lastPanelRy) > 0.5
+      ) {
+        panel.style.borderRadius = `${panelRx.toFixed(2)}px / ${panelRy.toFixed(2)}px`;
+        rest._lastPanelRx = panelRx;
+        rest._lastPanelRy = panelRy;
+      }
 
       if (activeMorphBorderEl && !activeMorphBorderEl.hidden) {
         activeMorphBorderEl.style.transform = `translate3d(${curLeft.toFixed(2)}px, ${curTop.toFixed(2)}px, 0)`;
         activeMorphBorderEl.style.width = `${curW.toFixed(2)}px`;
         activeMorphBorderEl.style.height = `${curH.toFixed(2)}px`;
-        activeMorphBorderEl.style.borderRadius = `${targetRadius.toFixed(2)}px`;
+        if (
+          isEndpoint ||
+          rest._lastBorderRadius === null ||
+          Math.abs(targetRadius - rest._lastBorderRadius) > 0.5
+        ) {
+          activeMorphBorderEl.style.borderRadius = `${targetRadius.toFixed(2)}px`;
+          rest._lastBorderRadius = targetRadius;
+        }
       }
 
       if (h2) {
@@ -212,7 +239,7 @@
         const titleScale0 = compact.titlePx / Math.max(1, rest.targetTitlePx);
         const ts = titleScale0 + (1 - titleScale0) * clampedT;
         h2.style.transform = `translate3d(${titleTx.toFixed(2)}px, ${titleTy.toFixed(2)}px, 0) scale(${(ts / sx).toFixed(4)}, ${(ts / sy).toFixed(4)})`;
-        h2.style.opacity = compact.titleMultiLine ? Math.max(0.24, clampedT).toFixed(3) : '1';
+        if (compact.titleMultiLine) h2.style.opacity = Math.max(0.24, clampedT).toFixed(3);
       }
 
       if (desc) {
@@ -223,7 +250,7 @@
         const descScale0 = compact.descPx / Math.max(1, rest.targetDescPx);
         const ds = descScale0 + (1 - descScale0) * clampedT;
         desc.style.transform = `translate3d(${descTx.toFixed(2)}px, ${descTy.toFixed(2)}px, 0) scale(${(ds / sx).toFixed(4)}, ${(ds / sy).toFixed(4)})`;
-        desc.style.opacity = compact.descMultiLine ? Math.max(0.22, clampedT).toFixed(3) : '1';
+        if (compact.descMultiLine) desc.style.opacity = Math.max(0.22, clampedT).toFixed(3);
       }
 
       const modalChromeOp = Math.max(0, Math.min(1, (clampedT - 0.28) / 0.72));
@@ -249,6 +276,11 @@
       if (activePanelEl) {
         const rest = activePanelEl._morphRest;
         activePanelEl.classList.remove('is-morphing');
+        if (rest) {
+          rest._lastPanelRx = null;
+          rest._lastPanelRy = null;
+          rest._lastBorderRadius = null;
+        }
         if (global.gsap) {
           global.gsap.set(activePanelEl, {
             clearProps: 'left,top,width,height,padding,borderRadius,transform,transformOrigin,opacity',
@@ -490,7 +522,7 @@
         const emptyText = document.createElement('p');
         emptyText.className = 'detail-empty-text';
         emptyText.textContent = items.length === 0
-          ? (source === 'teacher' ? 'Giáo viên chưa đăng nội dung nào ở mục này.' : 'Chưa có nội dung nào.')
+          ? (source === 'teacher' ? 'Chưa có nội dung lớp học nào ở mục này.' : 'Chưa có nội dung nào.')
           : 'Không tìm thấy nội dung phù hợp.';
         empty.appendChild(emptyText);
 
@@ -762,7 +794,7 @@
       teacherBtn.setAttribute('aria-selected', 'false');
       const teacherLabel = document.createElement('span');
       teacherLabel.className = 'detail-source-label';
-      teacherLabel.textContent = 'Giáo viên';
+      teacherLabel.textContent = 'Lớp học';
       const teacherCount = document.createElement('span');
       teacherCount.className = 'detail-source-count';
       teacherCount.textContent = '0';
@@ -921,7 +953,7 @@
         }
 
         search.placeholder = currentSource === 'teacher'
-          ? `Tìm ${sec.title.toLowerCase()} của giáo viên...`
+          ? `Tìm ${sec.title.toLowerCase()} của lớp học...`
           : `Tìm trong ${sec.title.toLowerCase()}...`;
 
         if (currentSource === 'teacher') {
@@ -994,7 +1026,7 @@
           activeMorphBorderEl.hidden = false;
           activeMorphBorderEl.style.opacity = '1';
         }
-        setupMorphChrome(panel, targetRect);
+        setupMorphChrome(panel, compact, targetRect);
         applyMorphFrame(panel, compact, targetRect, 0, false);
         backdrop.style.opacity = '0';
 
@@ -1120,7 +1152,7 @@
       } else if (activeMorphBorderEl) {
         activeMorphBorderEl.hidden = true;
       }
-      setupMorphChrome(panel, startRect);
+      setupMorphChrome(panel, compact, startRect);
       applyMorphFrame(panel, compact, startRect, 1, false);
 
       const morphState = { t: 1 };

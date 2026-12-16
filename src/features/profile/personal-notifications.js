@@ -1,10 +1,25 @@
-// src/features/profile/personal-notifications.js — Quản lý thông báo realtime, tự đồng bộ phạm vi Trường/Lớp tức thì & tab "Thông báo".
+// src/features/profile/personal-notifications.js — Quản lý thông báo realtime, tự đồng bộ phạm vi Trường/Lớp tức thì, cache SWR 0ms & trang "Thông báo".
 import { isMissingSchemaError } from '../../app/capabilities.js';
-import { refreshSession } from '../../app/session.js';
+import { getMe, refreshSession, dedupeMyStudentClasses } from '../../app/session.js';
 import { reloadScopes, setScope } from '../../app/scope.js';
+import { createScopedCache, invalidateCache } from '../../app/data-cache.js';
 import { invalidateDataCache, loadForCurrentState } from '../../app/study-data-adapter.js';
-import { h, clearEl, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
+import { h, clearEl, formatDateTime, renderStateBox } from '../../ui/dom.js';
+import { openShellPage } from '../../ui/shell/full-page.js';
 import { showToast, showActionToast } from '../../ui/toast.js';
+
+const NOTIF_CACHE_TTL_MS = 60 * 1000;
+const NOTIF_MAX_ITEMS = 50;
+const RESYNC_HIDDEN_THRESHOLD_MS = 60 * 1000;
+const RESYNC_COOLDOWN_MS = 5 * 1000;
+
+const notifCache = createScopedCache('notifications', {
+  maxEntries: 1,
+  ttlMs: NOTIF_CACHE_TTL_MS,
+});
+
+// Bộ đệm tạm các tin realtime đến khi hộp thư còn lạnh (chưa từng fetch danh sách đầy đủ)
+const pendingRealtimeByUser = new Map();
 
 let unreadCount = 0;
 let realtimeChannel = null;
@@ -13,6 +28,28 @@ let membershipRefreshTimer = 0;
 let pendingMembershipHint = null;
 let lastAnnouncementKey = '';
 let lastAnnouncementAt = 0;
+let activeNotifListener = null;
+let hiddenAt = 0;
+let lastResyncAt = 0;
+let resyncListenersBound = false;
+
+function normalizeNotifRow(row) {
+  if (!row || typeof row !== 'object') return null;
+  return {
+    id: row.id,
+    kind: row.kind || null,
+    title: row.title || '',
+    body: row.body || '',
+    link_ref: row.link_ref && typeof row.link_ref === 'object' ? row.link_ref : null,
+    is_read: Boolean(row.is_read),
+    created_at: row.created_at || null,
+  };
+}
+
+function buildNotifSignature(rows) {
+  if (!Array.isArray(rows) || !rows.length) return '0';
+  return `${rows.length}:${rows.map((r) => `${r.id}:${r.is_read ? 1 : 0}`).join(',')}`;
+}
 
 export function getUnreadCount() {
   return unreadCount;
@@ -21,6 +58,11 @@ export function getUnreadCount() {
 export function updateNotifBadge(count) {
   unreadCount = Math.max(0, Number(count) || 0);
   window.KV_SHELL?.setNotifBadge?.(unreadCount);
+}
+
+export function hasCachedNotifications(me = getMe()) {
+  if (!me?.id) return false;
+  return Boolean(notifCache.get(me.id, { touch: false }));
 }
 
 function readShownNotifIds(uid) {
@@ -46,7 +88,7 @@ function saveShownNotifIds(uid, setObj) {
 
 function announceReviewToasts(uid, rows) {
   const shown = readShownNotifIds(uid);
-  const freshReviews = rows.filter((n) => n && n.kind === 'review_result' && n.id && !shown.has(n.id));
+  const freshReviews = rows.filter((n) => n && !n.is_read && n.kind === 'review_result' && n.id && !shown.has(n.id));
   if (!freshReviews.length) return;
 
   freshReviews.forEach((n) => shown.add(n.id));
@@ -74,34 +116,147 @@ function announceReviewToasts(uid, rows) {
   }
 }
 
+async function fetchNotificationsFromDb(sb, uid, limit = NOTIF_MAX_ITEMS) {
+  const { data, error } = await sb
+    .from('notifications')
+    .select('id, kind, title, body, link_ref, is_read, created_at')
+    .eq('user_id', uid)
+    .order('created_at', { ascending: false })
+    .range(0, Math.max(0, limit - 1));
+
+  if (error) return { rows: null, error };
+  const rows = (Array.isArray(data) ? data : []).map(normalizeNotifRow).filter(Boolean).slice(0, NOTIF_MAX_ITEMS);
+  return { rows, error: null };
+}
+
+function mergePendingRealtimeRows(uid, dbRows) {
+  const pending = pendingRealtimeByUser.get(uid);
+  if (!Array.isArray(pending) || !pending.length) return dbRows;
+  pendingRealtimeByUser.delete(uid);
+
+  const seen = new Set(dbRows.map((r) => r?.id).filter(Boolean));
+  const extras = pending.filter((r) => r?.id && !seen.has(r.id));
+  if (!extras.length) return dbRows;
+
+  return [...extras, ...dbRows]
+    .sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+    .slice(0, NOTIF_MAX_ITEMS);
+}
+
+function fetchNotificationsDeduped(sb, uid) {
+  return notifCache.fetchDeduped(
+    uid,
+    async () => {
+      const res = await fetchNotificationsFromDb(sb, uid, NOTIF_MAX_ITEMS);
+      if (res.error) throw res.error;
+      return mergePendingRealtimeRows(uid, res.rows || []);
+    },
+    { shouldCache: (val) => Array.isArray(val) }
+  );
+}
+
+async function resolveAccurateUnreadCount(sb, uid, rows, requestedLimit = NOTIF_MAX_ITEMS) {
+  const localUnread = rows.filter((r) => !r.is_read).length;
+  if (rows.length < requestedLimit || localUnread < requestedLimit) {
+    return localUnread;
+  }
+  try {
+    const { count, error } = await sb
+      .from('notifications')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', uid)
+      .eq('is_read', false);
+    if (!error && typeof count === 'number') {
+      return Math.max(localUnread, count);
+    }
+  } catch {
+    // Bỏ qua lỗi phụ
+  }
+  return localUnread;
+}
+
 export async function refreshUnreadNotifications(me, { announceReview = false } = {}) {
   const sb = window.KV_SB;
   if (!sb || !me?.id) {
     updateNotifBadge(0);
-    return;
+    return [];
   }
-  const { data, error } = await sb
-    .from('notifications')
-    .select('id, kind, title, body, link_ref, created_at')
-    .eq('user_id', me.id)
-    .eq('is_read', false)
-    .order('created_at', { ascending: false })
-    .range(0, 99);
 
-  if (!error && Array.isArray(data)) {
-    updateNotifBadge(data.length);
-    if (announceReview && data.length > 0) {
-      announceReviewToasts(me.id, data);
-    }
-  } else {
-    updateNotifBadge(0);
+  let rows = null;
+  try {
+    rows = await fetchNotificationsDeduped(sb, me.id);
+  } catch {
+    rows = null;
   }
+
+  if (Array.isArray(rows)) {
+    const totalUnread = await resolveAccurateUnreadCount(sb, me.id, rows, NOTIF_MAX_ITEMS);
+    updateNotifBadge(totalUnread);
+    if (typeof activeNotifListener === 'function') {
+      activeNotifListener(rows);
+    }
+    if (announceReview && rows.length > 0) {
+      announceReviewToasts(me.id, rows);
+    }
+    return rows;
+  }
+
+  updateNotifBadge(0);
+  return [];
+}
+
+export function preloadNotificationsIfNeeded(me = getMe()) {
+  if (!me?.id) return Promise.resolve();
+  const cached = notifCache.get(me.id, { touch: false });
+  if (cached && !cached.isStale) return Promise.resolve(cached.value);
+  return refreshUnreadNotifications(me, { announceReview: false });
+}
+
+function triggerNotificationResync() {
+  const me = getMe();
+  if (!me?.id || !window.KV_SB || me.id !== realtimeUserId) return;
+  const now = Date.now();
+  if (now - lastResyncAt < RESYNC_COOLDOWN_MS) return;
+  lastResyncAt = now;
+  refreshUnreadNotifications(me, { announceReview: false }).catch(() => {});
+}
+
+function onBrowserOnline() {
+  triggerNotificationResync();
+}
+
+function onDocumentVisibilityChange() {
+  if (document.visibilityState === 'hidden') {
+    hiddenAt = Date.now();
+  } else if (document.visibilityState === 'visible') {
+    if (hiddenAt > 0 && Date.now() - hiddenAt >= RESYNC_HIDDEN_THRESHOLD_MS) {
+      triggerNotificationResync();
+    }
+    hiddenAt = 0;
+  }
+}
+
+function bindResyncListeners() {
+  if (resyncListenersBound || typeof window === 'undefined') return;
+  resyncListenersBound = true;
+  window.addEventListener('online', onBrowserOnline);
+  document.addEventListener('visibilitychange', onDocumentVisibilityChange);
+}
+
+function unbindResyncListeners() {
+  if (!resyncListenersBound || typeof window === 'undefined') return;
+  resyncListenersBound = false;
+  hiddenAt = 0;
+  window.removeEventListener('online', onBrowserOnline);
+  document.removeEventListener('visibilitychange', onDocumentVisibilityChange);
 }
 
 export function teardownRealtimeNotifications() {
   clearTimeout(membershipRefreshTimer);
   membershipRefreshTimer = 0;
   pendingMembershipHint = null;
+  pendingRealtimeByUser.clear();
+  unbindResyncListeners();
   if (realtimeChannel && window.KV_SB) {
     try {
       window.KV_SB.removeChannel(realtimeChannel);
@@ -128,6 +283,7 @@ async function applyLiveMembershipRefresh(hint) {
     await refreshSession();
     await reloadScopes();
     invalidateDataCache();
+    invalidateCache('', { namespace: 'class-posts' });
     loadForCurrentState({ force: true });
     window.KnowVersePortal?.refreshAccountOverlay?.();
   } catch (err) {
@@ -172,6 +328,42 @@ function scheduleLiveMembershipRefresh(hint = null) {
   }, 240);
 }
 
+function upsertRealtimeNotificationIntoCache(uid, rawRow) {
+  const row = normalizeNotifRow(rawRow);
+  if (!uid || !row?.id) return null;
+  const existing = notifCache.get(uid, { touch: false });
+  if (!existing || !Array.isArray(existing.value)) {
+    // Hộp thư còn lạnh (chưa từng fetch danh sách đầy đủ): không tạo cache tươi 60s chỉ có 1 phần tử [row]
+    const prevPending = Array.isArray(pendingRealtimeByUser.get(uid)) ? pendingRealtimeByUser.get(uid) : [];
+    const nextPending = [row, ...prevPending.filter((item) => item && item.id !== row.id)].slice(0, NOTIF_MAX_ITEMS);
+    pendingRealtimeByUser.set(uid, nextPending);
+    return null;
+  }
+  const filtered = existing.value.filter((item) => item && item.id !== row.id);
+  const nextRows = [row, ...filtered].slice(0, NOTIF_MAX_ITEMS);
+  notifCache.set(uid, nextRows);
+  return nextRows;
+}
+
+function setCachedNotificationsReadState(uid, idsSet, isRead) {
+  if (!uid) return null;
+  const existing = notifCache.get(uid, { touch: false });
+  if (!existing || !Array.isArray(existing.value)) return null;
+  const nextRows = existing.value.map((item) => {
+    if (!item) return item;
+    if (!idsSet || idsSet.has(item.id)) {
+      return item.is_read === isRead ? item : { ...item, is_read: isRead };
+    }
+    return item;
+  });
+  notifCache.set(uid, nextRows);
+  return nextRows;
+}
+
+function markCachedNotificationsRead(uid, idsSet) {
+  return setCachedNotificationsReadState(uid, idsSet, true);
+}
+
 export function setupRealtimeNotifications(me) {
   const sb = window.KV_SB;
   if (!sb || !me?.id) {
@@ -181,8 +373,9 @@ export function setupRealtimeNotifications(me) {
   if (realtimeChannel && realtimeUserId === me.id) return;
   teardownRealtimeNotifications();
   realtimeUserId = me.id;
+  bindResyncListeners();
 
-  realtimeChannel = sb
+  const ch = sb
     .channel(`kv-notifs-${me.id}`)
     .on(
       'postgres_changes',
@@ -195,8 +388,12 @@ export function setupRealtimeNotifications(me) {
       (payload) => {
         const row = payload?.new;
         if (!row) return;
+        const nextRows = upsertRealtimeNotificationIntoCache(me.id, row);
         if (!row.is_read) {
           updateNotifBadge(unreadCount + 1);
+        }
+        if (nextRows && typeof activeNotifListener === 'function') {
+          activeNotifListener(nextRows);
         }
 
         const ref = row.link_ref && typeof row.link_ref === 'object' ? row.link_ref : null;
@@ -211,6 +408,7 @@ export function setupRealtimeNotifications(me) {
 
         if (row.kind === 'class_post') {
           invalidateDataCache();
+          invalidateCache('', { namespace: 'class-posts' });
         }
 
         if (!row.is_read) {
@@ -294,7 +492,13 @@ export function setupRealtimeNotifications(me) {
         }
       }
     )
-    .subscribe();
+    .subscribe((status) => {
+      if (realtimeChannel !== ch || realtimeUserId !== me.id) return;
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        triggerNotificationResync();
+      }
+    });
+  realtimeChannel = ch;
 }
 
 function handleNotificationNavigation(ref, { modal, hasClasses, switchToClassPosts, redraw }) {
@@ -341,9 +545,22 @@ function buildNotificationCard(item, ctx) {
   const openNotif = () => {
     if (!item.is_read) {
       item.is_read = true;
+      markCachedNotificationsRead(ctx.me?.id, new Set([item.id]));
       updateNotifBadge(unreadCount - 1);
-      ctx.syncTabs();
-      Promise.resolve(ctx.sb.rpc('mark_notifications_read', { p_ids: [item.id] })).catch(() => {});
+      ctx.syncTabs?.();
+      ctx.syncMarkBar?.();
+      Promise.resolve(ctx.sb.rpc('mark_notifications_read', { p_ids: [item.id] }))
+        .then((res) => {
+          if (res?.error) throw res.error;
+        })
+        .catch(() => {
+          item.is_read = false;
+          setCachedNotificationsReadState(ctx.me?.id, new Set([item.id]), false);
+          updateNotifBadge(unreadCount + 1);
+          ctx.syncTabs?.();
+          ctx.onReadStateChanged?.();
+          showToast('Không thể cập nhật trạng thái đã đọc. Vui lòng thử lại.');
+        });
     }
     handleNotificationNavigation(ref, ctx);
   };
@@ -398,13 +615,114 @@ function renderNotificationList(listHost, allRows, query, ctx) {
   rows.forEach((n) => listHost.appendChild(buildNotificationCard(n, ctx)));
 }
 
-export async function renderNotificationsTab(ctx) {
-  const { sb, me, host, ws, syncTabs } = ctx;
+/**
+ * Dựng giao diện tab Thông báo:
+ * - Nếu đã có cache (kể cả stale): vẽ đồng bộ tức thì 0ms (không trả Promise, không hiện loader); nếu stale thì âm thầm revalidate nền.
+ * - Nếu chưa có cache (cold): trả Promise tải dữ liệu và để full-page.js giữ 1 lớp loader 12 chấm duy nhất.
+ */
+export function renderNotificationsTab(ctx) {
+  const { sb, me, host, ws, syncTabs, setTabCleanup } = ctx;
   let notifFilter = '';
   let allRows = [];
+  let lastSig = '';
+  let disposed = false;
+
+  const markBarSlot = h('div', { style: { display: 'flex', justifyContent: 'flex-end' }, hidden: true });
   const listHost = h('div', { className: 'kv-app-stack' });
+
+  const syncMarkBar = () => {
+    clearEl(markBarSlot);
+    const unreadIds = allRows.filter((r) => !r.is_read).map((r) => r.id);
+    if (!unreadIds.length) {
+      markBarSlot.hidden = true;
+      return;
+    }
+    markBarSlot.hidden = false;
+    markBarSlot.appendChild(
+      h(
+        'button',
+        {
+          type: 'button',
+          className: 'kv-app-btn is-ghost is-sm',
+          onClick: async () => {
+            const idsToMark = allRows.filter((r) => !r.is_read).map((r) => r.id);
+            if (!idsToMark.length) return;
+            const prevSnapshot = allRows.map((r) => ({ ...r }));
+            const prevUnread = unreadCount;
+            allRows = allRows.map((r) => (r.is_read ? r : { ...r, is_read: true }));
+            lastSig = buildNotifSignature(allRows);
+            markCachedNotificationsRead(me.id, null);
+            updateNotifBadge(0);
+            syncTabs?.();
+            syncMarkBar();
+            redraw();
+
+            let mErr = null;
+            try {
+              const { error } = await sb.rpc('mark_notifications_read', { p_ids: idsToMark });
+              mErr = error || null;
+            } catch (err) {
+              mErr = err;
+            }
+            if (mErr) {
+              allRows = prevSnapshot;
+              lastSig = buildNotifSignature(allRows);
+              notifCache.set(me.id, prevSnapshot);
+              updateNotifBadge(Math.max(prevUnread, allRows.filter((r) => !r.is_read).length));
+              syncTabs?.();
+              if (!disposed && host.isConnected) {
+                syncMarkBar();
+                redraw();
+              }
+              showToast('Không thể đánh dấu đã đọc. Vui lòng kiểm tra mạng và thử lại.');
+              return;
+            }
+            showToast('Đã đánh dấu tất cả là đã đọc.');
+          },
+        },
+        'Đánh dấu đã đọc tất cả'
+      )
+    );
+  };
+
+  const onReadStateChanged = () => {
+    lastSig = buildNotifSignature(allRows);
+    if (!disposed && host.isConnected) {
+      syncMarkBar();
+      redraw();
+    }
+  };
+
   const redraw = () =>
-    renderNotificationList(listHost, allRows, notifFilter, { ...ctx, redraw });
+    renderNotificationList(listHost, allRows, notifFilter, {
+      ...ctx,
+      redraw,
+      syncMarkBar,
+      onReadStateChanged,
+    });
+
+  const mountRows = (rows) => {
+    allRows = (Array.isArray(rows) ? rows : []).map((r) => ({ ...r }));
+    lastSig = buildNotifSignature(allRows);
+    clearEl(host);
+    host.append(markBarSlot, listHost);
+    syncMarkBar();
+    redraw();
+  };
+
+  const listener = (nextRows) => {
+    if (disposed || !host.isConnected) return;
+    const nextSig = buildNotifSignature(nextRows);
+    if (nextSig === lastSig) return;
+    mountRows(nextRows);
+  };
+  activeNotifListener = listener;
+  setTabCleanup?.(() => {
+    disposed = true;
+    if (activeNotifListener === listener) {
+      activeNotifListener = null;
+    }
+  });
 
   ws.setTopBar({
     title: 'Thông báo',
@@ -416,67 +734,108 @@ export async function renderNotificationsTab(ctx) {
     },
   });
 
-  clearEl(host);
-  if (!sb) {
+  if (!sb || !me?.id) {
+    clearEl(host);
     host.appendChild(renderStateBox('empty', 'Chưa có thông báo nào.'));
     return;
   }
-  host.appendChild(renderStateBox('loading', 'Đang tải thông báo...'));
 
-  const { data, error } = await sb
-    .from('notifications')
-    .select('id, kind, title, body, link_ref, is_read, created_at')
-    .eq('user_id', me.id)
-    .order('created_at', { ascending: false })
-    .range(0, 49);
+  const cachedEntry = notifCache.get(me.id);
+  if (cachedEntry && Array.isArray(cachedEntry.value)) {
+    mountRows(cachedEntry.value);
+    if (cachedEntry.isStale) {
+      fetchNotificationsDeduped(sb, me.id)
+        .then(async (freshRows) => {
+          if (!Array.isArray(freshRows)) return;
+          const totalUnread = await resolveAccurateUnreadCount(sb, me.id, freshRows, NOTIF_MAX_ITEMS);
+          updateNotifBadge(totalUnread);
+          syncTabs?.();
+          if (disposed || !host.isConnected) return;
+          const nextSig = buildNotifSignature(freshRows);
+          if (nextSig !== lastSig) {
+            mountRows(freshRows);
+          }
+        })
+        .catch(() => {});
+    }
+    return;
+  }
 
-  if (error) {
-    await swapLoadingToContent(host, () => {
+  // Cold load: đi chung fetchDeduped với refreshUnreadNotifications để không bắn 2 request song song;
+  // không vẽ thêm renderStateBox('loading') vì full-page.js đang giữ loader 12 chấm duy nhất.
+  return (async () => {
+    let rows = null;
+    try {
+      rows = await fetchNotificationsDeduped(sb, me.id);
+    } catch (err) {
+      if (disposed) return;
+      clearEl(host);
       host.appendChild(
         renderStateBox(
-          isMissingSchemaError(error) ? 'empty' : 'error',
-          isMissingSchemaError(error)
+          isMissingSchemaError(err) ? 'empty' : 'error',
+          isMissingSchemaError(err)
             ? 'Hộp thư thông báo hiện chưa mở trên máy chủ.'
             : 'Không tải được thông báo.'
         )
       );
-    });
-    return;
-  }
+      return;
+    }
 
-  allRows = data || [];
-  const unreadIds = allRows.filter((r) => !r.is_read).map((r) => r.id);
-  updateNotifBadge(unreadIds.length);
-  syncTabs();
+    if (disposed) return;
+    const safeRows = Array.isArray(rows) ? rows : [];
+    const totalUnread = await resolveAccurateUnreadCount(sb, me.id, safeRows, NOTIF_MAX_ITEMS);
+    if (disposed) return;
+    updateNotifBadge(totalUnread);
+    syncTabs?.();
+    mountRows(safeRows);
+  })();
+}
 
-  const markBar = unreadIds.length
-    ? h(
-        'div',
-        { style: { display: 'flex', justifyContent: 'flex-end' } },
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'kv-app-btn is-ghost is-sm',
-            onClick: async () => {
-              const { error: mErr } = await sb.rpc('mark_notifications_read', { p_ids: unreadIds });
-              if (mErr) {
-                showToast('Tính năng đánh dấu đã đọc hiện chưa sẵn sàng trên máy chủ.');
-                return;
-              }
-              updateNotifBadge(0);
-              showToast('Đã đánh dấu tất cả là đã đọc.');
-              renderNotificationsTab(ctx);
-            },
-          },
-          'Đánh dấu đã đọc tất cả'
-        )
-      )
-    : null;
+/**
+ * Mở trang Thông báo toàn màn hình trực tiếp (nhẹ, không kéo personal-hub/profile-page/editor-modal).
+ * @param {{ isNavCurrent?: () => boolean }} [opts]
+ */
+export function openNotificationsPage({ isNavCurrent = null } = {}) {
+  if (isNavCurrent && !isNavCurrent()) return;
+  const sb = window.KV_SB;
+  const me = getMe();
+  if (!me) return;
 
-  await swapLoadingToContent(host, () => {
-    if (markBar) host.appendChild(markBar);
-    host.appendChild(listHost);
-    redraw();
+  const hasClasses = dedupeMyStudentClasses(me).length > 0;
+  const skipLoader = hasCachedNotifications(me);
+
+  return openShellPage({
+    id: 'notifications',
+    dockKey: 'notifications',
+    title: 'Thông báo',
+    loadLabel: 'Đang tải thông báo...',
+    skipLoader,
+    render(pageCtx) {
+      const cardHost = h('div', { className: 'kv-shell-card kv-app-stack' });
+      pageCtx.host.append(cardHost);
+
+      let tabCleanup = null;
+      pageCtx.onCleanup(() => {
+        try {
+          tabCleanup?.();
+        } catch {
+          // Bỏ qua
+        }
+      });
+
+      return renderNotificationsTab({
+        sb,
+        me,
+        host: cardHost,
+        ws: pageCtx.ws,
+        modal: pageCtx.modal,
+        hasClasses,
+        syncTabs: () => updateNotifBadge(getUnreadCount()),
+        switchToClassPosts: () => window.KV_PERSONAL?.openClasses?.(),
+        setTabCleanup: (fn) => {
+          tabCleanup = fn;
+        },
+      });
+    },
   });
 }

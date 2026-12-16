@@ -19,7 +19,7 @@ import { showToast } from '../../ui/toast.js';
 
 const SECTION_VI = {
   'ly-thuyet': 'Lý thuyết',
-  'tu-luyen': 'Tự luyện',
+  'tu-luyen': 'Luyện tập',
   'tai-len': 'Tóm tắt',
 };
 
@@ -46,7 +46,7 @@ async function fetchSubjectPosts(sb, classId, subjectId) {
 }
 
 function buildSubjectPostCard(post, { me, activeClass, grouped, subjectName, onReload }) {
-  const secLabel = SECTION_VI[post.section] || (post.kind === 'notice' ? 'Lý thuyết' : 'Tự luyện');
+  const secLabel = SECTION_VI[post.section] || (post.kind === 'notice' ? 'Lý thuyết' : 'Luyện tập');
   const canModify =
     activeClass.isHomeroom ||
     post.author_id === me?.id ||

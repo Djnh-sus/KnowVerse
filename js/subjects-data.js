@@ -2,7 +2,7 @@
  * js/subjects-data.js
  * Nguồn chân lý duy nhất (Single Source of Truth) cho Khối lớp, Môn học,
  * Hệ màu 2 tông (1 nhạt `light` + 1 đậm `dark`) dùng chung cho cả 3D & Giao diện Nhẹ 2D,
- * Công thức vệ tinh bay quanh, dữ liệu 3 phân hệ (Lý thuyết, Tự luyện, Tóm tắt & Công thức),
+ * Công thức vệ tinh bay quanh, dữ liệu 3 phân hệ (Lý thuyết, Luyện tập, Tóm tắt & Công thức),
  * và bộ Hook/API quản lý Thêm / Sửa / Xóa / Nạp danh sách môn học động (sẵn sàng nối Supabase).
  */
 (function (global) {
@@ -322,7 +322,7 @@
   const DEFAULT_SATELLITES = [
     { text: '★ Lý thuyết', kind: 'symbol' },
     { text: '✦ Công thức', kind: 'formula' },
-    { text: '⚡ Tự luyện', kind: 'symbol' },
+    { text: '⚡ Luyện tập', kind: 'symbol' },
     { text: '✦', kind: 'icon' },
     { text: 'Chuyên đề', kind: 'symbol' },
     { text: 'Ôn tập', kind: 'symbol' },
@@ -1125,7 +1125,7 @@
       key: 'ly-thuyet',
       title: 'Lý thuyết',
       desc: 'Bài học theo chương trình, mọi người cùng đóng góp.',
-      teacherDesc: 'Bài giảng, lý thuyết do giáo viên bộ môn giao cho lớp.',
+      teacherDesc: 'Bài giảng của lớp.',
       uploadLabel: '+ Đóng góp bài học',
       teacherUploadLabel: '+ Giao bài học',
       angleDeg: -145,
@@ -1137,13 +1137,13 @@
     },
     {
       key: 'tu-luyen',
-      title: 'Tự luyện',
+      title: 'Luyện tập',
       desc: 'Làm theo bộ đề hoặc câu hỏi ngẫu nhiên.',
-      teacherDesc: 'Bài tập, đề luyện do giáo viên bộ môn giao cho lớp.',
-      uploadLabel: '+ Thêm bộ đề Quiz',
+      teacherDesc: 'Bài tập và đề luyện của lớp.',
+      uploadLabel: '+ Thêm bộ đề',
       teacherUploadLabel: '+ Giao bài tập',
       angleDeg: -35,
-      iconLabel: 'Tự luyện',
+      iconLabel: 'Luyện tập',
       iconSvg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="9"/>
         <circle cx="12" cy="12" r="5"/>
@@ -1154,9 +1154,9 @@
       key: 'tai-len',
       title: 'Tóm tắt và công thức',
       desc: 'Tóm tắt, công thức do mọi người tải lên.',
-      teacherDesc: 'Tóm tắt, công thức do giáo viên bộ môn gửi cho lớp.',
+      teacherDesc: 'Tóm tắt và công thức của lớp.',
       uploadLabel: '+ Thêm tóm tắt',
-      teacherUploadLabel: '+ Đăng tài liệu GV',
+      teacherUploadLabel: '+ Thêm tài liệu lớp',
       angleDeg: 90,
       iconLabel: 'Công thức',
       iconSvg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1167,7 +1167,7 @@
 
   const CONTENT_SOURCES = [
     { key: 'community', label: 'Chung' },
-    { key: 'teacher', label: 'Giáo viên' },
+    { key: 'teacher', label: 'Lớp học' },
   ];
 
   // ---------- Tiện ích đọc màu & Hook sự kiện Thêm / Sửa / Xóa môn ----------
@@ -1654,7 +1654,7 @@
         index: i + 1,
         title: typeof name === 'string' ? `Bài ${i + 1}: ${name}` : (name?.title || `Bài ${i + 1}`),
         meta: (typeof name === 'object' && name?.meta) || (isTeacher ? `Môn ${subjectName} · Giáo viên giao` : `Môn ${subjectName} · Lý thuyết`),
-        tag: (typeof name === 'object' && name?.tag) || (isTeacher ? 'Giáo viên' : 'Bài học'),
+        tag: (typeof name === 'object' && name?.tag) || (isTeacher ? 'Lớp học' : 'Bài học'),
         action: (typeof name === 'object' && name?.action) || 'Đọc bài ↗',
       }));
     }
@@ -1662,8 +1662,8 @@
       return list.map((q, i) => ({
         index: i + 1,
         title: typeof q === 'string' ? q : (q?.title || `Bài tập ${i + 1}`),
-        meta: (typeof q === 'object' && q?.meta) || (isTeacher ? `Môn ${subjectName} · Bài tập lớp` : `Môn ${subjectName} · Tự luyện`),
-        tag: (typeof q === 'object' && q?.tag) || (isTeacher ? 'Bài tập GV' : 'Bộ đề'),
+        meta: (typeof q === 'object' && q?.meta) || (isTeacher ? `Môn ${subjectName} · Bài tập lớp` : `Môn ${subjectName} · Luyện tập`),
+        tag: (typeof q === 'object' && q?.tag) || (isTeacher ? 'Bài tập lớp' : 'Bộ đề'),
         action: (typeof q === 'object' && q?.action) || 'Làm bài →',
       }));
     }
@@ -1671,7 +1671,7 @@
       index: i + 1,
       title: typeof s === 'string' ? s : (s?.title || `Tài liệu ${i + 1}`),
       meta: (typeof s === 'object' && s?.meta) || (isTeacher ? `Môn ${subjectName} · Giáo viên gửi` : `Môn ${subjectName} · Tóm tắt`),
-      tag: (typeof s === 'object' && s?.tag) || (isTeacher ? 'Giáo viên' : 'Tóm tắt'),
+      tag: (typeof s === 'object' && s?.tag) || (isTeacher ? 'Lớp học' : 'Tóm tắt'),
       action: (typeof s === 'object' && s?.action) || 'Mở xem ↗',
     }));
   }

@@ -1,9 +1,16 @@
-// src/features/profile/personal-favorites.js — Tab "Mục yêu thích" trong hộp thoại Cá nhân.
+// src/features/profile/personal-favorites.js — Tab "Mục yêu thích" trong hộp thoại Cá nhân (cache SWR 2 phút).
 import { getMe } from '../../app/session.js';
+import { createScopedCache } from '../../app/data-cache.js';
 import { isMissingSchemaError, setCapability } from '../../app/capabilities.js';
 import { toggleFavoriteContribution } from '../content/history-store.js';
-import { h, clearEl, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
+import { h, clearEl, formatDateTime, renderStateBox } from '../../ui/dom.js';
 import { showToast } from '../../ui/toast.js';
+
+const FAVORITES_TTL_MS = 2 * 60 * 1000;
+const favoritesCache = createScopedCache('personal-favorites', {
+  maxEntries: 2,
+  ttlMs: FAVORITES_TTL_MS,
+});
 
 const KIND_LABELS = {
   knowledge: 'Lý thuyết',
@@ -11,6 +18,21 @@ const KIND_LABELS = {
   summary: 'Tóm tắt',
   artifact: 'HTML tương tác',
 };
+
+function buildFavoritesSignature(items) {
+  if (!Array.isArray(items) || !items.length) return '0';
+  return `${items.length}:${items.map((it) => `${it.contributionId}:${it.savedAt || ''}`).join(',')}`;
+}
+
+export function hasCachedFavorites(me = getMe()) {
+  if (!me?.id) return false;
+  return Boolean(favoritesCache.get(me.id, { touch: false }));
+}
+
+export function invalidateFavoritesCache(uid = getMe()?.id) {
+  if (uid) favoritesCache.delete(uid);
+  else favoritesCache.clear();
+}
 
 function readLocalFavorites(uid) {
   try {
@@ -92,7 +114,7 @@ export function openSavedContribution(item) {
   );
 }
 
-function buildFavoriteCard(item, modal, onReload) {
+function buildFavoriteCard(item, modal, onRemove) {
   return h(
     'div',
     { className: 'kv-app-card' },
@@ -135,8 +157,9 @@ function buildFavoriteCard(item, modal, onReload) {
             className: 'kv-app-btn is-ghost is-sm',
             onClick: async () => {
               await toggleFavoriteContribution(item);
+              invalidateFavoritesCache();
               showToast('Đã bỏ khỏi Mục yêu thích.');
-              onReload();
+              onRemove(item.contributionId);
             },
           },
           'Bỏ lưu'
@@ -146,7 +169,7 @@ function buildFavoriteCard(item, modal, onReload) {
   );
 }
 
-function renderFavoriteList(listHost, allItems, query, modal, onReload) {
+function renderFavoriteList(listHost, allItems, query, modal, onRemove) {
   clearEl(listHost);
   const q = query.trim().toLowerCase();
   const list = q
@@ -168,15 +191,31 @@ function renderFavoriteList(listHost, allItems, query, modal, onReload) {
   }
 
   list.forEach((item) => {
-    listHost.appendChild(buildFavoriteCard(item, modal, onReload));
+    listHost.appendChild(buildFavoriteCard(item, modal, onRemove));
   });
 }
 
-export async function renderFavoritesTab({ host, ws, modal }) {
+export function renderFavoritesTab({ host, ws, modal }) {
+  const me = getMe();
+  const uid = me?.id || null;
   let favFilter = '';
   let allItems = [];
+  let lastSig = '';
   const listHost = h('div', { className: 'kv-app-stack' });
-  const reload = () => renderFavoritesTab({ host, ws, modal });
+
+  const onRemove = (contributionId) => {
+    allItems = allItems.filter((it) => it.contributionId !== contributionId);
+    lastSig = buildFavoritesSignature(allItems);
+    renderFavoriteList(listHost, allItems, favFilter, modal, onRemove);
+  };
+
+  const mountItems = (items) => {
+    allItems = Array.isArray(items) ? [...items] : [];
+    lastSig = buildFavoritesSignature(allItems);
+    clearEl(host);
+    host.appendChild(listHost);
+    renderFavoriteList(listHost, allItems, favFilter, modal, onRemove);
+  };
 
   ws.setTopBar({
     title: 'Mục yêu thích',
@@ -184,15 +223,37 @@ export async function renderFavoritesTab({ host, ws, modal }) {
     debounceMs: 120,
     onSearch: (q) => {
       favFilter = q || '';
-      renderFavoriteList(listHost, allItems, favFilter, modal, reload);
+      renderFavoriteList(listHost, allItems, favFilter, modal, onRemove);
     },
   });
 
-  clearEl(host);
-  host.appendChild(renderStateBox('loading', 'Đang tải danh sách yêu thích...'));
-  allItems = await fetchFavorites();
-  await swapLoadingToContent(host, () => {
-    host.appendChild(listHost);
-    renderFavoriteList(listHost, allItems, favFilter, modal, reload);
-  });
+  if (!uid) {
+    mountItems([]);
+    return;
+  }
+
+  const cached = favoritesCache.get(uid);
+  if (cached && Array.isArray(cached.value)) {
+    mountItems(cached.value);
+    if (cached.isStale) {
+      favoritesCache
+        .fetchDeduped(uid, fetchFavorites, { shouldCache: (val) => Array.isArray(val) })
+        .then((fresh) => {
+          if (!listHost.isConnected || !Array.isArray(fresh)) return;
+          if (buildFavoritesSignature(fresh) !== lastSig) {
+            mountItems(fresh);
+          }
+        })
+        .catch(() => {});
+    }
+    return;
+  }
+
+  return (async () => {
+    const items = await favoritesCache.fetchDeduped(uid, fetchFavorites, {
+      shouldCache: (val) => Array.isArray(val),
+    });
+    if (!host.isConnected) return;
+    mountItems(items);
+  })();
 }

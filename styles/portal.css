@@ -9,13 +9,11 @@
 body.locked #scene,
 body.locked #ui,
 body.locked #subjectFinder,
-body.locked #hint,
 body.locked #back,
 body.locked #liteShell,
 body.choosing-mode #scene,
 body.choosing-mode #ui,
 body.choosing-mode #subjectFinder,
-body.choosing-mode #hint,
 body.choosing-mode #back,
 body.choosing-mode #liteShell {
   display: none !important;
@@ -140,16 +138,13 @@ body.lite {
   transform-origin: calc(100% - 21px) -29px;
 }
 
-#me .kv-menu-head {
-  padding: 4px 8px 6px;
-}
-
 #me #who {
-  padding: 0;
+  padding: 2px 0 0;
+  margin-top: -2px;
   color: var(--text, #eef1f6);
   font-size: 14px;
   font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.38;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -222,13 +217,6 @@ body.lite {
   font-size: 13.5px;
   font-weight: 620;
   line-height: 1.25;
-}
-
-#me .kv-menu-sub {
-  margin-top: 2px;
-  font-size: 11px;
-  line-height: 1.25;
-  color: var(--muted, #9aa3b2);
 }
 
 /* ---------- Bảng overlay dùng chung — phong cách kính tối trung tính giống khung Login (.sheet) ---------- */
@@ -371,10 +359,6 @@ body.choosing-mode .kv-portal-overlay {
   margin-bottom: 18px;
 }
 
-.kv-sheet-top .kv-eyebrow {
-  margin-bottom: 8px;
-}
-
 .kv-sheet-top .kv-modal-title {
   margin-bottom: 4px;
   text-align: left;
@@ -407,28 +391,13 @@ body.choosing-mode .kv-portal-overlay {
   transform: scale(1.06);
 }
 
-.kv-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 11px;
-  border-radius: 999px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
-  background: rgba(255, 255, 255, 0.06);
-  color: #d6dde8;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  margin-bottom: 10px;
-}
-
 .kv-modal-title {
-  margin: 0 0 6px;
+  margin: -2px 0 6px;
+  padding-top: 2px;
   font-size: clamp(21px, 2.5vw, 25px);
   font-weight: 750;
   letter-spacing: -0.02em;
-  line-height: 1.2;
+  line-height: 1.38;
   color: var(--text, #eef1f6);
 }
 
@@ -925,16 +894,6 @@ html.lite-root[data-motion="fast"] .kv-switch-knob {
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.55);
 }
 
-.kv-setting-row.is-sample-row {
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.kv-setting-row.is-sample-row:hover {
-  border-color: var(--line-strong, rgba(255, 255, 255, 0.32));
-  background: rgba(255, 255, 255, 0.07);
-}
-
 .kv-setting-left {
   display: flex;
   align-items: center;
@@ -1044,19 +1003,6 @@ html.lite-root[data-motion="fast"] .kv-switch-knob {
   background: rgba(239, 68, 68, 0.28);
   border-color: rgba(248, 113, 113, 0.65);
   color: #ffffff;
-}
-
-.kv-row-pill {
-  display: inline-flex;
-  align-items: center;
-  min-height: 30px;
-  padding: 4px 11px;
-  border-radius: 999px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--muted, #9aa3b2);
-  font-size: 12px;
-  font-weight: 600;
 }
 
 /* ---------- Bảng Thông tin tài khoản & Bài đăng của bản thân ---------- */
@@ -1218,11 +1164,12 @@ html.lite-root[data-motion="fast"] .kv-switch-knob {
 }
 
 #accountOverlay .kv-profile-name {
-  margin: 0;
+  margin: -2px 0 0;
+  padding-top: 2px;
   font-size: 16.5px;
   font-weight: 730;
   letter-spacing: -0.015em;
-  line-height: 1.28;
+  line-height: 1.38;
   color: var(--text, #eef1f6);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1237,36 +1184,6 @@ html.lite-root[data-motion="fast"] .kv-switch-knob {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-#accountOverlay .kv-profile-edit-btn {
-  align-self: flex-start;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 6px 11px;
-  border-radius: 10px;
-  border: 1px solid var(--acc-line-btn);
-  background: var(--acc-surface-btn);
-  color: var(--text, #eef1f6);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 640;
-  line-height: 1.2;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color 160ms var(--acc-ease-out),
-    border-color 160ms var(--acc-ease-out),
-    color 160ms var(--acc-ease-out),
-    transform 120ms var(--acc-ease-out);
-}
-
-#accountOverlay .kv-profile-edit-btn:active {
-  transform: scale(0.96);
 }
 
 #accountOverlay .kv-profile-btn-ico {
@@ -1408,79 +1325,6 @@ html.lite-root[data-motion="fast"] .kv-switch-knob {
   flex-shrink: 0;
 }
 
-/* 3 nút chuyển mục tách rời hoàn toàn + phản hồi nhấn tức thì & animation mượt */
-#accountOverlay .kv-account-tabs {
-  flex-shrink: 0;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 14px;
-}
-
-#accountOverlay .kv-account-tab-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  min-height: 42px;
-  padding: 8px 12px;
-  border-radius: 13px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
-  background: rgba(255, 255, 255, 0.045);
-  color: #c5cddb;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 640;
-  line-height: 1.25;
-  text-align: center;
-  cursor: pointer;
-  transition:
-    background-color 180ms var(--acc-ease-out),
-    border-color 180ms var(--acc-ease-out),
-    color 180ms var(--acc-ease-out),
-    box-shadow 200ms var(--acc-ease-out),
-    transform 120ms var(--acc-ease-out);
-}
-
-#accountOverlay .kv-account-tab-btn .kv-tab-ico {
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  opacity: 0.82;
-  transition: opacity 180ms var(--acc-ease-out), transform 180ms var(--acc-ease-out);
-}
-
-#accountOverlay .kv-account-tab-btn .kv-tab-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-#accountOverlay .kv-account-tab-btn:active {
-  transform: scale(0.955);
-}
-
-#accountOverlay .kv-account-tab-btn.is-active {
-  background: var(--acc-active-bg);
-  border-color: var(--acc-active-bg);
-  color: var(--acc-active-fg);
-  font-weight: 720;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34), 0 1px 0 rgba(255, 255, 255, 0.55) inset;
-}
-
-#accountOverlay .kv-account-tab-btn.is-active .kv-tab-ico {
-  opacity: 1;
-}
-
-#accountOverlay .kv-account-tab-btn:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.72);
-  outline-offset: 2px;
-}
-
 #accountOverlay .kv-section {
   margin-top: 0;
   flex: 1;
@@ -1533,34 +1377,19 @@ html.lite-root[data-motion="fast"] .kv-switch-knob {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  #accountOverlay .kv-profile-edit-btn:hover,
   #accountOverlay .kv-profile-org-btn:hover {
     background: var(--acc-surface-btn-hover);
     border-color: var(--acc-line-btn-hover);
     color: #ffffff;
   }
-  #accountOverlay .kv-account-tab-btn:hover:not(.is-active) {
-    background: rgba(255, 255, 255, 0.095);
-    border-color: var(--acc-line-btn-hover);
-    color: #ffffff;
-    transform: translateY(-1px);
-  }
-  #accountOverlay .kv-account-tab-btn:hover:not(.is-active) .kv-tab-ico {
-    opacity: 1;
-  }
 }
 
-html.lite-root[data-motion="fast"] #accountOverlay .kv-profile-edit-btn,
-html.lite-root[data-motion="fast"] #accountOverlay .kv-profile-org-btn,
-html.lite-root[data-motion="fast"] #accountOverlay .kv-account-tab-btn {
+html.lite-root[data-motion="fast"] #accountOverlay .kv-profile-org-btn {
   transition-duration: 0ms !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html:not([data-motion="full"]) #accountOverlay .kv-profile-edit-btn:active,
-  html:not([data-motion="full"]) #accountOverlay .kv-profile-org-btn:active,
-  html:not([data-motion="full"]) #accountOverlay .kv-account-tab-btn:active,
-  html:not([data-motion="full"]) #accountOverlay .kv-account-tab-btn:hover {
+  html:not([data-motion="full"]) #accountOverlay .kv-profile-org-btn:active {
     transform: none;
   }
 }
@@ -1894,14 +1723,6 @@ html.lite-root[data-motion="fast"] #accountOverlay .kv-account-tab-btn {
   #accountOverlay .kv-profile-meta-tags {
     margin-left: 0;
   }
-  #accountOverlay .kv-account-tabs {
-    gap: 7px;
-  }
-  #accountOverlay .kv-account-tab-btn {
-    padding: 8px 8px;
-    font-size: 12.5px;
-    gap: 5px;
-  }
   .kv-section-head {
     flex-wrap: wrap;
   }
@@ -1979,36 +1800,11 @@ html.lite-root[data-motion="fast"] #accountOverlay .kv-account-tab-btn {
     height: 44px;
     font-size: 17px;
   }
-  #accountOverlay .kv-profile-edit-btn {
-    padding: 5px 9px;
-    font-size: 11.5px;
-  }
-  #accountOverlay .kv-account-tab-btn .kv-tab-ico {
-    display: none;
-  }
-  #accountOverlay .kv-account-tab-btn {
-    padding: 8px 6px;
-    font-size: 12px;
-  }
 }
 
 @media (max-width: 420px) {
   .kv-mode-top {
     flex-wrap: wrap;
-  }
-}
-
-@media (max-width: 360px) {
-  #accountOverlay .kv-profile-edit-label {
-    display: none;
-  }
-  #accountOverlay .kv-profile-edit-btn {
-    width: 34px;
-    height: 34px;
-    padding: 0;
-  }
-  #accountOverlay .kv-account-tab-btn .kv-tab-label {
-    white-space: normal;
   }
 }
 

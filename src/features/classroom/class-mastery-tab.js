@@ -115,7 +115,7 @@ export function renderClassMasteryView({ sb, activeClass, host }) {
             renderStateBox(
               'empty',
               selectedStudentId
-                ? 'Học sinh này chưa có dữ liệu bài tự luyện.'
+                ? 'Học sinh này chưa có dữ liệu bài luyện tập.'
                 : 'Lớp chưa có lượt làm bài nào để tổng hợp theo bài học.',
               { inline: true }
             )

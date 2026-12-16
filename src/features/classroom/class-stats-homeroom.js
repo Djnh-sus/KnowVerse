@@ -6,7 +6,7 @@ import { getActiveShellPageId, openShellPage, pushShellSubView } from '../../ui/
 
 const SECTION_LABELS = {
   'ly-thuyet': 'Lý thuyết',
-  'tu-luyen': 'Tự luyện',
+  'tu-luyen': 'Luyện tập',
   'tai-len': 'Tóm tắt',
 };
 

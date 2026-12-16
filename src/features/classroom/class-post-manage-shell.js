@@ -18,7 +18,7 @@ import { showToast } from '../../ui/toast.js';
 
 const SECTION_VI = {
   'ly-thuyet': 'Lý thuyết',
-  'tu-luyen': 'Tự luyện',
+  'tu-luyen': 'Luyện tập',
   'tai-len': 'Tóm tắt',
 };
 
@@ -30,9 +30,9 @@ function buildSidebarMeta(post, subjectName) {
   const isNoticeOnly = post.kind === 'notice' && !post.contribution_id;
   const secLabel = isNoticeOnly
     ? post.section === 'tu-luyen'
-      ? 'Tự luyện · Dặn dò'
+      ? 'Luyện tập · Dặn dò'
       : 'Dặn dò'
-    : SECTION_VI[post.section] || (post.kind === 'notice' ? 'Lý thuyết' : 'Tự luyện');
+    : SECTION_VI[post.section] || (post.kind === 'notice' ? 'Lý thuyết' : 'Luyện tập');
   const chips = [
     subjectName ? h('span', { className: 'kv-chip' }, subjectName) : null,
     h('span', { className: 'kv-chip' }, secLabel),
