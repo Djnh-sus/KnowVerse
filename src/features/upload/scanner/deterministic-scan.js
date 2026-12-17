@@ -1,6 +1,6 @@
 // src/features/upload/scanner/deterministic-scan.js — Tầng 1: Bộ quét cấu trúc đề cục bộ (tách hàm phẳng, không hàm lồng).
 import { cleanHtmlToMarkdown } from '../html-cleaner.js';
-import { parseAnswerKeySync } from '../answer-key-parser.js';
+import { parseAnswerKeyCore } from '../answer-key/prose-core.js';
 import { detectSectionPartHint, isGfmTableLine } from '../shared/quiz-tokens.js';
 import { computeQuizDiagnostics } from './diagnostics.js';
 import { detectAndParseJsonInput } from './json-importer.js';
@@ -13,7 +13,7 @@ const EXPLICIT_CAU_RE =
  * Tách bảng / khối đáp án ở cuối đề (ủy quyền cho answer-key-parser.js hỗ trợ đủ 5 bố cục KHKT).
  */
 export function extractTrailingAnswerKey(lines, tables = []) {
-  const parsed = parseAnswerKeySync({ lines, tables, standalone: false });
+  const parsed = parseAnswerKeyCore({ lines, tables, standalone: false });
   const keySet = parsed.activeKey;
   const cutIndex = parsed.matched ? parsed.bodyCutoffLine : lines.length;
 

@@ -3,8 +3,9 @@ import { renderDoc, renderOptionContent } from '../../editor/doc.js';
 import { openReportContributionDialog } from '../reader-view.js';
 import { createQuizAntiCheatMonitor } from '../quiz-anti-cheat.js';
 import { computeQuizSubmitSummary, openQuizSubmitConfirmDialog } from '../quiz-submit-confirm.js';
-import { countAnswered, formatSec, isQuestionAnswered } from './quiz-engine.js';
+import { countAnswered, isQuestionAnswered } from './quiz-engine.js';
 import { createDraftAutosaver } from './quiz-autosave.js';
+import { mountQuizAttemptHeader } from './quiz-header-bar.js';
 import { h, clearEl, svgEl } from '../../../ui/dom.js';
 import { showToast } from '../../../ui/toast.js';
 
@@ -212,6 +213,8 @@ function buildQuestionInputBody(q, idx, { responses, antiCheatCtrl, onAnswerChan
 export function mountQuizAttemptView({
   host,
   topStrip,
+  modal = null,
+  onRestoreHeader = null,
   title,
   source,
   questions,
@@ -272,40 +275,22 @@ export function mountQuizAttemptView({
 
   const navCtrl = buildQuestionNavigator(questions, { onJump: jumpToQuestionCard });
 
-  // Thanh trạng thái cố định phía trên danh sách câu hỏi
-  clearEl(topStrip);
-  topStrip.hidden = false;
-
-  const progressEl = h('span', { className: 'kv-quiz-progress' }, '');
-  const tabWarnBadge = h('span', { className: 'kv-review-pill is-warn', hidden: true }, '');
-  const timerBadge = h(
-    'span',
-    { className: 'kv-quiz-timer' },
-    deadlineAt > 0 ? `Còn lại ${formatSec(getRemainingSec())}` : 'Không giới hạn'
-  );
-  const submitBtn = h(
-    'button',
-    {
-      type: 'button',
-      className: 'kv-app-btn is-primary is-sm',
-      onClick: () => requestManualSubmit(),
-    },
-    'Nộp bài'
-  );
-
-  const topRow = h(
-    'div',
-    { className: 'kv-quiz-topstrip-row' },
-    h('div', { className: 'kv-quiz-top-left' }, progressEl, navCtrl.toggleBtn),
-    h('div', { className: 'kv-quiz-top-right' }, tabWarnBadge, timerBadge, submitBtn)
-  );
-  topStrip.append(topRow, navCtrl.drawerEl);
+  // Gắn nút Nộp bài lên thanh tiêu đề trên cùng và dựng thanh trạng thái 1 hàng gọn
+  const headerBar = mountQuizAttemptHeader({
+    modal,
+    topStrip,
+    navCtrl,
+    totalQuestions: questions.length,
+    hasDeadline: deadlineAt > 0,
+    initialRemainingSec: getRemainingSec(),
+    onSubmitClick: () => requestManualSubmit(),
+    onRestoreHeader,
+  });
 
   const tabWarnBanner = h('div', { className: 'kv-banner-warn', hidden: true, style: { marginBottom: '12px' } }, '');
   const applyLeaveWarning = (totalLeaves) => {
     if (totalLeaves <= 0) return;
-    tabWarnBadge.textContent = `Rời màn hình: ${totalLeaves}`;
-    tabWarnBadge.hidden = false;
+    headerBar.setLeaveCount(totalLeaves);
     tabWarnBanner.textContent = `Đã ghi nhận ${totalLeaves} lần rời màn hình làm bài. Bạn vẫn có thể tiếp tục.`;
     tabWarnBanner.hidden = false;
   };
@@ -340,7 +325,7 @@ export function mountQuizAttemptView({
 
   const syncProgressUI = () => {
     const answered = countAnswered(questions, responses);
-    progressEl.textContent = `Đã trả lời: ${answered}/${questions.length}`;
+    headerBar.setProgress(answered, questions.length);
     navCtrl.sync(responses, flags, activeQuestionIdx);
   };
 
@@ -355,7 +340,8 @@ export function mountQuizAttemptView({
     antiCheatCtrl?.destroy?.();
     antiCheatCtrl = null;
     autosaver.dispose();
-    submitBtn.disabled = true;
+    headerBar.setSubmitDisabled(true);
+    headerBar.destroy();
 
     const durationSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
     onSubmit?.({
@@ -395,8 +381,7 @@ export function mountQuizAttemptView({
   const syncWallClock = () => {
     if (deadlineAt <= 0 || submitting || destroyed) return;
     const left = getRemainingSec();
-    timerBadge.textContent = `Còn lại ${formatSec(left)}`;
-    timerBadge.classList.toggle('is-urgent', left <= 60);
+    headerBar.setRemainingSec(left);
     if (left <= 0) {
       stopTimer();
       closeSubmitConfirmIfOpen();
@@ -422,7 +407,7 @@ export function mountQuizAttemptView({
   questions.forEach((q, idx) => {
     const card = h('section', { className: 'kv-app-card kv-q-card', dataset: { qIndex: String(idx) } });
     const qTypeLabel =
-      q.qtype === 'mcq' ? 'Trắc nghiệm' : q.qtype === 'tf' ? 'Đúng / Sai (4 ý)' : 'Trả lời ngắn';
+      q.qtype === 'mcq' ? 'Trắc nghiệm' : q.qtype === 'tf' ? 'Đúng / Sai' : 'Trả lời ngắn';
 
     const flagLabelEl = h('span', null, flags.has(q.id) ? 'Đã gắn cờ' : 'Xem lại');
     const flagBtn = h(
@@ -453,6 +438,7 @@ export function mountQuizAttemptView({
       {
         type: 'button',
         className: 'kv-link-btn kv-q-report-btn',
+        title: 'Báo lỗi câu hỏi',
         onClick: () => {
           const isSystemQ = q.question_source === 'system_bank' || source === 'system_bank';
           openReportContributionDialog(
@@ -462,7 +448,7 @@ export function mountQuizAttemptView({
           );
         },
       },
-      'Báo lỗi câu'
+      'Báo lỗi'
     );
 
     const head = h(
@@ -513,6 +499,7 @@ export function mountQuizAttemptView({
       document.removeEventListener('visibilitychange', onClockWake);
       window.removeEventListener('focus', onClockWake);
       closeSubmitConfirmIfOpen();
+      headerBar.destroy();
       if (!submitting) autosaver.flush();
       autosaver.dispose();
       antiCheatCtrl?.destroy?.();

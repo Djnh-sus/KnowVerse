@@ -4,7 +4,7 @@ import { sanitizeDoc } from '../doc.js';
 import { buildLessonSelectOptions } from '../contribution-helpers.js';
 import { uploadContentImage } from '../tiptap-editor.js';
 import { validateContributionDraft } from '../validator.js';
-import { clearEl } from '../../../ui/dom.js';
+import { h, clearEl } from '../../../ui/dom.js';
 import { showToast } from '../../../ui/toast.js';
 import {
   animateStepTransition,
@@ -137,10 +137,8 @@ export function renderStep2Composer({
       rawText: state.rawText,
       hidden: state.selectedKind !== 'quiz' || Boolean(state.isClassAssignment && state.attachMode === 'attach'),
       variant: 'composer',
-      externalAnswerKeyFileName: state.externalAnswerKeyFileName,
       uploadedRawItemsCount: state.uploadedRawItemsByKey.size,
       hasAiInputSource: Boolean(aiWorkflow?.hasAiInputSource()),
-      onPickAnswerKey: () => dom.answerFileInput.click(),
       onRunAiScan: () => {
         state.aiEnabled = true;
         aiWorkflow?.handleChooseAiMode('scan', { forceAi: true });
@@ -209,8 +207,12 @@ export function renderStep2Composer({
     isBannerHidden: () =>
       state.selectedKind !== 'quiz' || Boolean(state.isClassAssignment && state.attachMode === 'attach'),
     getHost: () => dom.answerMergeHost,
-    onButtonLabelChange: (label) => {
+    onButtonLabelChange: (label, fileName = '') => {
       dom.answerUploadBtn.textContent = label;
+      dom.answerUploadBtn.classList.toggle('has-file', Boolean(fileName));
+      dom.answerUploadBtn.title = fileName
+        ? `Tệp đáp án: ${fileName} (bấm để đổi)`
+        : 'Tải tệp đáp án riêng (.docx, .xlsx, .html, .txt, .md)';
     },
     onQuestionsUpdated: () => {
       state.dirty = true;
@@ -498,7 +500,9 @@ export function renderStep2Composer({
     }
   }
 
-  host.append(
+  const mainComposerCard = h(
+    'section',
+    { className: 'kv-shell-card kv-composer-surface-card' },
     ...[
       dom.contextBar,
       dom.autosaveBannerHost,
@@ -510,9 +514,10 @@ export function renderStep2Composer({
       dom.uploadRow,
       teacherCtrl?.element,
       dom.settingsBox,
-      dom.previewCard,
     ].filter(Boolean)
   );
+
+  host.append(mainComposerCard, dom.previewCard);
 
   previewCtrl.syncScopeRow();
   dom.syncVisButtons();

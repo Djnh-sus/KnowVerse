@@ -16,12 +16,13 @@ export function mountSystemBankEditorView({
   lessonOrder,
   state,
   formHost,
-  scrollWrap,
-  statusBadge,
-  saveBtn,
-  cancelBtn,
-  modal,
-  cleanups,
+  scrollWrap = null,
+  attachLenis = true,
+  statusBadge = null,
+  saveBtn = null,
+  cancelBtn = null,
+  modal = null,
+  cleanups = [],
 }) {
   clearEl(formHost);
 
@@ -41,8 +42,10 @@ export function mountSystemBankEditorView({
 
   const els = {
     titleInput: null,
+    uploadExamBtn: null,
     uploadBtnLabel: null,
     answerKeyBtn: null,
+    answerKeyBtnLabel: null,
     rawTextarea: null,
     aiScanBtn: null,
     aiFormatBtn: null,
@@ -59,9 +62,9 @@ export function mountSystemBankEditorView({
 
   function syncHeaderBusyState() {
     const busy = state.saving || state.aiRunning;
-    saveBtn.disabled = busy;
-    cancelBtn.disabled = state.saving;
-    modal.locked = state.saving;
+    if (saveBtn) saveBtn.disabled = busy;
+    if (cancelBtn) cancelBtn.disabled = state.saving;
+    if (modal) modal.locked = state.saving;
     if (els.aiScanBtn) els.aiScanBtn.disabled = busy;
     if (els.aiFormatBtn) els.aiFormatBtn.disabled = busy;
     if (els.aiStopBtn) els.aiStopBtn.hidden = !state.aiRunning;
@@ -70,7 +73,9 @@ export function mountSystemBankEditorView({
   function refreshStatusAndValidation({ showBanner = false } = {}) {
     const counts = countSystemQuestionsByType(state.questions);
     const breakdown = formatQtypeBreakdown(counts);
-    statusBadge.textContent = breakdown ? `${counts.total} câu · ${breakdown}` : `${counts.total} câu`;
+    if (statusBadge) {
+      statusBadge.textContent = breakdown ? `${counts.total} câu · ${breakdown}` : `${counts.total} câu`;
+    }
 
     const res = validateSystemBankForm({ state, lessonOrder });
     quizCtrl?.setInvalidKeys?.(res.invalidQuestionKeys);
@@ -131,7 +136,7 @@ export function mountSystemBankEditorView({
     type: 'text',
     className: 'kv-up-title-input',
     maxLength: 200,
-    placeholder: 'Tiêu đề bộ đề (VD: Đề ôn giữa HK1 — Đề số 01)',
+    placeholder: 'Tiêu đề bộ đề (VD: Đề ôn giữa HK1, Đề số 01)',
     value: state.title,
     onInput: (e) => {
       state.title = e.target.value;
@@ -197,7 +202,7 @@ export function mountSystemBankEditorView({
     h(
       'label',
       { className: 'kv-app-field' },
-      h('div', { className: 'kv-q-head is-single-action' }, h('span', { className: 'kv-app-label' }, 'Mô tả *'), descCountEl),
+      h('div', { className: 'kv-q-builder-head' }, h('span', { className: 'kv-app-label' }, 'Mô tả *'), descCountEl),
       descInput
     ),
     h('div', { className: 'kv-app-field' }, h('span', { className: 'kv-app-label' }, 'Gắn nhãn phân loại *'), tagModeTabs.element, tagPanelHost)
@@ -221,9 +226,15 @@ export function mountSystemBankEditorView({
   els.uploadBtnLabel = h('span', null, 'Tải tệp đề (.docx, .txt, .md, .html, .json)');
   const uploadExamBtn = h(
     'button',
-    { type: 'button', className: 'kv-up-upload-bar kv-sysbank-upload-main', onClick: () => examFileInput.click() },
+    {
+      type: 'button',
+      className: 'kv-up-upload-bar kv-sysbank-upload-main',
+      title: 'Tải tệp đề (.docx, .txt, .md, .html, .json)',
+      onClick: () => examFileInput.click(),
+    },
     els.uploadBtnLabel
   );
+  els.uploadExamBtn = uploadExamBtn;
   uploadExamBtn.addEventListener('dragover', (e) => {
     e.preventDefault();
     uploadExamBtn.classList.add('is-drag');
@@ -235,11 +246,27 @@ export function mountSystemBankEditorView({
     importFlow.handleUploadExamFile(e.dataTransfer?.files?.[0]);
   });
 
+  els.answerKeyBtnLabel = h('span', null, 'Nhập tệp đáp án riêng');
   els.answerKeyBtn = h(
     'button',
-    { type: 'button', className: 'kv-app-btn is-ghost is-sm', onClick: () => answerKeyFileInput.click() },
-    'Nhập tệp đáp án riêng'
+    {
+      type: 'button',
+      className: 'kv-up-answer-bar',
+      title: 'Chọn tệp đáp án riêng (.docx, .xlsx, .html, .txt, .md, .json)',
+      onClick: () => answerKeyFileInput.click(),
+    },
+    els.answerKeyBtnLabel
   );
+  els.answerKeyBtn.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    els.answerKeyBtn.classList.add('is-drag');
+  });
+  els.answerKeyBtn.addEventListener('dragleave', () => els.answerKeyBtn.classList.remove('is-drag'));
+  els.answerKeyBtn.addEventListener('drop', (e) => {
+    e.preventDefault();
+    els.answerKeyBtn.classList.remove('is-drag');
+    importFlow.handleUploadAnswerKeyFile(e.dataTransfer?.files?.[0]);
+  });
 
   els.rawTextarea = h('textarea', {
     className: 'kv-app-textarea',
@@ -317,16 +344,18 @@ export function mountSystemBankEditorView({
   els.valBannerHost = h('div', { className: 'kv-app-stack', hidden: true });
   els.quizMountHost = h('div', { className: 'kv-app-stack' });
 
+  const uploadRow = h('div', { className: 'kv-up-upload-row' }, uploadExamBtn, els.answerKeyBtn);
+
   const uploadSection = h(
     'section',
     { className: 'kv-app-card kv-app-stack' },
     examFileInput,
     answerKeyFileInput,
-    uploadExamBtn,
+    uploadRow,
     h(
       'div',
       { className: 'kv-sysbank-upload-tools' },
-      h('div', { className: 'kv-pill-row' }, els.answerKeyBtn, toggleRawBtn),
+      h('div', { className: 'kv-pill-row' }, toggleRawBtn),
       h('div', { className: 'kv-pill-row' }, els.aiScanBtn, els.aiFormatBtn, els.aiStopBtn)
     ),
     aiCtrl.progressElement,
@@ -350,7 +379,9 @@ export function mountSystemBankEditorView({
   importFlow.renderMergeBanner();
   refreshStatusAndValidation();
   syncHeaderBusyState();
-  lenisCtrl = attachScopedLenis(scrollWrap, formHost);
+  if (attachLenis && scrollWrap) {
+    lenisCtrl = attachScopedLenis(scrollWrap, formHost);
+  }
 
   return {
     focusTitle: () => els.titleInput?.focus(),

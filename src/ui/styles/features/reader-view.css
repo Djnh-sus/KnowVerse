@@ -383,6 +383,15 @@
 }
 
 @media (max-width: 640px) {
+  .kv-reader-meta-bar {
+    gap: 8px;
+  }
+  .kv-reader-meta-actions {
+    gap: 6px;
+  }
+  .kv-reader-meta-actions > .kv-app-btn {
+    white-space: nowrap;
+  }
   .kv-doc-table {
     font-size: 12.5px;
   }

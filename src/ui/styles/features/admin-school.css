@@ -260,3 +260,215 @@
     justify-content: flex-start;
   }
 }
+
+/* Dòng bài học & khung nhập bài học từ hệ thống */
+.kv-lesson-row-fields {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.kv-lesson-row-actions {
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.kv-lesson-import-drawer {
+  background: var(--kv-glass-surface-raised, #18181b);
+  border: 1px solid var(--kv-glass-border, rgba(255, 255, 255, 0.14));
+}
+
+.kv-lesson-import-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kv-lesson-import-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+}
+
+.kv-lesson-import-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-lesson-import-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.kv-lesson-import-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid var(--kv-glass-border, rgba(255, 255, 255, 0.12));
+  background: var(--kv-glass-surface-nested, #202024);
+  cursor: pointer;
+  min-width: 0;
+  transition:
+    background-color 140ms var(--kv-ease-out),
+    border-color 140ms var(--kv-ease-out);
+}
+
+.kv-lesson-import-item.is-selected {
+  border-color: rgba(255, 255, 255, 0.34);
+  background: var(--kv-glass-surface-hover, #242429);
+}
+
+.kv-lesson-import-item.is-exists {
+  opacity: 0.62;
+  cursor: default;
+}
+
+.kv-lesson-import-check {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: #ffffff;
+}
+
+.kv-lesson-import-order {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-lesson-import-title {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 560;
+  color: var(--text, #eef1f6);
+  line-height: 1.35;
+  overflow-wrap: break-word;
+}
+
+.kv-lesson-import-exists-badge {
+  flex-shrink: 0;
+}
+
+/* Thẻ đề xuất nội dung mới từ hệ thống (đầu danh sách Môn học & Bài học trường) */
+.kv-sys-suggest-slot[hidden] {
+  display: none;
+}
+
+.kv-sys-suggest-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: var(--kv-glass-surface-raised, #18181b);
+  min-width: 0;
+}
+
+.kv-sys-suggest-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 210px;
+  min-width: 0;
+}
+
+.kv-sys-suggest-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text, #eef1f6);
+  line-height: 1.3;
+}
+
+.kv-sys-suggest-summary {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: rgba(214, 222, 236, 0.78);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv-sys-suggest-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.kv-sys-suggest-actions > .kv-app-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.kv-sys-suggest-dismiss {
+  color: var(--muted, #9aa3b2);
+}
+
+.kv-school-sub-toolbar-actions {
+  gap: 8px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kv-lesson-import-item:not(.is-exists):hover {
+    border-color: rgba(255, 255, 255, 0.28);
+    background: var(--kv-glass-surface-hover, #242429);
+  }
+}
+
+@media (max-width: 600px) {
+  .kv-lesson-edit-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .kv-lesson-row-fields,
+  .kv-lesson-row-actions {
+    width: 100%;
+  }
+  .kv-lesson-row-actions > .kv-app-btn {
+    flex: 1 1 auto;
+  }
+  .kv-lesson-import-tools {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .kv-lesson-import-tools > .kv-pill-row {
+    justify-content: space-between;
+  }
+  .kv-sys-suggest-card {
+    padding: 11px 12px;
+    gap: 10px;
+  }
+  .kv-sys-suggest-summary {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .kv-sys-suggest-actions {
+    width: 100%;
+  }
+  .kv-sys-suggest-actions > .kv-app-btn {
+    flex: 1 1 auto;
+  }
+  .kv-school-sub-toolbar-actions {
+    width: 100%;
+  }
+  .kv-school-sub-toolbar-actions > .kv-app-btn {
+    flex: 1 1 auto;
+  }
+}

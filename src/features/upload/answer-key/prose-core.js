@@ -60,7 +60,27 @@ function indexTablesByLine(rawTables) {
   return { tablesByLine, unindexedTables };
 }
 
-function findTrailingScanBoundary(rawLines) {
+function isSolutionSectionBoundary(rawLines, idx, tablesByLine = null) {
+  if (tablesByLine?.has(idx + 1)) return true;
+  for (let j = idx + 1; j < rawLines.length && j <= idx + 4; j += 1) {
+    if (tablesByLine?.has(j)) return true;
+    const rawNext = String(rawLines[j] || '').trim();
+    if (!rawNext) continue;
+    const next = stripMarkdownWrappers(rawNext);
+    if (
+      /^(?:câu|bài|question)\s*\d+\b/i.test(next) ||
+      Boolean(detectSectionPartHint(next)) ||
+      Boolean(detectExamCodeHeading(next)) ||
+      Boolean(splitPipeOrTabRow(rawNext))
+    ) {
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+function findTrailingScanBoundary(rawLines, tablesByLine = null) {
   const minIdx = Math.max(2, Math.floor(rawLines.length * 0.2));
   let headingIdx = -1;
   let solutionIdx = -1;
@@ -68,16 +88,72 @@ function findTrailingScanBoundary(rawLines) {
     const ln = rawLines[i].trim();
     if (!ln) continue;
     if (headingIdx < 0 && isAnswerKeyHeadingLine(ln)) {
-      headingIdx = i;
-      if (!SOLUTION_ONLY_HEADING_RE.test(stripMarkdownWrappers(ln))) break;
+      if (SOLUTION_ONLY_HEADING_RE.test(stripMarkdownWrappers(ln))) {
+        if (isSolutionSectionBoundary(rawLines, i, tablesByLine)) {
+          headingIdx = i;
+        }
+      } else {
+        headingIdx = i;
+        break;
+      }
     }
-    if (solutionIdx < 0 && SOLUTION_ONLY_HEADING_RE.test(stripMarkdownWrappers(ln))) {
+    if (
+      solutionIdx < 0 &&
+      SOLUTION_ONLY_HEADING_RE.test(stripMarkdownWrappers(ln)) &&
+      isSolutionSectionBoundary(rawLines, i, tablesByLine)
+    ) {
       solutionIdx = i;
     }
   }
   if (headingIdx >= 0) return { scanStart: headingIdx, bodyCutoffLine: headingIdx, foundExplicitHeading: true };
   if (solutionIdx >= 0) return { scanStart: solutionIdx, bodyCutoffLine: solutionIdx, foundExplicitHeading: true };
   return { scanStart: 0, bodyCutoffLine: rawLines.length, foundExplicitHeading: false };
+}
+
+const EXPLICIT_SOL_MARKER_RE =
+  /(?:^|\n)\s*(?:\*\*|__)?(?:lời\s+giải|hướng\s+dẫn\s+giải|giải\s+thích)(?:\*\*|__)?\s*[:\-]?/i;
+
+function extractTfFromProseBlock(text) {
+  const vals = [null, null, null, null];
+  let hits = 0;
+  const lines = String(text || '').split('\n');
+  for (const rawLine of lines) {
+    const ln = stripMarkdownWrappers(rawLine).replace(
+      /\*\s*(\(?\[?(?:đúng|sai|đ|s|true|false)\]?\)?)\s*\*/gi,
+      '$1'
+    );
+    const m = ln.match(/^(?:[-*+•]\s*)?(?:(?:ý|mệnh\s+đề)\s+)?(?:\(([a-d])\)|([a-d])[.):])\s+(.+)$/i);
+    if (!m) continue;
+    const idx = ['a', 'b', 'c', 'd'].indexOf((m[1] || m[2] || '').toLowerCase());
+    if (idx < 0) continue;
+    const body = m[3].trim();
+    const isTrue =
+      /^(?:(?:\[|\()?(?:đúng|true)(?:\]|\))?|(?:\[|\()(?:đ)(?:\]|\)))(?:\s*[:.\-–,;]|$|\s+)/i.test(body) ||
+      /(?:\s*(?:\[đúng\]|\(đúng\)|\(đ\)|\[đ\]|\[true\]|\(true\)|(?:->|=>|[-–—:])\s*(?:đúng|đ|true)|\b(?:nên|suy\s+ra|vậy|là)\s+(?:mệnh\s+đề\s+|ý\s+[a-d]\s+)?đúng))\s*\.?$/i.test(body);
+    const isFalse =
+      /^(?:(?:\[|\()?(?:sai|false)(?:\]|\))?|(?:\[|\()(?:s)(?:\]|\)))(?:\s*[:.\-–,;]|$|\s+)/i.test(body) ||
+      /(?:\s*(?:\[sai\]|\(sai\)|\(s\)|\[s\]|\[false\]|\(false\)|(?:->|=>|[-–—:])\s*(?:sai|s|false)|\b(?:nên|suy\s+ra|vậy|là)\s+(?:mệnh\s+đề\s+|ý\s+[a-d]\s+)?sai))\s*\.?$/i.test(body);
+    if (isTrue && !isFalse) {
+      vals[idx] = true;
+      hits += 1;
+    } else if (isFalse && !isTrue) {
+      vals[idx] = false;
+      hits += 1;
+    }
+  }
+  return hits >= 2 ? vals : null;
+}
+
+function looksLikeRawQuestionBody(text) {
+  const lines = String(text || '')
+    .split('\n')
+    .map((l) => stripMarkdownWrappers(l))
+    .filter(Boolean);
+  let optCount = 0;
+  for (const ln of lines) {
+    if (/^(?:\*?\s*[A-F][.)]\s+|\*?\s*[a-d][.):]\s+)/.test(ln)) optCount += 1;
+  }
+  return optCount >= 2;
 }
 
 export function flushSolution(state, getCodeSet) {
@@ -87,7 +163,8 @@ export function flushSolution(state, getCodeSet) {
   const targetSet = getCodeSet(state.activeCode);
   const effPart = state.curSolPart === 'auto' ? null : state.curSolPart;
 
-  const tfHint = effPart === 'tf' || !effPart ? parseTfAnswerString(text) : null;
+  const tfHint =
+    effPart === 'tf' || !effPart ? parseTfAnswerString(text) || extractTfFromProseBlock(text) : null;
   const mcqMatch =
     text.match(/(?:[Cc][Hh][Ọọ][Nn]|[Đđ][Áá][Pp]\s+[Áá][Nn])\s*(?:[:\-]\s*|\s+)\*?\s*([A-F])(?![\p{L}\p{N}])/u) ||
     text.match(/^\s*\*\s*([A-F])[.)]\s+/m) ||
@@ -106,14 +183,17 @@ export function flushSolution(state, getCodeSet) {
     }
   }
 
-  const solMarkerIdx = text.search(/(?:^|\n)\s*(?:\*\*|__)?(?:lời\s+giải|hướng\s+dẫn\s+giải|giải\s+thích)(?:\*\*|__)?\s*[:\-]?/i);
-  const cleanExp =
-    solMarkerIdx >= 0
-      ? text
-          .slice(solMarkerIdx)
-          .replace(/^\s*(?:\*\*|__)?(?:lời\s+giải|hướng\s+dẫn\s+giải|giải\s+thích)(?:\*\*|__)?\s*[:\-]?\s*/i, '')
-          .trim()
-      : text;
+  const solMarkerIdx = text.search(EXPLICIT_SOL_MARKER_RE);
+  let cleanExp = '';
+  if (solMarkerIdx >= 0) {
+    cleanExp = text
+      .slice(solMarkerIdx)
+      .replace(/^\s*(?:\*\*|__)?(?:lời\s+giải|hướng\s+dẫn\s+giải|giải\s+thích)(?:\*\*|__)?\s*[:\-]?\s*/i, '')
+      .trim();
+  } else if (state.inDetailedSolution && !looksLikeRawQuestionBody(text)) {
+    cleanExp = text;
+  }
+
   if (cleanExp) {
     targetSet.recordExplain(effPart, state.curSolQNum, cleanExp);
   }
@@ -281,7 +361,7 @@ export function parseAnswerKeyCore({ lines = [], tables = [], standalone = false
   let foundExplicitHeading = false;
 
   if (!standalone) {
-    const boundary = findTrailingScanBoundary(rawLines);
+    const boundary = findTrailingScanBoundary(rawLines, tablesByLine);
     scanStart = boundary.scanStart;
     bodyCutoffLine = boundary.bodyCutoffLine;
     foundExplicitHeading = boundary.foundExplicitHeading;
@@ -336,7 +416,10 @@ export function parseAnswerKeyCore({ lines = [], tables = [], standalone = false
       continue;
     }
 
-    if (SOLUTION_ONLY_HEADING_RE.test(stripMarkdownWrappers(raw))) {
+    if (
+      SOLUTION_ONLY_HEADING_RE.test(stripMarkdownWrappers(raw)) &&
+      isSolutionSectionBoundary(rawLines, i, tablesByLine)
+    ) {
       flushSolution(state, getCodeSet);
       state.inDetailedSolution = true;
       state.activePart = null;

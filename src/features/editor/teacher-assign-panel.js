@@ -367,6 +367,10 @@ export function mountTeacherAssignPanel({
       pillCtrls.forEach(({ id, ctrl }) => {
         ctrl.checked = state.assignClassIds.has(id);
       });
+      if (toggleAllBtn) {
+        const allOn = eligibleClasses.every((c) => state.assignClassIds.has(c.class_id));
+        toggleAllBtn.textContent = allOn ? 'Chỉ chọn 1 lớp' : 'Chọn tất cả';
+      }
     };
 
     const toggleAllBtn =
@@ -393,7 +397,7 @@ export function mountTeacherAssignPanel({
                 refreshQuizzes();
               },
             },
-            'Chọn tất cả / 1 lớp'
+            'Chọn tất cả'
           )
         : null;
 

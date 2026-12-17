@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import JSZip from 'jszip';
 import katex from 'katex';
 
 import { extractQuizFromDocxWithMeta } from '../src/features/upload/docx-clues.js';
@@ -761,9 +762,230 @@ function runHeaderAndRouterTests() {
   }
 }
 
+// =========================================================================
+// (E) Feature 018 US2: Ghép tệp đáp án là đề đầy đủ (.docx) — MCQ + Đ/S + TLN + không tạo lời giải ảo
+// =========================================================================
+function xmlEsc(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function makeDocxParagraph(runs) {
+  const runXml = runs
+    .map((r) => {
+      const props = [];
+      if (r.bold) props.push('<w:b/>');
+      if (r.underline) props.push('<w:u w:val="single"/>');
+      if (r.color) props.push(`<w:color w:val="${r.color}"/>`);
+      if (r.highlight) props.push(`<w:highlight w:val="${r.highlight}"/>`);
+      const rPr = props.length ? `<w:rPr>${props.join('')}</w:rPr>` : '';
+      return `<w:r>${rPr}<w:t xml:space="preserve">${xmlEsc(r.text)}</w:t></w:r>`;
+    })
+    .join('');
+  return `<w:p>${runXml}</w:p>`;
+}
+
+async function buildSyntheticDocxFile(fileName, paragraphSpecs) {
+  const zip = new JSZip();
+  const body = paragraphSpecs.map((runs) => makeDocxParagraph(runs)).join('');
+  const xml =
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+    `<w:body>${body}</w:body></w:document>`;
+  zip.file('word/document.xml', xml);
+  const buf = await zip.generateAsync({ type: 'nodebuffer' });
+  return {
+    name: fileName,
+    size: buf.byteLength,
+    async arrayBuffer() {
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    },
+    async text() {
+      return buf.toString('utf8');
+    },
+  };
+}
+
+async function runFullExamAnswerKeyTests() {
+  // E1. Đề 22 câu không đáp án (12 TN + 4 Đ/S + 6 TLN) ghép với tệp .docx đề đầy đủ có đáp án đủ dạng
+  {
+    const rawExamLines = [
+      'PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn.',
+      ...Array.from({ length: 12 }, (_, i) => [
+        `Câu ${i + 1}. Tính giá trị nguyên hàm cơ bản số ${i + 1} của biểu thức x^${i + 1}.`,
+        `A. Phương án A của câu ${i + 1}`,
+        `B. Phương án B của câu ${i + 1}`,
+        `C. Phương án C của câu ${i + 1}`,
+        `D. Phương án D của câu ${i + 1}`,
+      ]).flat(),
+      'PHẦN II. Câu trắc nghiệm đúng sai.',
+      'Câu 13. Cho hàm số f(x) = 2x + 1 liên tục trên R.',
+      'a) Nguyên hàm của f(x) là x^2 + x + C.',
+      'b) Giá trị F(1) bằng 5 khi F(0) = 0.',
+      'c) Tích phân từ 0 đến 1 của f(x) bằng 2.',
+      'd) Đạo hàm của f(x) bằng 4.',
+      'Câu 14. Cho hàm số g(x) = cos(x) trên đoạn [0; pi].',
+      'a) Nguyên hàm của cos(x) là sin(x) + C.',
+      'b) Tích phân từ 0 đến pi/2 của cos(x) bằng 1.',
+      'c) Giá trị g(0) bằng 0.',
+      'd) Hàm số g(x) nhận giá trị âm trên (0; pi/2).',
+      'Câu 15. Cho tích phân I = int_0^2 (3x^2) dx.',
+      'a) Giá trị của I bằng 8.',
+      'b) Nguyên hàm của 3x^2 là x^3 + C.',
+      'c) Nếu đổi cận từ 0 đến 1 thì kết quả bằng 3.',
+      'd) Tích phân từ 2 đến 0 bằng 8.',
+      'Câu 16. Cho diện tích hình phẳng giới hạn bởi y = x^2, y = 0, x = 0, x = 3.',
+      'a) Diện tích hình phẳng bằng 9.',
+      'b) Công thức tích phân là int_0^3 x^2 dx.',
+      'c) Thể tích vật thể tròn xoay không phụ thuộc pi.',
+      'd) Hàm số y = x^2 không âm trên [0; 3].',
+      'PHẦN III. Câu trắc nghiệm trả lời ngắn.',
+      ...Array.from({ length: 6 }, (_, i) => `Câu ${17 + i}. Tính tích phân xác định bài ngắn số ${i + 1} với cận 0 đến ${i + 2}.`),
+    ];
+
+    const scannedExam = scanRawQuizDeterministically(rawExamLines.join('\n'));
+    assert.equal(scannedExam.questions.length, 22, 'Đề mẫu phải tách đủ 22 câu');
+    assert.equal(scannedExam.diagnostics.missingAnswerCount, 22, 'Đề gốc chưa có đáp án nào');
+
+    const expectedMcqLetters = ['A', 'B', 'C', 'D', 'B', 'C', 'A', 'D', 'C', 'B', 'D', 'A'];
+    const keyParagraphs = [[{ text: 'PHẦN I. Câu trắc nghiệm nhiều phương án lựa chọn.', bold: true }]];
+    for (let i = 0; i < 12; i += 1) {
+      const correct = expectedMcqLetters[i];
+      keyParagraphs.push([{ text: `Câu ${i + 1}. Tính giá trị nguyên hàm cơ bản số ${i + 1} của biểu thức x^${i + 1}.` }]);
+      for (const letter of ['A', 'B', 'C', 'D']) {
+        const isAns = letter === correct;
+        keyParagraphs.push([
+          {
+            text: `${letter}. Phương án ${letter} của câu ${i + 1}`,
+            color: isAns && i % 2 === 0 ? 'FF0000' : undefined,
+            underline: isAns && i % 2 === 1,
+          },
+        ]);
+      }
+      if (i === 0) {
+        keyParagraphs.push([{ text: 'Lời giải: Áp dụng công thức nguyên hàm lũy thừa cơ bản.' }]);
+      }
+    }
+
+    keyParagraphs.push([{ text: 'PHẦN II. Câu trắc nghiệm đúng sai.', bold: true }]);
+    // Câu 13: Đánh dấu bằng màu đỏ trên ý Đúng (a, c Đúng; b, d Sai)
+    keyParagraphs.push([{ text: 'Câu 13. Cho hàm số f(x) = 2x + 1 liên tục trên R.' }]);
+    keyParagraphs.push([{ text: 'a) Nguyên hàm của f(x) là x^2 + x + C.', color: 'FF0000' }]);
+    keyParagraphs.push([{ text: 'b) Giá trị F(1) bằng 5 khi F(0) = 0.' }]);
+    keyParagraphs.push([{ text: 'c) Tích phân từ 0 đến 1 của f(x) bằng 2.', color: 'FF0000' }]);
+    keyParagraphs.push([{ text: 'd) Đạo hàm của f(x) bằng 4.' }]);
+
+    // Câu 14: Ghi nhãn (Đúng)/(Sai) in đậm ở cuối từng mệnh đề (a, b Đúng; c, d Sai)
+    keyParagraphs.push([{ text: 'Câu 14. Cho hàm số g(x) = cos(x) trên đoạn [0; pi].' }]);
+    keyParagraphs.push([{ text: 'a) Nguyên hàm của cos(x) là sin(x) + C. ' }, { text: '(Đúng)', bold: true }]);
+    keyParagraphs.push([{ text: 'b) Tích phân từ 0 đến pi/2 của cos(x) bằng 1. ' }, { text: '(Đúng)', bold: true }]);
+    keyParagraphs.push([{ text: 'c) Giá trị g(0) bằng 0. ' }, { text: '(Sai)', bold: true }]);
+    keyParagraphs.push([{ text: 'd) Hàm số g(x) nhận giá trị âm trên (0; pi/2). ' }, { text: '(Sai)', bold: true }]);
+
+    // Câu 15: Đánh dấu bằng gạch chân trên ý Đúng (a, b Đúng; c, d Sai)
+    keyParagraphs.push([{ text: 'Câu 15. Cho tích phân I = int_0^2 (3x^2) dx.' }]);
+    keyParagraphs.push([{ text: 'a) Giá trị của I bằng 8.', underline: true }]);
+    keyParagraphs.push([{ text: 'b) Nguyên hàm của 3x^2 là x^3 + C.', underline: true }]);
+    keyParagraphs.push([{ text: 'c) Nếu đổi cận từ 0 đến 1 thì kết quả bằng 3.' }]);
+    keyParagraphs.push([{ text: 'd) Tích phân từ 2 đến 0 bằng 8.' }]);
+
+    // Câu 16: Đáp án nằm trong mục Lời giải thật sự (a, b, d Đúng; c Sai)
+    keyParagraphs.push([{ text: 'Câu 16. Cho diện tích hình phẳng giới hạn bởi y = x^2, y = 0, x = 0, x = 3.' }]);
+    keyParagraphs.push([{ text: 'a) Diện tích hình phẳng bằng 9.' }]);
+    keyParagraphs.push([{ text: 'b) Công thức tích phân là int_0^3 x^2 dx.' }]);
+    keyParagraphs.push([{ text: 'c) Thể tích vật thể tròn xoay không phụ thuộc pi.' }]);
+    keyParagraphs.push([{ text: 'd) Hàm số y = x^2 không âm trên [0; 3].' }]);
+    keyParagraphs.push([{ text: 'Lời giải:', bold: true }]);
+    keyParagraphs.push([{ text: 'a) Đúng. Vì tích phân từ 0 đến 3 của x^2 bằng 9.' }]);
+    keyParagraphs.push([{ text: 'b) Đúng. Do x^2 >= 0 trên [0; 3].' }]);
+    keyParagraphs.push([{ text: 'c) Sai. Thể tích tròn xoay luôn có hệ số pi.' }]);
+    keyParagraphs.push([{ text: 'd) Đúng. Với mọi x thực thì x^2 >= 0.' }]);
+
+    keyParagraphs.push([{ text: 'PHẦN III. Câu trắc nghiệm trả lời ngắn.', bold: true }]);
+    const expectedShorts = ['12', '4,5', '-3', '10', '2,25', '7'];
+    for (let i = 0; i < 6; i += 1) {
+      keyParagraphs.push([{ text: `Câu ${17 + i}. Tính tích phân xác định bài ngắn số ${i + 1} với cận 0 đến ${i + 2}.` }]);
+      keyParagraphs.push([{ text: `Đáp án: ${expectedShorts[i]}` }]);
+    }
+
+    const keyDocxFile = await buildSyntheticDocxFile('Toan12_NguyenHam_CoDapAn.docx', keyParagraphs);
+    const keyRes = await parseAnswerKeyInput({ file: keyDocxFile, standalone: true });
+    assert.equal(keyRes.matched, true, 'Tệp đề đầy đủ .docx phải nhận diện được');
+
+    const merged = mergeAnswerKeyIntoQuestions(scannedExam.questions, keyRes.activeKey);
+    assert.equal(merged.matchedCount, 22, `Phải ghép đủ 22/22 câu (thực tế: ${merged.matchedCount})`);
+    assert.equal(merged.missingAfterCount, 0, 'Không được còn câu thiếu đáp án sau khi ghép');
+    assert.equal(
+      merged.explainsAddedCount,
+      2,
+      `Chỉ được thêm đúng 2 lời giải thật (Câu 1 & Câu 16), không tạo lời giải ảo (thực tế: ${merged.explainsAddedCount})`
+    );
+
+    const tfQs = merged.questions.filter((q) => q.qtype === 'tf');
+    assert.equal(tfQs.length, 4);
+    assert.deepEqual(tfQs[0].answer.values, [true, false, true, false], 'Câu 13 Đ/S (màu đỏ) phải đúng 4/4 ý');
+    assert.deepEqual(tfQs[1].answer.values, [true, true, false, false], 'Câu 14 Đ/S (nhãn đậm) phải đúng 4/4 ý');
+    assert.deepEqual(tfQs[2].answer.values, [true, true, false, false], 'Câu 15 Đ/S (gạch chân) phải đúng 4/4 ý');
+    assert.deepEqual(tfQs[3].answer.values, [true, true, false, true], 'Câu 16 Đ/S (trong Lời giải) phải đúng 4/4 ý');
+
+    const shortQs = merged.questions.filter((q) => q.qtype === 'short');
+    assert.deepEqual(
+      shortQs.map((q) => q.answer.accepted[0]),
+      expectedShorts,
+      '6 câu trả lời ngắn phải khớp đúng đáp số'
+    );
+    pass('E1. Ghép tệp đáp án đề đầy đủ .docx 22/22 câu (12 TN + 4 Đ/S đa kiểu + 6 TLN, 2 lời giải thật, 0 lời giải ảo)');
+  }
+
+  // E2. Đánh số lệch (1..22 liên tục vs 1..4 theo phần) & đảo thứ tự câu Đ/S -> khớp chuẩn theo nội dung đề
+  {
+    const examText = [
+      'PHẦN II. Câu trắc nghiệm đúng sai.',
+      'Câu 13. Khảo sát tính đơn điệu của hàm bậc ba y = x^3 - 3x trên tập số thực.',
+      'a) Đạo hàm y\' = 3x^2 - 3.',
+      'b) Hàm số đồng biến trên (-1; 1).',
+      'c) Hàm số đạt cực đại tại x = -1.',
+      'd) Giá trị cực tiểu bằng 2.',
+      'Câu 14. Xét đường thẳng d trong không gian Oxyz đi qua M(1; 2; 3).',
+      'a) Điểm M thuộc đường thẳng d.',
+      'b) Vectơ chỉ phương là u = (1; 0; 1).',
+      'c) Đường thẳng song song trục Oz.',
+      'd) Hình chiếu của M lên Oxy là (1; 2; 0).',
+    ].join('\n');
+    const scanned = scanRawQuizDeterministically(examText);
+    assert.equal(scanned.questions.length, 2);
+
+    // Tệp đáp án đánh lại số Câu 1, Câu 2 VÀ đảo thứ tự 2 câu
+    const keyParagraphs = [
+      [{ text: 'PHẦN II. Câu trắc nghiệm đúng sai.', bold: true }],
+      [{ text: 'Câu 1. Xét đường thẳng d trong không gian Oxyz đi qua M(1; 2; 3).' }],
+      [{ text: 'a) Điểm M thuộc đường thẳng d. (Đúng)' }],
+      [{ text: 'b) Vectơ chỉ phương là u = (1; 0; 1). (Đúng)' }],
+      [{ text: 'c) Đường thẳng song song trục Oz. (Sai)' }],
+      [{ text: 'd) Hình chiếu của M lên Oxy là (1; 2; 0). (Đúng)' }],
+      [{ text: 'Câu 2. Khảo sát tính đơn điệu của hàm bậc ba y = x^3 - 3x trên tập số thực.' }],
+      [{ text: 'a) Đạo hàm y\' = 3x^2 - 3. (Đúng)' }],
+      [{ text: 'b) Hàm số đồng biến trên (-1; 1). (Sai)' }],
+      [{ text: 'c) Hàm số đạt cực đại tại x = -1. (Đúng)' }],
+      [{ text: 'd) Giá trị cực tiểu bằng 2. (Sai)' }],
+    ];
+    const keyFile = await buildSyntheticDocxFile('DapAn_DaoThuTu.docx', keyParagraphs);
+    const keyRes = await parseAnswerKeyInput({ file: keyFile, standalone: true });
+    const merged = mergeAnswerKeyIntoQuestions(scanned.questions, keyRes.activeKey);
+    assert.equal(merged.matchedCount, 2);
+    assert.equal(merged.missingAfterCount, 0);
+    assert.deepEqual(merged.questions[0].answer.values, [true, false, true, false], 'Câu 13 phải khớp đúng đáp án theo nội dung dù bị đảo thứ tự');
+    assert.deepEqual(merged.questions[1].answer.values, [true, true, false, true], 'Câu 14 phải khớp đúng đáp án theo nội dung dù bị đảo thứ tự');
+    pass('E2. Ghép đáp án lệch đánh số + đảo thứ tự câu hỏi nhờ chỉ mục nội dung câu hỏi (byStem)');
+  }
+}
+
 await runRealKhktCorpusTests();
 runMarkdownAndDocTests();
 await runFingerprintAndDedupeTests();
 runHeaderAndRouterTests();
+await runFullExamAnswerKeyTests();
 
 process.stdout.write(`\nDONE: ${passed} passed, ${skipped} skipped.\n`);

@@ -50,6 +50,8 @@ export function parseBooleanFlag(val, { allowCheckmark = false } = {}) {
 export function parseTfAnswerString(raw) {
   const s = String(raw ?? '')
     .replace(COGNITIVE_TAG_RE, '')
+    .replace(/\*\*|__|\+\+/g, '')
+    .replace(/\*\s*(\(?\[?(?:đúng|sai|đ|s|true|false)\]?\)?)\s*\*/gi, '$1')
     .replace(/\s+/g, ' ')
     .trim();
   if (!s) return null;

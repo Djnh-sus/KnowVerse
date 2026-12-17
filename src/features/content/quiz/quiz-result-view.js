@@ -75,7 +75,7 @@ function buildSaveStatusBanner({ sb, saveErr, pendingSubmitId, onAttemptSaved, o
         }
         if (res.networkError) {
           retryBtn.disabled = false;
-          retryBtn.textContent = 'Thử lưu lại kết quả';
+          retryBtn.textContent = 'Gửi lại kết quả';
           showToast('Vẫn chưa có kết nối mạng. Thử lại sau vài giây.');
           return;
         }
@@ -84,7 +84,7 @@ function buildSaveStatusBanner({ sb, saveErr, pendingSubmitId, onAttemptSaved, o
         retryBtn.remove();
       },
     },
-    'Thử lưu lại kết quả'
+    'Gửi lại kết quả'
   );
 
   const bannerEl = h('div', { className: 'kv-banner-err kv-quiz-retry-banner' }, msgEl, retryBtn);
@@ -190,7 +190,7 @@ export function renderQuizResultView({
             className: 'kv-app-btn is-ghost kv-quiz-retry-wrong-btn',
             onClick: () => onRetryWrong(wrongRetryQuestions),
           },
-          `Làm lại các câu vừa sai (${wrongRetryQuestions.length})`
+          `Làm lại câu sai (${wrongRetryQuestions.length})`
         )
       : null;
 
@@ -210,7 +210,7 @@ export function renderQuizResultView({
                 onRetryHub();
               },
             },
-            'Chọn lọc & làm lượt mới'
+            'Chọn lại bộ lọc'
           ),
           h(
             'button',
@@ -233,7 +233,7 @@ export function renderQuizResultView({
               className: 'kv-app-btn is-primary',
               onClick: () => onRetrySame?.(),
             },
-            'Làm lại đề này'
+            'Làm lại đề'
           )
         )
     : h(
@@ -294,7 +294,7 @@ export function renderQuizResultView({
 
   const filterTabs = [
     { key: 'all', label: `Tất cả (${gradedItems.length})` },
-    { key: 'wrong', label: `Chỉ câu sai (${wrongCount})` },
+    { key: 'wrong', label: `Câu sai (${wrongCount})` },
     { key: 'not_full', label: `Chưa trọn điểm (${notFullCount})` },
   ];
 

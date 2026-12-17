@@ -1,11 +1,11 @@
 // src/features/upload/file-extract.js — Trích văn bản từ .md / .txt / .html / .docx / .json & chia đoạn ≤ 12.000 ký tự.
 // Bảo toàn định dạng **đậm**, *nghiêng*, ++gạch chân++, ~sub~, ^sup^ và bảng GFM (giữ nguyên ô trống) trên cả .docx lẫn .html.
-import { detectAndParseJsonInput } from './structure-scanner.js';
+import { detectAndParseJsonInput } from './scanner/json-importer.js';
 import {
   extractQuizFromDocxWithMeta,
   extractDocumentFromDocxWithMeta,
 } from './docx-clues.js';
-import { isAnswerKeyHeadingLine } from './answer-key-parser.js';
+import { isAnswerKeyHeadingLine } from './answer-key/key-set.js';
 import { buildGfmTableLines } from './shared/quiz-tokens.js';
 
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;

@@ -110,7 +110,7 @@ export function mountQuizBuilder(hostEl, { initialQuestions = [], onChange = nul
       h(
         'button',
         { type: 'button', className: 'kv-app-btn is-ghost is-sm', onClick: () => addQuestionAndEdit('tf') },
-        '+ Đúng / Sai (4 ý)'
+        '+ Đúng / Sai'
       ),
       h(
         'button',

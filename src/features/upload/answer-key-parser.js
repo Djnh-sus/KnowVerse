@@ -1,6 +1,10 @@
 // src/features/upload/answer-key-parser.js — Facade mỏng xuất toàn bộ API bộ đọc đáp án (tách ruột vào ./answer-key/*).
 import { parseAnswerKeyCore } from './answer-key/prose-core.js';
 import {
+  extractAnswerKeyFromFullExam,
+  mergeFullExamIntoAnswerKeyResult,
+} from './answer-key/full-exam-extractor.js';
+import {
   extractStructuredAnswerDocx,
   extractTablesFromXlsx,
   extractStructuredAnswerHtml,
@@ -72,10 +76,23 @@ export async function parseAnswerKeyInput({
     }
   }
 
-  return parseAnswerKeyCore({
+  const baseResult = parseAnswerKeyCore({
     lines: effLines,
     tables: effTables,
     standalone: effStandalone,
     preferredCode,
   });
+
+  if (effStandalone && (!baseResult.codes || baseResult.codes.length < 2)) {
+    const fullExamRes = await extractAnswerKeyFromFullExam({
+      file,
+      lines: file ? null : effLines,
+      tables: file ? null : effTables,
+    });
+    if (fullExamRes) {
+      return mergeFullExamIntoAnswerKeyResult(baseResult, fullExamRes);
+    }
+  }
+
+  return baseResult;
 }

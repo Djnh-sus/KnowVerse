@@ -123,17 +123,17 @@ export function renderStep1Picker({
   host.append(
     h(
       'div',
-      { className: 'kv-app-card kv-app-stack' },
-      h('div', { className: 'kv-app-field' }, h('span', { className: 'kv-app-label' }, 'Chọn môn học & khối'), sgp.element),
-      h('div', { className: 'kv-app-field' }, h('span', { className: 'kv-app-label' }, 'Chọn bài học'), lesSel.element),
-      h('div', { className: 'kv-app-field' }, h('span', { className: 'kv-app-label' }, 'Đăng vào mục nào'), kindTabs.element),
-      artifactRow
-    ),
-    h(
-      'div',
-      { className: 'kv-app-actions-end' },
-      h('button', { type: 'button', className: 'kv-app-btn is-ghost', onClick: () => modal.close() }, 'Hủy'),
-      nextBtn
+      { className: 'kv-shell-card kv-app-stack' },
+      h('div', { className: 'kv-app-field' }, h('span', { className: 'kv-app-label' }, 'Môn học và khối'), sgp.element),
+      h('div', { className: 'kv-app-field' }, h('span', { className: 'kv-app-label' }, 'Bài học (tùy chọn)'), lesSel.element),
+      h('div', { className: 'kv-app-field' }, h('span', { className: 'kv-app-label' }, 'Phân mục'), kindTabs.element),
+      artifactRow,
+      h(
+        'div',
+        { className: 'kv-app-actions-end' },
+        h('button', { type: 'button', className: 'kv-app-btn is-ghost', onClick: () => modal.close() }, 'Hủy'),
+        nextBtn
+      )
     )
   );
 

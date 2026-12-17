@@ -63,11 +63,13 @@
   padding: 9px 16px;
   border-radius: var(--radius-sm, 12px);
   border: 1px solid transparent;
-  font-size: 13.5px;
+  font-size: clamp(12.5px, 3.2vw, 13.5px);
   font-weight: 680;
   line-height: 1.2;
   text-align: center;
-  transition: background 0.15s var(--kv-ease-out), border-color 0.15s var(--kv-ease-out), transform 0.1s var(--kv-ease-out), opacity 0.15s ease;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background-color 0.15s var(--kv-ease-out), border-color 0.15s var(--kv-ease-out), transform 0.1s var(--kv-ease-out), opacity 0.15s ease;
 }
 
 .kv-app-btn:active:not(:disabled) {
@@ -98,14 +100,14 @@
 
 .kv-app-btn.is-sm {
   min-height: 36px;
-  padding: 6px 12px;
-  font-size: 12.5px;
+  padding: 6px clamp(9px, 2.6vw, 12px);
+  font-size: clamp(11.5px, 3vw, 12.5px);
 }
 
 .kv-btn-compact {
   min-height: 34px;
-  padding: 6px 12px;
-  font-size: 12.5px;
+  padding: 6px clamp(9px, 2.4vw, 12px);
+  font-size: clamp(11.5px, 2.9vw, 12.5px);
   border-radius: 10px;
 }
 

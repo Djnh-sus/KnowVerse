@@ -9,7 +9,7 @@ export function buildLessonSelectOptions(lessonList) {
     { value: '', label: UNASSIGNED_LESSON_LABEL },
     ...list.map((l) => ({
       value: l.id,
-      label: l.school_id ? `${l.title} (Riêng trường)` : l.title,
+      label: l.title,
     })),
   ];
 }

@@ -24,9 +24,9 @@ import { showToast } from '../../ui/toast.js';
 
 export { prepareRunQuestions, gradeSingleQuestion };
 
-function mountShareButton(modal, { mode, contributionId, classPostMeta, meta }) {
-  if (mode !== 'set' || !contributionId || !meta) return;
-  const shareBtn = classPostMeta?.postId
+function buildQuizShareButton({ mode, contributionId, classPostMeta, meta }) {
+  if (mode !== 'set' || !contributionId || !meta) return null;
+  return classPostMeta?.postId
     ? createShareActionButton({
         classPostId: classPostMeta.postId,
         scope: 'class',
@@ -43,7 +43,6 @@ function mountShareButton(modal, { mode, contributionId, classPostMeta, meta }) 
         authorId: meta.author_id || null,
         me: getMe(),
       });
-  if (shareBtn) modal.setHeaderExtra(shareBtn);
 }
 
 export function openQuizRunner(options = {}) {
@@ -119,6 +118,13 @@ export function openQuizRunner(options = {}) {
       let latestMyStars = Number(myStars) || 0;
       let lastAttemptCtx = null;
 
+      const syncHeaderShareAction = () => {
+        const shareBtn = latestContribMeta
+          ? buildQuizShareButton({ mode, contributionId, classPostMeta, meta: latestContribMeta })
+          : null;
+        modal.setHeaderExtra(shareBtn || null);
+      };
+
       const stopActiveAttempt = () => {
         if (!attemptCtrl) return;
         attemptCtrl.destroy();
@@ -189,6 +195,8 @@ export function openQuizRunner(options = {}) {
         attemptCtrl = mountQuizAttemptView({
           host,
           topStrip,
+          modal,
+          onRestoreHeader: syncHeaderShareAction,
           title,
           source,
           questions,
@@ -306,7 +314,7 @@ export function openQuizRunner(options = {}) {
 
           if (loaded.contribMeta) {
             latestContribMeta = loaded.contribMeta;
-            mountShareButton(modal, { mode, contributionId, classPostMeta, meta: loaded.contribMeta });
+            syncHeaderShareAction();
           }
 
           const { rawQuestions, resolvedLessonId, resolvedRevisionId, resolvedSubjectId, authorPresets } = loaded;

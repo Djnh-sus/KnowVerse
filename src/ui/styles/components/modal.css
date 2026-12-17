@@ -320,7 +320,25 @@ body:has(.kv-app-overlay.is-page:not([hidden])) #back {
 
 .kv-app-panel.is-page .kv-quiz-topstrip {
   width: min(880px, calc(100% - 28px));
-  margin: 14px auto 0;
+  margin: 10px auto 0;
+}
+
+.kv-app-panel.is-page.is-quiz-attempt > .kv-page-bar {
+  flex-wrap: nowrap;
+  padding-bottom: 4px;
+}
+
+.kv-app-panel.is-page.is-quiz-attempt > .kv-page-bar .kv-app-head-right {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.kv-app-panel.is-page.is-quiz-attempt .kv-quiz-topstrip {
+  margin-top: 6px;
+}
+
+.kv-app-panel.is-page.is-quiz-attempt .kv-manage-scroll {
+  padding-top: clamp(10px, 2vw, 18px);
 }
 
 /* Chế độ HTML Artifact toàn màn hình */

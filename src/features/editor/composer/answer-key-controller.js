@@ -88,7 +88,7 @@ export function renderAnswerMergeBanner(
     chunks.push(stats.missingAfterCount > 0 ? `còn ${stats.missingAfterCount} câu thiếu đáp án` : 'đủ đáp án');
     summaryText = `Tệp đáp án "${displayFile}"${selectedCode ? ` (Mã đề ${selectedCode})` : ''}: ${chunks.join(' · ')}.`;
   } else {
-    summaryText = `Đã nạp tệp đáp án "${displayFile}" (${keyCount} mục${selectedCode ? ` · Mã đề ${selectedCode}` : ''}) — sẽ tự ghép khi nạp đề hoặc quét AI.`;
+    summaryText = `Đã nạp tệp đáp án "${displayFile}" (${keyCount} mục${selectedCode ? ` · Mã đề ${selectedCode}` : ''}). Hệ thống sẽ tự ghép khi nạp đề hoặc quét AI.`;
   }
 
   const undoBtn = h(
@@ -229,7 +229,7 @@ export function createAnswerKeyController({
       setQuestions(cloneQuestionsSnapshot(store.snapshot));
     }
     syncLegacyState({ result: null, fileName: '', activeKey: null, snapshot: null, stats: null });
-    onButtonLabelChange?.('Nhập tệp đáp án riêng');
+    onButtonLabelChange?.('Nhập tệp đáp án riêng', '');
     renderBanner();
     if (hadSnapshot) {
       onQuestionsUpdated?.({ restored: true });
@@ -243,7 +243,7 @@ export function createAnswerKeyController({
 
   function resetSilent() {
     syncLegacyState({ result: null, fileName: '', activeKey: null, snapshot: null, stats: null });
-    onButtonLabelChange?.('Nhập tệp đáp án riêng');
+    onButtonLabelChange?.('Nhập tệp đáp án riêng', '');
     renderBanner();
   }
 
@@ -309,7 +309,7 @@ export function createAnswerKeyController({
         snapshot: hasPrevSnap ? store.snapshot : null,
         stats: null,
       });
-      onButtonLabelChange?.(`Đáp án: ${file.name} (Đổi tệp)`);
+      onButtonLabelChange?.(`Đáp án: ${file.name}`, file.name);
 
       if (existingQs.length > 0) {
         const baseQs = hasPrevSnap ? cloneQuestionsSnapshot(store.snapshot) : cloneQuestionsSnapshot(existingQs);

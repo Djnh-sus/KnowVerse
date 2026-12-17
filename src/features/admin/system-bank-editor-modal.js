@@ -36,7 +36,7 @@ export function openSystemBankEditorModal({
 
   openOverlay({
     id: 'kvSystemBankEditorOverlay',
-    title: isEdit ? 'Chỉnh sửa bộ đề hệ thống' : 'Thêm bài hệ thống',
+    title: isEdit ? 'Chỉnh sửa bộ đề hệ thống' : 'Thêm bộ đề hệ thống',
     subtitle: [subjectDisplayName, gradeLabel].filter(Boolean).join(' · '),
     size: 'full',
     closeOnBackdrop: false,
@@ -104,7 +104,7 @@ export function openSystemBankEditorModal({
               onSuccessClose: () => modal.close(),
             }),
         },
-        isEdit ? 'Lưu thay đổi' : 'Lưu bài hệ thống'
+        isEdit ? 'Lưu thay đổi' : 'Lưu bộ đề'
       );
       modal.setHeaderExtra(statusBadge, cancelBtn, saveBtn);
 

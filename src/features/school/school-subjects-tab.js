@@ -27,6 +27,19 @@ import {
   createSubjectDetailNavController,
   buildGradeScopeSlidingTabs,
 } from '../shared/subject-crud-parts.js';
+import {
+  readDismissedSuggestionIds,
+  addDismissedSuggestionIds,
+  formatSuggestionPreviewNames,
+  createSystemSuggestionCard,
+} from '../shared/system-suggestion-banner.js';
+import {
+  fetchActiveSystemSubjects,
+  buildSystemSubjectImportCatalog,
+  filterUndismissedSystemSubjects,
+  importSystemSubjectGroupsToSchool,
+} from './school-subject-import-service.js';
+import { buildSchoolSubjectImportDrawer } from './school-subject-import-drawer.js';
 import { createAsyncTabController } from '../../ui/async-tab-controller.js';
 import {
   createCustomSelect,
@@ -81,13 +94,14 @@ function buildCreateCustomSubjectDrawer({
   getCachedClassesByGrade,
   getHasClassSubjects,
   localCleanups,
+  onWillOpen = null,
   onCreated,
 }) {
   const maxPerGrade = getMaxSubjectsPerGrade();
   const visiblePredicate = (r) => isSchoolVisibleSubject(r, activeSchoolId);
 
   const nameSlugFields = createSubjectNameSlugFields({
-    fullNamePlaceholder: 'Tên đầy đủ môn riêng (VD: Chuyên đề STEM)',
+    fullNamePlaceholder: 'Tên đầy đủ môn học (VD: Chuyên đề STEM)',
     shortNamePlaceholder: 'Tên viết tắt (VD: STEM, tối đa 6 ký tự)',
     slugPlaceholder: 'Mã slug (tự sinh)',
   });
@@ -147,14 +161,20 @@ function buildCreateCustomSubjectDrawer({
   syncCapacityHint();
 
   const createDrawer = h('div', { className: 'kv-drawer-card', hidden: true });
+  const closeCreateDrawer = () => {
+    createDrawer.hidden = true;
+    toggleCreateBtn.textContent = '+ Thêm môn học';
+  };
   const toggleCreateBtn = h(
     'button',
     {
       type: 'button',
       className: 'kv-app-btn is-primary is-sm',
       onClick: () => {
-        createDrawer.hidden = !createDrawer.hidden;
-        toggleCreateBtn.textContent = createDrawer.hidden ? '+ Tạo môn riêng' : 'Đóng khung tạo';
+        const nextOpen = createDrawer.hidden;
+        if (nextOpen) onWillOpen?.();
+        createDrawer.hidden = !nextOpen;
+        toggleCreateBtn.textContent = createDrawer.hidden ? '+ Thêm môn học' : 'Đóng khung thêm';
         if (!createDrawer.hidden) {
           syncCapacityHint();
           syncGradeClassOptions(false);
@@ -162,7 +182,7 @@ function buildCreateCustomSubjectDrawer({
         }
       },
     },
-    '+ Tạo môn riêng'
+    '+ Thêm môn học'
   );
 
   const createSubBtn = h(
@@ -195,7 +215,7 @@ function buildCreateCustomSubjectDrawer({
         createSubBtn.textContent = 'Đang chọn biểu tượng AI...';
         try {
           const visuals = await generateSubjectVisuals(sb, { name: shortName, fullName });
-          createSubBtn.textContent = 'Đang tạo môn riêng...';
+          createSubBtn.textContent = 'Đang thêm môn học...';
           const res = await sb.rpc('school_create_subject', {
             p_school: activeSchoolId,
             p_name: shortName,
@@ -241,8 +261,8 @@ function buildCreateCustomSubjectDrawer({
           });
           styleFields.reset();
           createDrawer.hidden = true;
-          toggleCreateBtn.textContent = '+ Tạo môn riêng';
-          showToast(`Đã tạo môn riêng "${fullName}" (${shortName}).`);
+          toggleCreateBtn.textContent = '+ Thêm môn học';
+          showToast(`Đã thêm môn "${fullName}" (${shortName}).`);
           invalidateDataCache();
           loadForCurrentState({ force: true });
           await onCreated();
@@ -250,15 +270,15 @@ function buildCreateCustomSubjectDrawer({
           showToast(translateError(err));
         } finally {
           createSubBtn.disabled = false;
-          createSubBtn.textContent = 'Tạo môn riêng';
+          createSubBtn.textContent = 'Lưu môn học';
         }
       },
     },
-    'Tạo môn riêng'
+    'Lưu môn học'
   );
 
   createDrawer.append(
-    h('span', { className: 'kv-app-card-title' }, 'Tạo môn riêng của trường (chỉ thành viên trường thấy)'),
+    h('span', { className: 'kv-app-card-title' }, 'Thêm môn học cho trường'),
     nameSlugFields.element,
     h(
       'div',
@@ -276,7 +296,7 @@ function buildCreateCustomSubjectDrawer({
     h('div', { className: 'kv-app-actions-end' }, createSubBtn)
   );
 
-  return { createDrawer, toggleCreateBtn, syncCapacityHint };
+  return { createDrawer, toggleCreateBtn, closeCreateDrawer, syncCapacityHint };
 }
 
 function renderAllGradesScope(subStage, {
@@ -413,18 +433,18 @@ function renderAllGradesScope(subStage, {
   const metaCard = buildSubjectMetaEditorCard({
     sb,
     group,
-    title: 'Tên hiển thị môn riêng',
-    fullNamePlaceholder: 'Tên đầy đủ môn riêng',
+    title: 'Tên hiển thị',
+    fullNamePlaceholder: 'Tên đầy đủ môn học',
     shortNamePlaceholder: 'Tên viết tắt (VD: STEM)',
-    savedToast: (nextFull, nextShort) => `Đã cập nhật tên môn riêng: ${nextFull} (${nextShort}).`,
+    savedToast: (nextFull, nextShort) => `Đã cập nhật tên môn: ${nextFull} (${nextShort}).`,
     onSaved: () => reloadAndRender(0),
   });
 
   const styleCard = buildSubjectStyleEditorCard({
     sb,
     group,
-    title: 'Màu sắc môn riêng',
-    savedToast: `Đã lưu màu cho môn riêng ${group.fullName}.`,
+    title: 'Màu sắc môn học',
+    savedToast: `Đã lưu màu cho môn ${group.fullName}.`,
     onSaved: () => reloadAndRender(0),
   });
   localCleanups.push(() => styleCard.destroy());
@@ -434,13 +454,13 @@ function renderAllGradesScope(subStage, {
     group,
     title: 'Hiển thị & Quản lý bài học',
     desc: 'Chọn từng khối ở trên để quản lý bài học và lớp áp dụng.',
-    toastHidden: 'Đã ẩn môn riêng.',
-    toastShown: 'Đã hiện lại môn riêng.',
-    deleteButtonLabel: 'Xóa môn riêng',
-    deleteTitle: `Xóa môn riêng "${group.name}"?`,
-    deleteMessage: `Xóa toàn bộ các khối của môn riêng "${group.name}"? (Nếu đã có bài đóng góp, hãy dùng nút Ẩn.)`,
-    deleteConfirmText: 'Xóa môn riêng',
-    toastDeleted: `Đã xóa môn riêng ${group.name}.`,
+    toastHidden: 'Đã ẩn môn học.',
+    toastShown: 'Đã hiện lại môn học.',
+    deleteButtonLabel: 'Xóa môn học',
+    deleteTitle: `Xóa môn "${group.name}"?`,
+    deleteMessage: `Xóa toàn bộ các khối của môn "${group.name}"? (Nếu đã có bài đóng góp, hãy dùng nút Ẩn.)`,
+    deleteConfirmText: 'Xóa môn học',
+    toastDeleted: `Đã xóa môn ${group.name}.`,
     onAfterHide: () => reloadAndRender(0),
     onAfterDelete: async () => {
       onClearActiveGroup();
@@ -470,7 +490,7 @@ function renderSingleGradeScope(subStage, {
   if (!subRow) {
     if (group.isCustom) {
       subStage.appendChild(
-        renderStateBox('empty', `Môn riêng "${group.name}" hiện chưa mở ở Khối ${gradeNum}.`, {
+        renderStateBox('empty', `Môn "${group.name}" hiện chưa mở ở Khối ${gradeNum}.`, {
           label: `+ Bật cho Khối ${gradeNum}`,
           onClick: async () => {
             const res = await sb.rpc('school_create_subject', {
@@ -485,7 +505,7 @@ function renderSingleGradeScope(subStage, {
             });
             if (res.error) showToast(translateError(res.error));
             else {
-              showToast(`Đã mở môn riêng "${group.name}" cho Khối ${gradeNum}.`);
+              showToast(`Đã mở môn "${group.name}" cho Khối ${gradeNum}.`);
               invalidateDataCache();
               loadForCurrentState({ force: true });
               await reloadAndRender(0);
@@ -672,6 +692,7 @@ function renderSingleGradeScope(subStage, {
   const lessonsCard = h('div', { className: 'kv-app-card kv-app-stack kv-assign-card' });
   const lessonDispose = renderLessonsManager(lessonsCard, {
     fixedSubjectId: subRow.id,
+    subjectMeta: subRow,
     schoolId: activeSchoolId,
   });
   if (typeof lessonDispose === 'function') localCleanups.push(lessonDispose);
@@ -743,7 +764,7 @@ function renderSingleGradeScope(subStage, {
                 onClick: () => {
                   openConfirmDialog({
                     title: `Xóa ${group.name} Khối ${gradeNum}?`,
-                    message: `Xóa môn riêng "${group.name}" ở Khối ${gradeNum}?`,
+                    message: `Xóa môn "${group.name}" ở Khối ${gradeNum}?`,
                     confirmText: 'Xóa',
                     danger: true,
                     onConfirm: async () => {
@@ -784,6 +805,7 @@ export async function renderSchoolSubjectsTab({
   let kindFilter = 'all';
   let teachers = [];
   let cachedSubs = [];
+  let cachedSystemSubs = [];
   let cachedSstBySub = new Map();
   let cachedClassesByGrade = new Map();
   let cachedClassIdsBySubject = new Map();
@@ -829,7 +851,7 @@ export async function renderSchoolSubjectsTab({
     }
     if (subRes.error) throw subRes.error;
 
-    const [tList, sstRes, classesRes] = await Promise.all([
+    const [tList, sstRes, classesRes, sysSubs] = await Promise.all([
       fetchSchoolTeachers(activeSchoolId),
       sb
         .from('school_subject_teachers')
@@ -842,6 +864,7 @@ export async function renderSchoolSubjectsTab({
         .eq('is_archived', false)
         .order('grade_id')
         .order('name'),
+      fetchActiveSystemSubjects(sb).catch(() => []),
     ]);
     if (sstRes.error && !isMissingSchemaError(sstRes.error)) throw sstRes.error;
     if (classesRes.error && !isMissingSchemaError(classesRes.error)) throw classesRes.error;
@@ -885,6 +908,7 @@ export async function renderSchoolSubjectsTab({
     return {
       teachers: tList || [],
       subs: subRes.data || [],
+      systemSubs: sysSubs || [],
       sstBySub: sstMap,
       classesByGrade,
       classIdsBySubject,
@@ -985,48 +1009,85 @@ export async function renderSchoolSubjectsTab({
     });
 
     clearEl(bodyHost);
-    const { createDrawer, toggleCreateBtn } = buildCreateCustomSubjectDrawer({
+    let importDrawerCtrl = null;
+    const { createDrawer, toggleCreateBtn, closeCreateDrawer } = buildCreateCustomSubjectDrawer({
       sb,
       activeSchoolId,
       getCachedSubs: () => cachedSubs,
       getCachedClassesByGrade: () => cachedClassesByGrade,
       getHasClassSubjects: () => hasClassSubjects,
       localCleanups,
+      onWillOpen: () => importDrawerCtrl?.close?.(),
       onCreated: () => reloadAndRender(0),
     });
 
-    const syncCommonBtn = h(
-      'button',
-      {
-        type: 'button',
-        className: 'kv-app-btn is-ghost is-sm',
-        onClick: async () => {
-          syncCommonBtn.disabled = true;
+    importDrawerCtrl = buildSchoolSubjectImportDrawer({
+      sb,
+      schoolId: activeSchoolId,
+      getCachedSchoolSubs: () => cachedSubs,
+      getCachedSystemRows: () => cachedSystemSubs,
+      onWillOpen: () => closeCreateDrawer(),
+      onImported: () => reloadAndRender(0),
+    });
+    localCleanups.push(() => importDrawerCtrl.destroy());
+
+    const suggestHost = h('div', { className: 'kv-sys-suggest-slot', hidden: true });
+
+    const renderSubjectSuggestionBanner = () => {
+      clearEl(suggestHost);
+      suggestHost.hidden = true;
+      if (!cachedSystemSubs.length) return;
+
+      const storageKey = `knowverse_dismissed_sys_subjects:${activeSchoolId}`;
+      const catalog = buildSystemSubjectImportCatalog(cachedSystemSubs, cachedSubs);
+      const dismissed = readDismissedSuggestionIds(storageKey);
+      const { visibleGroups, visibleRowIds } = filterUndismissedSystemSubjects(catalog, dismissed);
+      if (!visibleGroups.length) return;
+
+      const previewNames = visibleGroups.map((g) =>
+        g.isPartialMissing ? `${g.fullName} (Khối ${g.missingGrades.join(' · ')})` : g.fullName
+      );
+      const card = createSystemSuggestionCard({
+        title: `Hệ thống có ${visibleGroups.length} môn học mới`,
+        summary: formatSuggestionPreviewNames(previewNames, { maxShow: 3, unit: 'môn' }),
+        onAddAll: async () => {
           try {
-            const { data, error } = await sb.rpc('school_sync_common_subjects', {
-              p_school: activeSchoolId,
+            const res = await importSystemSubjectGroupsToSchool({
+              sb,
+              schoolId: activeSchoolId,
+              selectedGroups: visibleGroups,
             });
-            if (error) throw error;
-            const added = Number(data) || 0;
-            showToast(
-              added > 0
-                ? `Đã bổ sung ${added} môn chung mới vào danh sách của trường.`
-                : 'Trường đã có đủ các môn chung hiện hành.'
-            );
-            if (added > 0) {
+            const msg =
+              res.insertedSubjects > 0
+                ? res.limitSkipped > 0
+                  ? `Đã thêm ${res.insertedSubjects} môn học mới (${res.limitSkipped} môn vượt trần 23 môn/khối).`
+                  : `Đã thêm ${res.insertedSubjects} môn học mới từ hệ thống.`
+                : res.limitSkipped > 0
+                  ? 'Không thể thêm do khối đã đạt tối đa 23 môn.'
+                  : 'Trường đã có đủ các môn đề xuất.';
+            showToast(msg, 3800);
+            if (res.insertedSubjects > 0) {
               invalidateDataCache();
               loadForCurrentState({ force: true });
-              await reloadAndRender(0);
             }
+            await reloadAndRender(0);
           } catch (err) {
-            showToast(translateError(err));
-          } finally {
-            syncCommonBtn.disabled = false;
+            showToast(translateError(err, 'Không thêm được môn học từ hệ thống.'), 4200);
           }
         },
-      },
-      'Đồng bộ môn chung'
-    );
+        onPick: () => {
+          closeCreateDrawer();
+          importDrawerCtrl.open();
+        },
+        onDismiss: () => {
+          addDismissedSuggestionIds(storageKey, visibleRowIds);
+          clearEl(suggestHost);
+          suggestHost.hidden = true;
+        },
+      });
+      suggestHost.appendChild(card);
+      suggestHost.hidden = false;
+    };
 
     const kindTabs = createSlidingTabs({
       ariaLabel: 'Lọc trạng thái môn học',
@@ -1046,19 +1107,22 @@ export async function renderSchoolSubjectsTab({
     bodyHost.append(
       h(
         'div',
-        { className: 'kv-inline-form', style: { justifyContent: 'space-between', alignItems: 'center' } },
+        { className: 'kv-inline-form kv-school-sub-toolbar', style: { justifyContent: 'space-between', alignItems: 'center' } },
         kindTabs.element,
-        h('div', { className: 'kv-pill-row' }, syncCommonBtn, toggleCreateBtn)
+        h('div', { className: 'kv-pill-row kv-school-sub-toolbar-actions' }, importDrawerCtrl.toggleBtn, toggleCreateBtn)
       ),
+      importDrawerCtrl.drawer,
       createDrawer,
       h(
         'p',
         { className: 'kv-app-meta', style: { margin: 0 } },
         'Mọi thay đổi tại đây chỉ áp dụng trong phạm vi trường.'
       ),
+      suggestHost,
       listWrap
     );
 
+    renderSubjectSuggestionBanner();
     drawGroupedList();
   }
 
@@ -1180,6 +1244,7 @@ export async function renderSchoolSubjectsTab({
     onRender: (data, { args }) => {
       teachers = data.teachers;
       cachedSubs = data.subs;
+      cachedSystemSubs = data.systemSubs || [];
       cachedSstBySub = data.sstBySub;
       cachedClassesByGrade = data.classesByGrade;
       cachedClassIdsBySubject = data.classIdsBySubject;

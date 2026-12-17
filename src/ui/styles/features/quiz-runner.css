@@ -5,24 +5,25 @@
 
 .kv-quiz-topstrip {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding-bottom: 10px;
-  margin-bottom: 10px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 6px;
   border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.14));
   flex-shrink: 0;
 }
 
 .kv-quiz-timer {
-  padding: 5px 12px;
+  padding: 5px clamp(8px, 2.4vw, 12px);
   border-radius: 999px;
   border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.24));
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--kv-glass-surface-raised, #18181b);
   font-weight: 700;
-  font-size: 13.5px;
+  font-size: clamp(11.5px, 3vw, 13px);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .kv-quiz-timer.is-urgent {
@@ -34,8 +35,8 @@
 .kv-q-card {
   padding: 18px 20px;
   border-radius: 16px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
-  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--kv-glass-border, rgba(255, 255, 255, 0.14));
+  background: var(--kv-glass-surface-raised, #18181b);
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -53,26 +54,31 @@
 }
 
 .kv-q-card .kv-q-num-badge {
-  font-size: 14px;
+  font-size: clamp(12.5px, 3.2vw, 14px);
   font-weight: 760;
-  padding: 6px 14px;
+  padding: 5px clamp(10px, 2.8vw, 14px);
   letter-spacing: 0.01em;
   background: rgba(255, 255, 255, 0.1);
   border-color: rgba(255, 255, 255, 0.24);
   color: #ffffff;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .kv-q-card .kv-q-type-tag {
-  font-size: 12.5px;
+  font-size: clamp(11.5px, 3vw, 12.5px);
+  white-space: nowrap;
 }
 
 .kv-q-card .kv-q-report-btn {
-  font-size: 11.5px;
+  font-size: clamp(11px, 2.9vw, 12px);
   font-weight: 560;
-  padding: 3px 8px;
+  padding: 3px 6px;
   border-radius: 8px;
   color: var(--muted, #9aa3b2);
-  opacity: 0.78;
+  opacity: 0.82;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .kv-q-card .kv-q-report-btn:hover {
@@ -380,11 +386,14 @@
 
 @media (max-width: 560px) {
   .kv-quiz-topstrip {
-    gap: 8px;
+    gap: 6px;
   }
-  .kv-quiz-top-right {
-    width: 100%;
-    justify-content: space-between;
+  .kv-q-card {
+    padding: 14px 12px;
+    gap: 11px;
+  }
+  .kv-q-head {
+    gap: 6px 8px;
   }
   .kv-q-opt-static {
     flex-wrap: wrap;

@@ -42,13 +42,14 @@
   min-height: 34px;
   padding: 5px 12px;
   border-radius: 999px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
-  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--kv-glass-border, rgba(255, 255, 255, 0.14));
+  background: var(--kv-glass-surface-raised, #18181b);
   color: var(--muted, #9aa3b2);
   font: inherit;
-  font-size: 12.5px;
+  font-size: clamp(11.5px, 2.9vw, 12.5px);
   font-weight: 640;
   white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   transition:
     background-color 160ms var(--kv-ease-out),
@@ -152,13 +153,14 @@
   min-height: 40px;
   padding: 8px 12px;
   border-radius: 11px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
-  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--kv-glass-border, rgba(255, 255, 255, 0.14));
+  background: var(--kv-glass-surface-raised, #18181b);
   color: var(--text, #eef1f6);
   font: inherit;
-  font-size: 13px;
+  font-size: clamp(12px, 3vw, 13px);
   font-weight: 620;
   text-align: center;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background-color 160ms var(--kv-ease-out),
@@ -180,7 +182,48 @@
 
 .kv-sysbank-upload-main.is-drag {
   border-color: rgba(255, 255, 255, 0.62);
-  background: rgba(255, 255, 255, 0.09);
+  background: var(--kv-glass-surface-hover, #242429);
+}
+
+/* Màn quản lý bộ đề hệ thống (gộp Xem / Chỉnh sửa / Xóa) */
+.kv-sysbank-manage-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+}
+
+.kv-sysbank-manage-head-main {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.kv-sysbank-manage-actions {
+  flex-shrink: 0;
+  gap: 8px;
+}
+
+.kv-sysbank-inline-bar {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 13px;
+  border: 1px solid var(--kv-glass-border, rgba(255, 255, 255, 0.14));
+  background: var(--kv-glass-surface, #111113);
+}
+
+.kv-sysbank-inline-bar-left,
+.kv-sysbank-inline-bar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .kv-sysbank-upload-tools {
@@ -260,8 +303,8 @@
   gap: 10px;
   padding: 15px 16px;
   border-radius: 15px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
-  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--kv-glass-border, rgba(255, 255, 255, 0.14));
+  background: var(--kv-glass-surface-raised, #18181b);
   min-width: 0;
 }
 
@@ -288,8 +331,8 @@
   flex-wrap: wrap;
   padding: 8px 10px;
   border-radius: 12px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
-  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--kv-glass-border, rgba(255, 255, 255, 0.12));
+  background: var(--kv-glass-surface-raised, #18181b);
 }
 
 .kv-sysbank-picker-subbar[hidden] {
@@ -407,12 +450,11 @@
     margin-left: 0;
     width: 100%;
   }
-  .kv-sysbank-toolbar-actions > .kv-app-btn,
-  .kv-sysbank-set-actions > .kv-app-btn {
+  .kv-sysbank-toolbar-actions > .kv-app-btn {
     flex: 1 1 auto;
   }
   .kv-sysbank-set-actions {
-    width: 100%;
+    width: auto;
   }
   .kv-dedupe-cluster-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -432,6 +474,15 @@
   }
   .kv-sysbank-upload-tools > .kv-pill-row > .kv-app-btn {
     flex: 1 1 auto;
+  }
+  .kv-sysbank-manage-actions {
+    width: 100%;
+  }
+  .kv-sysbank-manage-actions > .kv-app-btn {
+    flex: 1 1 auto;
+  }
+  .kv-sysbank-inline-bar {
+    padding: 8px 10px;
   }
   .kv-sysbank-q-item {
     padding: 12px;

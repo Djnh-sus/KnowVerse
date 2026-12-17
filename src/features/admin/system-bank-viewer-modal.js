@@ -45,7 +45,7 @@ export function countSystemQuestionsByType(questions = []) {
 
 export function formatQtypeBreakdown({ mcq = 0, tf = 0, short = 0 } = {}) {
   const parts = [
-    mcq > 0 ? `${mcq} NLC` : '',
+    mcq > 0 ? `${mcq} TN` : '',
     tf > 0 ? `${tf} Đ/S` : '',
     short > 0 ? `${short} TLN` : '',
   ].filter(Boolean);
@@ -182,7 +182,7 @@ export function buildSystemSetTagBadges(set, lessonsById = new Map(), { maxLesso
   return chips;
 }
 
-function renderViewerQuestionRow(q, displayIndex, { sb, dupCountByCluster, varCountByCluster }) {
+export function renderSystemBankQuestionCard(q, displayIndex, { sb, dupCountByCluster, varCountByCluster }) {
   const dupPeers = q.dedupe_cluster_id ? dupCountByCluster.get(q.dedupe_cluster_id) || 0 : 0;
   const varPeers = q.variant_cluster_id ? varCountByCluster.get(q.variant_cluster_id) || 0 : 0;
 
@@ -200,6 +200,34 @@ function renderViewerQuestionRow(q, displayIndex, { sb, dupCountByCluster, varCo
     sb,
     variant: 'bank',
     extraBadges,
+  });
+}
+
+export function launchSystemBankTryQuiz({ detail, questions, subject, subjectDisplayName }) {
+  if (typeof window.KV_CONTENT?.openQuiz !== 'function') {
+    showToast('Trình làm bài chưa sẵn sàng.');
+    return;
+  }
+  const preloadedQuestions = (Array.isArray(questions) ? questions : [])
+    .filter((q) => q.valid !== false && !q.hidden)
+    .map((q, idx) => ({
+      ...q,
+      position: q.position || idx + 1,
+      set_id: detail.id,
+      set_title: detail.title,
+      question_source: 'system_bank',
+    }));
+  if (!preloadedQuestions.length) {
+    showToast('Bộ đề chưa có câu hợp lệ để làm thử.');
+    return;
+  }
+  window.KV_CONTENT.openQuiz({
+    mode: 'system_bank',
+    source: 'system_bank',
+    preloadedQuestions,
+    title: detail.title,
+    subjectId: subject?.id || detail.subject_id || null,
+    subjectName: subjectDisplayName || 'Môn học',
   });
 }
 
@@ -290,33 +318,8 @@ export function openSystemBankViewerModal({
                   {
                     type: 'button',
                     className: 'kv-app-btn is-primary is-sm',
-                    onClick: () => {
-                      if (typeof window.KV_CONTENT?.openQuiz !== 'function') {
-                        showToast('Trình làm bài chưa sẵn sàng.');
-                        return;
-                      }
-                      const preloadedQuestions = questions
-                        .filter((q) => q.valid !== false && !q.hidden)
-                        .map((q, idx) => ({
-                          ...q,
-                          position: q.position || idx + 1,
-                          set_id: detail.id,
-                          set_title: detail.title,
-                          question_source: 'system_bank',
-                        }));
-                      if (!preloadedQuestions.length) {
-                        showToast('Bộ đề chưa có câu hợp lệ để làm thử.');
-                        return;
-                      }
-                      window.KV_CONTENT.openQuiz({
-                        mode: 'system_bank',
-                        source: 'system_bank',
-                        preloadedQuestions,
-                        title: detail.title,
-                        subjectId: subject?.id || detail.subject_id || null,
-                        subjectName: subjectDisplayName || 'Môn học',
-                      });
-                    },
+                    onClick: () =>
+                      launchSystemBankTryQuiz({ detail, questions, subject, subjectDisplayName }),
                   },
                   'Làm thử'
                 )
@@ -367,7 +370,7 @@ export function openSystemBankViewerModal({
 
           const typeFilterDefs = [
             { key: 'all', label: `Tất cả (${counts.total})` },
-            counts.mcq > 0 ? { key: 'mcq', label: `NLC (${counts.mcq})` } : null,
+            counts.mcq > 0 ? { key: 'mcq', label: `TN (${counts.mcq})` } : null,
             counts.tf > 0 ? { key: 'tf', label: `Đ/S (${counts.tf})` } : null,
             counts.short > 0 ? { key: 'short', label: `TLN (${counts.short})` } : null,
           ].filter(Boolean);
@@ -438,7 +441,7 @@ export function openSystemBankViewerModal({
             } else {
               filtered.forEach(({ q, num }) => {
                 qListHost.appendChild(
-                  renderViewerQuestionRow(q, num, { sb, dupCountByCluster, varCountByCluster })
+                  renderSystemBankQuestionCard(q, num, { sb, dupCountByCluster, varCountByCluster })
                 );
               });
             }

@@ -62,7 +62,7 @@ export function mountPreviewQuestionCard(
 
   const head = h(
     'div',
-    { className: 'kv-q-head is-single-action' },
+    { className: 'kv-q-head kv-q-builder-head' },
     h(
       'div',
       { className: 'kv-pill-row' },

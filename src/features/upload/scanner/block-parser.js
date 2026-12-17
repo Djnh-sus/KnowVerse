@@ -2,7 +2,7 @@
 import { markdownToDoc } from '../../editor/markdown-bridge.js';
 import { normalizeIncomingQuestion } from '../../editor/quiz-builder.js';
 import { cleanHtmlToMarkdown } from '../html-cleaner.js';
-import { normalizeShortAnswerValue } from '../answer-key-parser.js';
+import { normalizeShortAnswerValue } from '../answer-key/key-set.js';
 import {
   LETTERS,
   TF_LETTERS,
@@ -10,6 +10,7 @@ import {
   parseTfAnswerString,
   cleanStemHeadingPrefix,
   stripFullBodyUnderline,
+  stripMarkdownWrappers,
   isGfmTableLine,
   inspectOptionClue,
 } from '../shared/quiz-tokens.js';
@@ -84,8 +85,8 @@ function extractInlineTfMarker(rawText) {
   let optText = String(rawText || '').trim();
   let val = null;
 
-  const leadTrue = /^(?:(?:\[|\()?(?:đúng|đ|true)(?:\]|\))?)\s*[:\-–]?\s+/i;
-  const leadFalse = /^(?:(?:\[|\()?(?:sai|s|false)(?:\]|\))?)\s*[:\-–]?\s+/i;
+  const leadTrue = /^(?:(?:\*\*|__|\*)\s*)?(?:(?:\[|\()?(?:đúng|đ|true)(?:\]|\))?)(?:\s*(?:\*\*|__|\*))?\s*[:\-–]?\s+/i;
+  const leadFalse = /^(?:(?:\*\*|__|\*)\s*)?(?:(?:\[|\()?(?:sai|s|false)(?:\]|\))?)(?:\s*(?:\*\*|__|\*))?\s*[:\-–]?\s+/i;
   if (leadTrue.test(optText)) {
     val = true;
     optText = optText.replace(leadTrue, '').trim();
@@ -94,8 +95,10 @@ function extractInlineTfMarker(rawText) {
     optText = optText.replace(leadFalse, '').trim();
   }
 
-  const tailTrue = /(?:\s*(?:\[đúng\]|\(đúng\)|\(đ\)|\[đ\]|\[true\]|\(true\)|(?:->|=>|[-–—:])\s*(?:đúng|đ|true)))\s*\.?$/i;
-  const tailFalse = /(?:\s*(?:\[sai\]|\(sai\)|\(s\)|\[s\]|\[false\]|\(false\)|(?:->|=>|[-–—:])\s*(?:sai|s|false)))\s*\.?$/i;
+  const tailTrue =
+    /(?:\s*(?:\*\*|__|\*)?\s*(?:\[đúng\]|\(đúng\)|\(đ\)|\[đ\]|\[true\]|\(true\)|(?:->|=>|[-–—:])\s*(?:\*\*|__|\*)?\s*(?:đúng|đ|true))\s*(?:\*\*|__|\*)?)\s*\.?$/i;
+  const tailFalse =
+    /(?:\s*(?:\*\*|__|\*)?\s*(?:\[sai\]|\(sai\)|\(s\)|\[s\]|\[false\]|\(false\)|(?:->|=>|[-–—:])\s*(?:\*\*|__|\*)?\s*(?:sai|s|false))\s*(?:\*\*|__|\*)?)\s*\.?$/i;
   if (val === null && tailTrue.test(optText)) {
     val = true;
     optText = optText.replace(tailTrue, '').trim();
@@ -105,6 +108,70 @@ function extractInlineTfMarker(rawText) {
   }
 
   return { optText, val };
+}
+
+function extractTfValuesFromExplain(explainLines) {
+  if (!Array.isArray(explainLines) || !explainLines.length) return null;
+  const joined = explainLines.join('\n');
+  const direct = parseTfAnswerString(joined);
+  if (direct && direct.filter((v) => typeof v === 'boolean').length >= 2) return direct;
+
+  const vals = [null, null, null, null];
+  let hits = 0;
+  for (const rawLine of explainLines) {
+    const ln = stripMarkdownWrappers(rawLine).replace(
+      /\*\s*(\(?\[?(?:đúng|sai|đ|s|true|false)\]?\)?)\s*\*/gi,
+      '$1'
+    );
+    const m = ln.match(/^(?:[-*+•]\s*)?(?:(?:ý|mệnh\s+đề)\s+)?(?:\(([a-d])\)|([a-d])[.):])\s+(.+)$/i);
+    if (!m) continue;
+    const idx = TF_LETTERS.indexOf((m[1] || m[2] || '').toLowerCase());
+    if (idx < 0) continue;
+    const body = m[3].trim();
+    const isTrue =
+      /^(?:(?:\[|\()?(?:đúng|true)(?:\]|\))?|(?:\[|\()(?:đ)(?:\]|\)))(?:\s*[:.\-–,;]|$|\s+)/i.test(body) ||
+      /(?:\s*(?:\[đúng\]|\(đúng\)|\(đ\)|\[đ\]|\[true\]|\(true\)|(?:->|=>|[-–—:])\s*(?:đúng|đ|true)|\b(?:nên|suy\s+ra|vậy|là)\s+(?:mệnh\s+đề\s+|ý\s+[a-d]\s+)?đúng))\s*\.?$/i.test(body);
+    const isFalse =
+      /^(?:(?:\[|\()?(?:sai|false)(?:\]|\))?|(?:\[|\()(?:s)(?:\]|\)))(?:\s*[:.\-–,;]|$|\s+)/i.test(body) ||
+      /(?:\s*(?:\[sai\]|\(sai\)|\(s\)|\[s\]|\[false\]|\(false\)|(?:->|=>|[-–—:])\s*(?:sai|s|false)|\b(?:nên|suy\s+ra|vậy|là)\s+(?:mệnh\s+đề\s+|ý\s+[a-d]\s+)?sai))\s*\.?$/i.test(body);
+    if (isTrue && !isFalse) {
+      vals[idx] = true;
+      hits += 1;
+    } else if (isFalse && !isTrue) {
+      vals[idx] = false;
+      hits += 1;
+    }
+  }
+  return hits >= 2 ? vals : null;
+}
+
+function extractMcqIndexFromExplain(explainLines, optLen) {
+  if (!Array.isArray(explainLines) || !explainLines.length) return null;
+  for (let i = explainLines.length - 1; i >= 0; i -= 1) {
+    const ln = stripMarkdownWrappers(explainLines[i]);
+    if (!ln || /\bkhông\s+(?:có\s+)?đáp\s*(?:án|số)\b/i.test(ln)) continue;
+    if (/[Cc][Hh][Ọọ][Nn]\s+[A-F]\s+(?:hay|hoặc|và)\b/iu.test(ln)) continue;
+    const m = ln.match(/(?:[Cc][Hh][Ọọ][Nn]|[Đđ][Áá][Pp]\s+[Áá][Nn])\s*(?:[:\-]\s*|\s+)\*?\s*([A-F])(?![\p{L}\p{N}])/u);
+    if (m) {
+      const idx = parseLetterToIndex(m[1], optLen);
+      if (idx != null) return idx;
+    }
+  }
+  return null;
+}
+
+function extractShortAnswerFromExplain(explainLines) {
+  if (!Array.isArray(explainLines) || !explainLines.length) return '';
+  for (let i = explainLines.length - 1; i >= 0; i -= 1) {
+    const ln = stripMarkdownWrappers(explainLines[i]);
+    if (!ln) continue;
+    const m = ln.match(/(?:[Đđ][Áá][Pp]\s+[Ss][Ốố]|[Đđ][Áá][Pp]\s+[Áá][Nn]|[Kk][Ếế][Tt]\s+[Qq][Uu][Ảả])\s*[:\-=]\s*(.+)$/u);
+    if (m) {
+      const val = normalizeShortAnswerValue(m[1].replace(/\.$/, '').trim());
+      if (val && val.length <= 60 && !isPlaceholderAnswer(val)) return val;
+    }
+  }
+  return '';
 }
 
 function matchTfStatementLine(line) {
@@ -310,6 +377,10 @@ export function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', p
       const parsed = parseTfAnswerString(effectiveAns);
       if (parsed) vals = [0, 1, 2, 3].map((i) => (vals[i] !== null ? vals[i] : parsed[i]));
     }
+    if (vals.some((v) => v === null) && explainLines.length > 0) {
+      const fromExp = extractTfValuesFromExplain(explainLines);
+      if (fromExp) vals = [0, 1, 2, 3].map((i) => (vals[i] !== null ? vals[i] : fromExp[i]));
+    }
     if (vals.every((v) => v === null) && promotedTfClues.length === 4) {
       const inferred = inferTfValuesFromClues(promotedTfClues, promotedTfStarred);
       if (inferred) {
@@ -330,6 +401,9 @@ export function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', p
   if (mcqOpts.length >= 2) {
     let ansIdx = effectiveAns ? parseLetterToIndex(effectiveAns, mcqOpts.length) : null;
     if (ansIdx == null) ansIdx = starredIdx;
+    if (ansIdx == null && explainLines.length > 0) {
+      ansIdx = extractMcqIndexFromExplain(explainLines, mcqOpts.length);
+    }
     let usedUnderlineClue = false;
     if (ansIdx == null) {
       const hits = [];
@@ -356,7 +430,8 @@ export function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', p
       ? externalAnswer
       : partHint === 'short'
         ? externalAnswer
-        : '');
+        : '') ||
+    extractShortAnswerFromExplain(explainLines);
   const accepted = shortAnsSource
     ? normalizeShortAnswerValue(cleanHtmlToMarkdown(shortAnsSource, { inline: true }))
         .split('|')

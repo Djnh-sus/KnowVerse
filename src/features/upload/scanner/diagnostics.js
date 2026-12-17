@@ -1,5 +1,5 @@
 // src/features/upload/scanner/diagnostics.js — Khung bao câu hỏi cho AI, kiểm tra thiếu đáp án & chẩn đoán bộ đề.
-import { isAnswerKeyHeadingLine } from '../answer-key-parser.js';
+import { isAnswerKeyHeadingLine } from '../answer-key/key-set.js';
 
 export function hasExplicitAnswerKeyHeading(lines) {
   if (!Array.isArray(lines) || !lines.length) return false;

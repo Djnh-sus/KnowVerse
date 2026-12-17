@@ -2,12 +2,12 @@
 import { isMissingSchemaError } from '../../../app/capabilities.js';
 import { translateError } from '../../../app/errors.js';
 import {
-  openSystemBankViewerModal,
   buildSystemSetTagBadges,
   formatQtypeBreakdown,
   getExamPeriodLabel,
 } from '../system-bank-viewer-modal.js';
 import { openSystemBankEditorModal } from '../system-bank-editor-modal.js';
+import { openSystemBankManageView } from '../system-bank-manage/system-bank-manage-shell.js';
 import {
   runSubjectDedupeScan,
   fetchSubjectClusteredQuestions,
@@ -17,7 +17,6 @@ import { openDedupeClusterDrawer } from './dedupe-cluster-drawer.js';
 import { createAsyncTabController } from '../../../ui/async-tab-controller.js';
 import { createFlexHeadRow, animateSubviewSwap } from '../../../ui/list-rows.js';
 import { h, clearEl, formatDate, renderStateBox } from '../../../ui/dom.js';
-import { openConfirmDialog } from '../../../ui/modal.js';
 import { showToast } from '../../../ui/toast.js';
 
 const TAG_FILTERS = [
@@ -145,16 +144,6 @@ export function createBankGradeViewController({
         });
       };
 
-      const openEdit = (targetSetId) => {
-        openSystemBankEditorModal({
-          sb,
-          subject: subRow,
-          lessons: gradeLessons,
-          setId: targetSetId,
-          onSaved: () => reloadAfterMutation(),
-        });
-      };
-
       const addBtn = h(
         'button',
         {
@@ -162,7 +151,7 @@ export function createBankGradeViewController({
           className: 'kv-app-btn is-primary is-sm',
           onClick: openCreate,
         },
-        '+ Thêm bài hệ thống'
+        '+ Thêm bộ đề'
       );
 
       const reviewClustersBtn = h(
@@ -171,7 +160,7 @@ export function createBankGradeViewController({
           type: 'button',
           className: 'kv-app-btn is-ghost is-sm',
           disabled: sets.length === 0,
-          title: 'Mở màn rà soát, giữ lại, ẩn câu trùng hoặc gỡ khỏi cụm AI',
+          title: 'Rà soát, giữ lại hoặc ẩn các câu trùng trong khối này',
           onClick: () => {
             openDedupeClusterDrawer({
               sb,
@@ -187,12 +176,12 @@ export function createBankGradeViewController({
             });
           },
         },
-        'Rà soát cụm trùng'
+        'Cụm trùng'
       );
 
       function syncReviewClusterLabel() {
         reviewClustersBtn.textContent =
-          clusterCount > 0 ? `Rà soát cụm trùng (${clusterCount})` : 'Rà soát cụm trùng';
+          clusterCount > 0 ? `Cụm trùng (${clusterCount})` : 'Cụm trùng';
       }
       syncReviewClusterLabel();
 
@@ -220,7 +209,7 @@ export function createBankGradeViewController({
             dedupeBusy = true;
             dedupeBtn.disabled = true;
             const prevText = dedupeBtn.textContent;
-            dedupeBtn.textContent = 'Đang quét câu trùng...';
+            dedupeBtn.textContent = 'Đang quét...';
             try {
               const res = await runSubjectDedupeScan({
                 sb,
@@ -240,7 +229,7 @@ export function createBankGradeViewController({
             }
           },
         },
-        'Quét câu trùng (AI)'
+        'Quét trùng AI'
       );
 
       const filterPillsHost = h('div', { className: 'kv-sysbank-filter-pills' });
@@ -289,7 +278,7 @@ export function createBankGradeViewController({
         if (!sets.length) {
           setsListHost.appendChild(
             renderStateBox('empty', `Chưa có bộ đề hệ thống nào cho ${group.fullName} Khối ${gradeNum}.`, {
-              label: '+ Thêm bài hệ thống',
+              label: '+ Thêm bộ đề',
               onClick: openCreate,
             })
           );
@@ -339,60 +328,23 @@ export function createBankGradeViewController({
             .filter(Boolean)
             .join(' · ');
 
-          const viewBtn = h(
+          const manageBtn = h(
             'button',
             {
               type: 'button',
               className: 'kv-app-btn is-ghost is-sm',
               onClick: () =>
-                openSystemBankViewerModal({
+                openSystemBankManageView({
                   sb,
-                  setId: s.id,
                   setSummary: s,
                   subject: subRow,
                   lessons: gradeLessons,
-                  onEdit: () => openEdit(s.id),
+                  initialTab: 'content',
+                  onMutated: () => reloadAfterMutation(),
+                  onDeleted: () => reloadAfterMutation(),
                 }),
             },
-            'Xem'
-          );
-
-          const editBtn = h(
-            'button',
-            {
-              type: 'button',
-              className: 'kv-app-btn is-ghost is-sm',
-              onClick: () => openEdit(s.id),
-            },
-            'Sửa'
-          );
-
-          const deleteBtn = h(
-            'button',
-            {
-              type: 'button',
-              className: 'kv-app-btn is-danger is-sm',
-              onClick: () => {
-                openConfirmDialog({
-                  title: `Xóa bộ đề "${s.title}"?`,
-                  message:
-                    'Bộ đề sẽ được ẩn khỏi Ngân hàng đề hệ thống. Lịch sử làm bài trước đó của học sinh vẫn được giữ nguyên.',
-                  confirmText: 'Xóa bộ đề',
-                  danger: true,
-                  onConfirm: async () => {
-                    const { error } = await sb.rpc('admin_delete_system_bank_set', { p_set: s.id });
-                    if (error) {
-                      showToast(translateError(error, 'Không xóa được bộ đề.'));
-                      return false;
-                    }
-                    showToast(`Đã xóa bộ đề "${s.title}".`);
-                    await reloadAfterMutation();
-                    return true;
-                  },
-                });
-              },
-            },
-            'Xóa'
+            'Quản lý'
           );
 
           const mainCol = h(
@@ -410,7 +362,7 @@ export function createBankGradeViewController({
             h('p', { className: 'kv-app-meta kv-sysbank-stat-line' }, metaLine)
           );
 
-          const actionsCol = h('div', { className: 'kv-pill-row kv-sysbank-set-actions' }, viewBtn, editBtn, deleteBtn);
+          const actionsCol = h('div', { className: 'kv-pill-row kv-sysbank-set-actions' }, manageBtn);
 
           setsListHost.appendChild(
             h(
@@ -419,7 +371,6 @@ export function createBankGradeViewController({
               createFlexHeadRow({
                 main: mainCol,
                 right: actionsCol,
-                multiAction: true,
                 alignTop: true,
               })
             )

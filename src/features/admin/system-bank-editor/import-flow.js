@@ -36,6 +36,17 @@ export function createSystemBankImportFlow({
       state.answerKeyNotices = warns.slice(0, 2).map((w) => `Tệp đáp án: ${w}`);
       renderNotices();
     },
+    onButtonLabelChange: (label, fileName = '') => {
+      const { answerKeyBtn, answerKeyBtnLabel } = getElements();
+      if (answerKeyBtnLabel) answerKeyBtnLabel.textContent = label;
+      else if (answerKeyBtn) answerKeyBtn.textContent = label;
+      if (answerKeyBtn) {
+        answerKeyBtn.classList.toggle('has-file', Boolean(fileName));
+        answerKeyBtn.title = fileName
+          ? `Đáp án: ${fileName} (bấm để đổi tệp đáp án)`
+          : 'Chọn tệp đáp án riêng (.docx, .xlsx, .html, .txt, .md, .json)';
+      }
+    },
   });
 
   function renderNotices() {
@@ -53,11 +64,10 @@ export function createSystemBankImportFlow({
   }
 
   function renderDiagnosticsStrip() {
-    const { diagHost, answerKeyBtn } = getElements();
+    const { diagHost } = getElements();
     renderScanDiagStrip(diagHost, {
       questions: state.questions,
       variant: 'sysbank',
-      onPickAnswerKey: answerKeyBtn ? () => answerKeyBtn.click() : null,
     });
   }
 
@@ -74,13 +84,17 @@ export function createSystemBankImportFlow({
     state.unsupportedFileNotice = '';
     state.answerKeyNotices = [];
     abortAiIfRunning(true);
-    const { uploadBtnLabel, titleInput, rawTextarea } = getElements();
+    const { uploadExamBtn, uploadBtnLabel, titleInput, rawTextarea } = getElements();
 
     try {
       const out = await extractFromFile(file, 'quiz');
       state.uploadedFileName = file.name;
       if (uploadBtnLabel) {
-        uploadBtnLabel.textContent = `Đã chọn: ${file.name} · Bấm để đổi tệp đề`;
+        uploadBtnLabel.textContent = `Tệp đề: ${file.name}`;
+      }
+      if (uploadExamBtn) {
+        uploadExamBtn.classList.add('has-file');
+        uploadExamBtn.title = `Tệp đề: ${file.name} (bấm để đổi tệp)`;
       }
       if (!state.title.trim() && out.title) {
         state.title = out.title;

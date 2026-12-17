@@ -361,19 +361,43 @@
 }
 
 @media (max-width: 520px) {
-  .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar:has(.kv-app-head-extra > :not([hidden]) ~ :not([hidden])),
-  .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar:has(.kv-app-head-extra > .kv-pill-row > :not([hidden]) ~ :not([hidden])) {
+  .kv-app-panel.is-page:not(.is-artifact-page):not(.is-quiz-attempt) > .kv-page-bar:has(.kv-app-head-extra > :not([hidden]) ~ :not([hidden])),
+  .kv-app-panel.is-page:not(.is-artifact-page):not(.is-quiz-attempt) > .kv-page-bar:has(.kv-app-head-extra > .kv-pill-row > :not([hidden]) ~ :not([hidden])) {
     flex-wrap: wrap;
     row-gap: 6px;
   }
 
-  .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar:has(.kv-app-head-extra > :not([hidden]) ~ :not([hidden])) .kv-app-head-right,
-  .kv-app-panel.is-page:not(.is-artifact-page) > .kv-page-bar:has(.kv-app-head-extra > .kv-pill-row > :not([hidden]) ~ :not([hidden])) .kv-app-head-right {
+  .kv-app-panel.is-page:not(.is-artifact-page):not(.is-quiz-attempt) > .kv-page-bar:has(.kv-app-head-extra > :not([hidden]) ~ :not([hidden])) .kv-app-head-right,
+  .kv-app-panel.is-page:not(.is-artifact-page):not(.is-quiz-attempt) > .kv-page-bar:has(.kv-app-head-extra > .kv-pill-row > :not([hidden]) ~ :not([hidden])) .kv-app-head-right {
     flex: 1 0 100%;
     width: 100%;
     margin-left: 0;
     flex-wrap: wrap;
     justify-content: flex-end;
+  }
+}
+
+@media (max-width: 420px) {
+  .kv-app-panel.is-page.is-quiz-attempt > .kv-page-bar {
+    gap: 6px;
+    padding-inline: 10px;
+  }
+
+  .kv-app-panel.is-page.is-quiz-attempt > .kv-page-bar .kv-page-back-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .kv-app-panel.is-page.is-quiz-attempt > .kv-page-bar .kv-page-back-btn > span {
+    display: none;
+  }
+
+  .kv-app-panel.is-page.is-quiz-attempt > .kv-page-bar .kv-quiz-submit-btn {
+    min-height: 36px;
+    height: 36px;
+    padding: 0 12px;
   }
 }
 

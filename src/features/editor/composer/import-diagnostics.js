@@ -168,18 +168,18 @@ export function renderImportNoticeBanner(
         h(
           'span',
           null,
-          `• Có ${mt.count} công thức MathType chưa giải mã trọn vẹn — kiểm tra lại các chỗ có mốc [Công thức cần kiểm tra] hoặc chạy Quét sâu AI.`
+          `• Có ${mt.count} công thức MathType chưa giải mã hết. Kiểm tra lại các vị trí cần rà soát hoặc chạy Quét sâu bằng AI.`
         )
       );
       mt.items.slice(0, 3).forEach((msg) => {
-        box.appendChild(h('span', { className: 'kv-app-meta', style: { margin: '0 0 0 12px' } }, `– ${msg}`));
+        box.appendChild(h('span', { className: 'kv-app-meta', style: { margin: '0 0 0 12px' } }, `• ${msg}`));
       });
       if (mt.items.length > 3) {
         box.appendChild(
           h(
             'span',
             { className: 'kv-app-meta', style: { margin: '0 0 0 12px' } },
-            `… và ${mt.items.length - 3} công thức khác cần rà lại.`
+            `Còn ${mt.items.length - 3} công thức khác cần kiểm tra lại.`
           )
         );
       }
@@ -205,10 +205,8 @@ export function renderScanDiagStrip(
     rawText = '',
     hidden = false,
     variant = 'composer',
-    externalAnswerKeyFileName = '',
     uploadedRawItemsCount = 0,
     hasAiInputSource = false,
-    onPickAnswerKey = null,
     onRunAiScan = null,
   } = {}
 ) {
@@ -221,22 +219,13 @@ export function renderScanDiagStrip(
   }
 
   const diag = computeQuizDiagnostics(qs);
-  const parts =
-    variant === 'sysbank'
-      ? [
-          `${diag.total} câu`,
-          diag.mcq ? `${diag.mcq} NLC` : '',
-          diag.tf ? `${diag.tf} Đ/S` : '',
-          diag.short ? `${diag.short} TLN` : '',
-          diag.missingAnswerCount > 0 ? `${diag.missingAnswerCount} câu thiếu đáp án` : 'Đủ đáp án',
-        ].filter(Boolean)
-      : [
-          `${diag.total} câu`,
-          diag.mcq ? `${diag.mcq} TN` : '',
-          diag.tf ? `${diag.tf} Đ/S` : '',
-          diag.short ? `${diag.short} ngắn` : '',
-          diag.missingAnswerCount ? `${diag.missingAnswerCount} câu cần sửa/thiếu đáp án` : 'Đủ đáp án',
-        ].filter(Boolean);
+  const parts = [
+    `${diag.total} câu`,
+    diag.mcq ? `${diag.mcq} TN` : '',
+    diag.tf ? `${diag.tf} Đ/S` : '',
+    diag.short ? `${diag.short} TLN` : '',
+    diag.missingAnswerCount > 0 ? `${diag.missingAnswerCount} câu thiếu đáp án` : 'Đủ đáp án',
+  ].filter(Boolean);
 
   host.hidden = false;
   host.appendChild(
@@ -250,48 +239,25 @@ export function renderScanDiagStrip(
     )
   );
 
-  if (variant === 'sysbank') {
-    if (diag.missingAnswerCount > 0 && typeof onPickAnswerKey === 'function') {
-      host.appendChild(
-        h(
-          'button',
-          { type: 'button', className: 'kv-app-btn is-ghost is-sm', onClick: () => onPickAnswerKey() },
-          'Nhập tệp đáp án riêng'
-        )
-      );
-    }
-    return;
-  }
+  if (variant === 'sysbank') return;
 
   const rec = shouldRecommendAiScan({ questions: qs, diagnostics: diag }, rawText, 'quiz');
   const needsRepair = diag.missingAnswerCount > 0 || diag.oversizedOptionCount > 0 || rec.recommended;
-  const actionsRow = h('div', { className: 'kv-pill-row' });
-
-  if (diag.missingAnswerCount > 0 && typeof onPickAnswerKey === 'function') {
-    actionsRow.appendChild(
-      h(
-        'button',
-        { type: 'button', className: 'kv-app-btn is-ghost is-sm', onClick: () => onPickAnswerKey() },
-        externalAnswerKeyFileName ? 'Đổi tệp đáp án riêng' : 'Nhập tệp đáp án riêng'
-      )
-    );
-  }
-
   if (needsRepair && hasAiInputSource && typeof onRunAiScan === 'function') {
     const btnLabel =
       diag.missingAnswerCount > 0 && uploadedRawItemsCount > 0
-        ? `AI kiểm và sửa ${diag.missingAnswerCount} câu thiếu đáp án`
+        ? `AI kiểm tra ${diag.missingAnswerCount} câu thiếu đáp án`
         : 'Quét nhanh bằng AI';
-    actionsRow.appendChild(
+    host.appendChild(
       h(
-        'button',
-        { type: 'button', className: 'kv-app-btn is-primary is-sm', onClick: () => onRunAiScan() },
-        btnLabel
+        'div',
+        { className: 'kv-pill-row' },
+        h(
+          'button',
+          { type: 'button', className: 'kv-app-btn is-primary is-sm', onClick: () => onRunAiScan() },
+          btnLabel
+        )
       )
     );
-  }
-
-  if (actionsRow.childNodes.length > 0) {
-    host.appendChild(actionsRow);
   }
 }

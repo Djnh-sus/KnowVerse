@@ -1,5 +1,5 @@
 // src/features/upload/docx/option-clues.js — Dò manh mối đáp án MCQ/TF từ XML style & lọc nhãn năng lực đầu câu.
-import { isAnswerKeyHeadingLine } from '../answer-key-parser.js';
+import { isAnswerKeyHeadingLine } from '../answer-key/key-set.js';
 import { LETTERS } from '../shared/quiz-tokens.js';
 import { sliceCharsToRuns, formatRunsToMarkdown } from './runs-and-markdown.js';
 

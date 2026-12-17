@@ -3,6 +3,21 @@ import { translateError } from '../../app/errors.js';
 import { isMissingSchemaError } from '../../app/capabilities.js';
 import { invalidateDataCache, loadForCurrentState } from '../../app/study-data-adapter.js';
 import { resolveSubjectSwatch } from './subject-style-picker.js';
+import {
+  resolveTargetSubjectMeta,
+  fetchSystemSubjectsForGrade,
+  findExactMatchingSystemSubject,
+  fetchSystemLessonsForSubject,
+  annotateSystemLessonsWithExisting,
+  importSystemLessonsToSchool,
+} from './lessons/lesson-service.js';
+import { buildSchoolLessonImportDrawer } from './lessons/school-lesson-import-drawer.js';
+import {
+  readDismissedSuggestionIds,
+  addDismissedSuggestionIds,
+  formatSuggestionPreviewNames,
+  createSystemSuggestionCard,
+} from '../shared/system-suggestion-banner.js';
 import { createSubjectGradePicker } from '../../ui/select.js';
 import { h, clearEl, slugifyVi, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
 import { openConfirmDialog } from '../../ui/modal.js';
@@ -110,8 +125,8 @@ function createLessonRow({ sb, les, idx, editable, schoolMode, onReload }) {
         openConfirmDialog({
           title: 'Xóa bài học?',
           message: schoolMode
-            ? `Xóa bài học riêng "${les.title}" của trường? (Không ảnh hưởng các trường khác hay Cộng đồng; chỉ xóa được khi chưa có nội dung gắn vào bài này.)`
-            : `Xóa "${les.title}"? (Chỉ xóa được khi bài chưa có nội dung đóng góp.)`,
+            ? `Xóa bài học "${les.title}" khỏi trường? Chỉ xóa được khi chưa có nội dung gắn vào bài này.`
+            : `Xóa "${les.title}"? Chỉ xóa được khi bài chưa có nội dung đóng góp.`,
           confirmText: 'Xóa',
           danger: true,
           onConfirm: async () => {
@@ -134,30 +149,27 @@ function createLessonRow({ sb, les, idx, editable, schoolMode, onReload }) {
 
   return h(
     'div',
-    { className: 'kv-compact-row is-multi-action', style: { gap: '8px' } },
+    { className: 'kv-compact-row is-multi-action kv-lesson-edit-row', style: { gap: '8px' } },
     h(
       'div',
-      { style: { display: 'flex', alignItems: 'center', gap: '8px', flex: '1 1 0', minWidth: 0 } },
+      { className: 'kv-lesson-row-fields' },
       sortInput,
       h('div', { style: { flex: '1 1 0', minWidth: 0 } }, editInput)
     ),
     h(
       'div',
-      { className: 'kv-pill-row' },
-      schoolMode ? h('span', { className: 'kv-review-pill is-ok' }, 'Riêng trường') : null,
+      { className: 'kv-pill-row kv-lesson-row-actions' },
       saveBtn,
       delBtn
     )
   );
 }
 
-function buildLessonAddDrawer({ sb, getSubjectId, schoolId, onCreated }) {
+function buildLessonAddDrawer({ sb, getSubjectId, schoolId, onCreated, onWillOpen = null }) {
   const titleInput = h('input', {
     type: 'text',
     className: 'kv-app-input',
-    placeholder: schoolId
-      ? 'Tên bài học riêng của trường (VD: Bài bổ trợ hàm số)'
-      : 'Tên bài học mới (VD: Bài 1: Tính đơn điệu của hàm số)',
+    placeholder: 'Tên bài học mới (VD: Bài 1: Tính đơn điệu của hàm số)',
   });
   const slugInput = h('input', {
     type: 'text',
@@ -175,6 +187,10 @@ function buildLessonAddDrawer({ sb, getSubjectId, schoolId, onCreated }) {
   });
 
   const drawer = h('div', { className: 'kv-drawer-card', hidden: true });
+  const close = () => {
+    drawer.hidden = true;
+    toggleBtn.textContent = '+ Thêm bài học';
+  };
   const toggleBtn = h(
     'button',
     {
@@ -182,7 +198,9 @@ function buildLessonAddDrawer({ sb, getSubjectId, schoolId, onCreated }) {
       className: 'kv-app-btn is-primary is-sm',
       style: { whiteSpace: 'nowrap', flexShrink: 0 },
       onClick: () => {
-        drawer.hidden = !drawer.hidden;
+        const nextOpen = drawer.hidden;
+        if (nextOpen) onWillOpen?.();
+        drawer.hidden = !nextOpen;
         toggleBtn.textContent = drawer.hidden ? '+ Thêm bài học' : 'Đóng khung thêm';
         if (!drawer.hidden) requestAnimationFrame(() => titleInput.focus());
       },
@@ -228,7 +246,7 @@ function buildLessonAddDrawer({ sb, getSubjectId, schoolId, onCreated }) {
           slugEditedManually = false;
           drawer.hidden = true;
           toggleBtn.textContent = '+ Thêm bài học';
-          showToast(schoolId ? 'Đã tạo bài học riêng cho trường.' : 'Đã tạo bài học mới.');
+          showToast('Đã tạo bài học mới.');
           invalidateDataCache();
           loadForCurrentState({ force: true });
           onCreated();
@@ -243,7 +261,7 @@ function buildLessonAddDrawer({ sb, getSubjectId, schoolId, onCreated }) {
   );
 
   drawer.append(h('div', { className: 'kv-inline-form' }, titleInput, slugInput, addBtn));
-  return { drawer, toggleBtn };
+  return { drawer, toggleBtn, close };
 }
 
 export function renderLessonsManager(
@@ -251,6 +269,7 @@ export function renderLessonsManager(
   {
     subjects = [],
     fixedSubjectId = null,
+    subjectMeta = null,
     schoolId = null,
     emptyMessage = 'Chưa có môn học nào để quản lý bài học.',
   } = {}
@@ -266,6 +285,9 @@ export function renderLessonsManager(
 
   let activeSubjectId = fixedSubjectId || subjects[0]?.id || null;
   let subjectSelect = null;
+  let currentLessons = [];
+  let suggestSeq = 0;
+  let destroyed = false;
 
   if (!fixedSubjectId && subjects.length > 1) {
     subjectSelect = createSubjectGradePicker({
@@ -276,28 +298,53 @@ export function renderLessonsManager(
       ariaLabelGrade: 'Chọn khối lớp',
       onChange: (val) => {
         activeSubjectId = val;
+        importDrawerCtrl?.close?.();
         loadLessons();
       },
     });
     activeSubjectId = subjectSelect.value || activeSubjectId;
   }
 
+  const getActiveSubjectMeta = () => {
+    if (subjectMeta && subjectMeta.id === activeSubjectId) return subjectMeta;
+    return subjects.find((s) => s.id === activeSubjectId) || subjectMeta || null;
+  };
+
   const countLabel = h('h4', { className: 'kv-assign-card-title' }, 'Danh sách bài học');
   const subtitleEl = schoolId
     ? h(
         'p',
         { className: 'kv-assign-card-desc' },
-        'Hiển thị bài học hiện có. Bài bạn thêm hoặc xóa ở đây chỉ áp dụng riêng trong trường này.'
+        'Bài học thêm thủ công hoặc nhập từ hệ thống chỉ áp dụng trong trường này.'
       )
     : null;
+  const suggestHost = h('div', { className: 'kv-sys-suggest-slot', hidden: true });
   const listWrap = h('div', { className: 'kv-app-stack' });
 
-  const { drawer: addDrawer, toggleBtn: toggleAddBtn } = buildLessonAddDrawer({
+  let importDrawerCtrl = null;
+  const { drawer: addDrawer, toggleBtn: toggleAddBtn, close: closeAddDrawer } = buildLessonAddDrawer({
     sb,
     getSubjectId: () => activeSubjectId,
     schoolId,
+    onWillOpen: () => importDrawerCtrl?.close?.(),
     onCreated: () => loadLessons(),
   });
+
+  if (schoolId) {
+    importDrawerCtrl = buildSchoolLessonImportDrawer({
+      sb,
+      schoolId,
+      getSubjectId: () => activeSubjectId,
+      getSubjectMeta: getActiveSubjectMeta,
+      getCurrentLessons: () => currentLessons,
+      onWillOpen: () => closeAddDrawer(),
+      onImported: () => loadLessons(),
+    });
+  }
+
+  const headActions = schoolId
+    ? h('div', { className: 'kv-pill-row' }, importDrawerCtrl.toggleBtn, toggleAddBtn)
+    : toggleAddBtn;
 
   container.append(
     ...[
@@ -306,26 +353,113 @@ export function renderLessonsManager(
         : null,
       h(
         'div',
-        { className: 'kv-assign-card-head' },
+        { className: `kv-assign-card-head${schoolId ? ' is-multi-action' : ''}` },
         h('div', { className: 'kv-assign-card-info' }, countLabel, subtitleEl),
-        toggleAddBtn
+        headActions
       ),
+      importDrawerCtrl ? importDrawerCtrl.drawer : null,
       addDrawer,
+      schoolId ? suggestHost : null,
       listWrap,
     ].filter(Boolean)
   );
+
+  async function refreshLessonSuggestionBanner(targetSubjectId, schoolLessons) {
+    if (!schoolId || !targetSubjectId) return;
+    const seq = ++suggestSeq;
+    clearEl(suggestHost);
+    suggestHost.hidden = true;
+
+    try {
+      const targetMeta = await resolveTargetSubjectMeta(sb, targetSubjectId, getActiveSubjectMeta());
+      if (destroyed || seq !== suggestSeq || targetSubjectId !== activeSubjectId) return;
+
+      const sysSubjects = await fetchSystemSubjectsForGrade(sb, targetMeta?.grade_id ?? null);
+      if (destroyed || seq !== suggestSeq || targetSubjectId !== activeSubjectId) return;
+
+      const matchedSysSub = findExactMatchingSystemSubject(sysSubjects, targetMeta);
+      if (!matchedSysSub) return;
+
+      const sysLessons = await fetchSystemLessonsForSubject(sb, matchedSysSub.id);
+      if (destroyed || seq !== suggestSeq || targetSubjectId !== activeSubjectId) return;
+
+      const annotated = annotateSystemLessonsWithExisting(sysLessons, schoolLessons);
+      const storageKey = `knowverse_dismissed_sys_lessons:${schoolId}:${targetSubjectId}`;
+      const dismissed = readDismissedSuggestionIds(storageKey);
+      const undismissed = annotated.filter((l) => !l.alreadyExists && !dismissed.has(String(l.id)));
+      if (!undismissed.length) return;
+
+      const card = createSystemSuggestionCard({
+        title: `Hệ thống có ${undismissed.length} bài học mới`,
+        summary: formatSuggestionPreviewNames(
+          undismissed.map((l) => l.title),
+          { maxShow: 3, unit: 'bài' }
+        ),
+        onAddAll: async () => {
+          try {
+            const res = await importSystemLessonsToSchool({
+              sb,
+              schoolId,
+              targetSubjectId,
+              selectedLessons: undismissed,
+            });
+            showToast(
+              res.inserted > 0
+                ? `Đã thêm ${res.inserted} bài học mới từ hệ thống.`
+                : 'Các bài học đề xuất đều đã có trong môn này.',
+              3600
+            );
+            invalidateDataCache();
+            loadForCurrentState({ force: true });
+            await loadLessons();
+          } catch (err) {
+            showToast(translateError(err, 'Không thêm được bài học từ hệ thống.'), 4200);
+          }
+        },
+        onPick: () => {
+          closeAddDrawer();
+          importDrawerCtrl?.open?.();
+        },
+        onDismiss: () => {
+          addDismissedSuggestionIds(
+            storageKey,
+            undismissed.map((l) => l.id)
+          );
+          clearEl(suggestHost);
+          suggestHost.hidden = true;
+        },
+      });
+
+      clearEl(suggestHost);
+      suggestHost.appendChild(card);
+      suggestHost.hidden = false;
+    } catch {
+      // Không chặn màn quản lý bài học nếu kiểm tra gợi ý lỗi
+    }
+  }
 
   async function loadLessons() {
     clearEl(listWrap);
     listWrap.appendChild(renderStateBox('loading', 'Đang tải danh sách bài học...'));
     try {
-      const rows = await fetchLessonsForManager(sb, activeSubjectId, schoolId);
+      const targetSubjectId = activeSubjectId;
+      const rows = await fetchLessonsForManager(sb, targetSubjectId, schoolId);
+      if (destroyed || targetSubjectId !== activeSubjectId) return;
+      currentLessons = rows;
       countLabel.textContent = `Danh sách bài học (${rows.length})`;
+      importDrawerCtrl?.refreshExisting?.();
 
       await swapLoadingToContent(listWrap, () => {
+        if (destroyed) return;
         if (!rows.length) {
           listWrap.appendChild(
-            renderStateBox('empty', 'Khối này chưa có bài học nào. Bấm "+ Thêm bài học" để tạo mới.', { inline: true })
+            renderStateBox(
+              'empty',
+              schoolId
+                ? 'Chưa có bài học nào. Bấm "Nhập từ hệ thống" hoặc "+ Thêm bài học".'
+                : 'Khối này chưa có bài học nào. Bấm "+ Thêm bài học" để tạo mới.',
+              { inline: true }
+            )
           );
           return;
         }
@@ -343,7 +477,12 @@ export function renderLessonsManager(
           );
         });
       });
+
+      if (schoolId) {
+        refreshLessonSuggestionBanner(targetSubjectId, rows);
+      }
     } catch (err) {
+      if (destroyed) return;
       clearEl(listWrap);
       listWrap.appendChild(renderStateBox('error', translateError(err)));
     }
@@ -352,6 +491,9 @@ export function renderLessonsManager(
   loadLessons();
 
   return () => {
+    destroyed = true;
+    suggestSeq += 1;
     subjectSelect?.destroy();
+    importDrawerCtrl?.destroy?.();
   };
 }

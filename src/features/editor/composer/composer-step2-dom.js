@@ -152,18 +152,29 @@ export function buildComposerStep2Dom({
   const imgInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
   const uploadBar = h(
     'button',
-    { type: 'button', className: 'kv-up-upload-bar', onClick: () => fileInput.click() },
-    'Tải tệp lên (.md, .txt, .docx, .html, .json)'
+    {
+      type: 'button',
+      className: 'kv-up-upload-bar',
+      title: 'Tải tệp lên (.md, .txt, .docx, .html, .json)',
+      onClick: () => fileInput.click(),
+    },
+    'Tải tệp lên (.docx, .md, .txt, .html)'
   );
+  const initAnsLabel = state.externalAnswerKeyFileName
+    ? `Đáp án: ${state.externalAnswerKeyFileName}`
+    : 'Nhập tệp đáp án riêng';
   const answerUploadBtn = h(
     'button',
     {
       type: 'button',
-      className: 'kv-up-answer-bar',
+      className: `kv-up-answer-bar${state.externalAnswerKeyFileName ? ' has-file' : ''}`,
       hidden: state.selectedKind !== 'quiz',
+      title: state.externalAnswerKeyFileName
+        ? `Tệp đáp án: ${state.externalAnswerKeyFileName} (bấm để đổi)`
+        : 'Tải tệp đáp án riêng (.docx, .xlsx, .html, .txt, .md)',
       onClick: () => answerFileInput.click(),
     },
-    state.externalAnswerKeyFileName ? `Đáp án: ${state.externalAnswerKeyFileName} (Đổi tệp)` : 'Nhập tệp đáp án riêng'
+    initAnsLabel
   );
   const uploadRow = h('div', { className: 'kv-up-upload-row' }, uploadBar, answerUploadBtn);
 
@@ -407,7 +418,7 @@ export function buildComposerStep2Dom({
       h(
         'div',
         { className: 'kv-banner-warn', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
-        h('span', null, 'Khung chữ vừa đổi nhưng câu hỏi bên dưới đã chỉnh tay — giữ nguyên để tránh mất công sửa.'),
+        h('span', null, 'Khung chữ vừa thay đổi. Các câu hỏi bên dưới đã chỉnh tay nên tạm giữ nguyên để tránh mất dữ liệu.'),
         h(
           'div',
           { className: 'kv-pill-row' },

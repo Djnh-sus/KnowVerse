@@ -1,5 +1,5 @@
 // src/features/upload/docx/tables-and-extractors.js — Phân loại 3 vai trò bảng DOCX & 4 bộ trích xuất đề thi/tài liệu.
-import { isAnswerKeyHeadingLine } from '../answer-key-parser.js';
+import { isAnswerKeyHeadingLine } from '../answer-key/key-set.js';
 import {
   getLocalName,
   getAttr,

@@ -1,4 +1,5 @@
 // src/features/upload/answer-key/merger.js — Ghép không phá hủy đáp án & lời giải từ AnswerKeySet vào danh sách questions[].
+import { extractPlainText } from '../../editor/doc.js';
 import { markdownToDoc } from '../../editor/markdown-bridge.js';
 import { cleanHtmlToMarkdown } from '../html-cleaner.js';
 import { LETTERS, parseTfAnswerString } from '../shared/quiz-tokens.js';
@@ -73,9 +74,53 @@ function applyRawAnswerToQuestion(q, part, rawAns, hadAnswerBefore) {
   return { applied: false, overwritten: false };
 }
 
+function buildNumberCandidates(q, partOrdinal, idx) {
+  const candidates = [];
+  if (Number.isInteger(q.sourceQNum) && q.sourceQNum > 0) candidates.push(q.sourceQNum);
+  if (!candidates.includes(partOrdinal)) candidates.push(partOrdinal);
+  if (!candidates.includes(idx + 1)) candidates.push(idx + 1);
+  return candidates;
+}
+
+function resolveMatchedAnswerAndExplain(q, idx, part, partOrdinal, answerKeySet, usedStemEntries) {
+  const stemText = extractPlainText(q.content, 600);
+  const stemHit =
+    typeof answerKeySet.lookupByStem === 'function'
+      ? answerKeySet.lookupByStem(part, stemText, usedStemEntries)
+      : null;
+
+  if (stemHit && stemHit.rawAnswer) {
+    usedStemEntries.add(stemHit);
+    return { rawAns: stemHit.rawAnswer, expStr: stemHit.explain || '' };
+  }
+
+  const candidates = buildNumberCandidates(q, partOrdinal, idx);
+  let rawAns = '';
+  let matchedNum = null;
+  for (const num of candidates) {
+    const hit = lookupFromKeySet(answerKeySet, part, num);
+    if (hit) {
+      rawAns = hit;
+      matchedNum = num;
+      break;
+    }
+  }
+
+  let expStr = stemHit?.explain || '';
+  if (!expStr) {
+    const expNum = matchedNum || candidates[0];
+    expStr = lookupExplainFromKeySet(answerKeySet, part, expNum);
+    if (!expStr && candidates[1] && candidates[1] !== expNum) {
+      expStr = lookupExplainFromKeySet(answerKeySet, part, candidates[1]);
+    }
+  }
+
+  return { rawAns, expStr };
+}
+
 /**
  * Ghép không phá hủy đáp án & lời giải từ AnswerKeySet vào danh sách questions[].
- * Khớp ưu tiên (partHint/qtype, sourceQNum) -> fallback thứ tự 1-based trong từng dạng (mcq / tf / short).
+ * Khớp ưu tiên nội dung câu hỏi chuẩn hóa (byStem / Jaccard) -> (partHint/qtype, sourceQNum) -> thứ tự trong từng dạng.
  */
 export function mergeAnswerKeyIntoQuestions(questions, answerKeySet) {
   const list = Array.isArray(questions) ? questions : [];
@@ -91,6 +136,7 @@ export function mergeAnswerKeyIntoQuestions(questions, answerKeySet) {
   }
 
   const partOrdinals = { mcq: 0, tf: 0, short: 0 };
+  const usedStemEntries = new Set();
   let matchedCount = 0;
   let overwrittenCount = 0;
   let explainsAddedCount = 0;
@@ -103,37 +149,23 @@ export function mergeAnswerKeyIntoQuestions(questions, answerKeySet) {
     const part = ['mcq', 'tf', 'short'].includes(q.qtype) ? q.qtype : 'mcq';
     partOrdinals[part] += 1;
 
-    const candidates = [];
-    if (Number.isInteger(q.sourceQNum) && q.sourceQNum > 0) candidates.push(q.sourceQNum);
-    if (!candidates.includes(partOrdinals[part])) candidates.push(partOrdinals[part]);
-    if (!candidates.includes(idx + 1)) candidates.push(idx + 1);
-
-    let rawAns = '';
-    let matchedNum = null;
-    for (const num of candidates) {
-      const hit = lookupFromKeySet(answerKeySet, part, num);
-      if (hit) {
-        rawAns = hit;
-        matchedNum = num;
-        break;
-      }
-    }
+    const { rawAns, expStr } = resolveMatchedAnswerAndExplain(
+      q,
+      idx,
+      part,
+      partOrdinals[part],
+      answerKeySet,
+      usedStemEntries
+    );
 
     const hadAnswerBefore = questionHasAnswer(q);
     const { applied, overwritten } = applyRawAnswerToQuestion(q, part, rawAns, hadAnswerBefore);
     if (overwritten) overwrittenCount += 1;
     if (applied) matchedCount += 1;
 
-    if (!q.explain) {
-      const expNum = matchedNum || candidates[0];
-      let expStr = lookupExplainFromKeySet(answerKeySet, part, expNum);
-      if (!expStr && candidates[1] && candidates[1] !== expNum) {
-        expStr = lookupExplainFromKeySet(answerKeySet, part, candidates[1]);
-      }
-      if (expStr) {
-        q.explain = markdownToDoc(cleanHtmlToMarkdown(expStr, { inline: false }));
-        explainsAddedCount += 1;
-      }
+    if (!q.explain && expStr) {
+      q.explain = markdownToDoc(cleanHtmlToMarkdown(expStr, { inline: false }));
+      explainsAddedCount += 1;
     }
 
     return q;

@@ -163,7 +163,9 @@ function buildTfOptionsSection(q, idx, { livePreview, rerenderCard, emitChangeNo
       },
       'Sai'
     );
-    tfWrap.appendChild(h('div', { className: 'kv-inline-form is-nowrap-desktop' }, optInput, btnT, btnF));
+    tfWrap.appendChild(
+      h('div', { className: 'kv-q-tf-edit-row' }, optInput, h('div', { className: 'kv-q-tf-edit-btns' }, btnT, btnF))
+    );
   });
 
   return [tfWrap];
@@ -245,7 +247,7 @@ export function mountEditableQuestionCard(
   card.appendChild(
     h(
       'div',
-      { className: 'kv-q-head is-single-action' },
+      { className: 'kv-q-head kv-q-builder-head' },
       h(
         'div',
         { className: 'kv-pill-row' },
@@ -269,7 +271,7 @@ export function mountEditableQuestionCard(
   const stemArea = h('textarea', {
     className: 'kv-app-textarea',
     rows: Math.min(8, Math.max(2, stemMd ? stemMd.split('\n').length : 2)),
-    placeholder: 'Nhập nội dung câu hỏi (**đậm**, *nghiêng*, ++gạch chân++, ~sub~, ^sup^, $LaTeX$, | bảng |)...',
+    placeholder: 'Nhập nội dung câu hỏi (hỗ trợ định dạng chữ, công thức và bảng)...',
     value: stemMd,
     onInput: (e) => {
       q.content = markdownToDoc(e.target.value);
@@ -293,7 +295,7 @@ export function mountEditableQuestionCard(
   const expInput = h('textarea', {
     className: 'kv-app-textarea',
     rows: expMd.includes('\n') ? Math.min(6, Math.max(2, expMd.split('\n').length)) : 2,
-    placeholder: 'Giải thích đáp án (tùy chọn, hỗ trợ Markdown, bảng & $LaTeX$)...',
+    placeholder: 'Lời giải hoặc giải thích đáp án (tùy chọn)...',
     value: expMd,
     onInput: (e) => {
       const val = e.target.value;

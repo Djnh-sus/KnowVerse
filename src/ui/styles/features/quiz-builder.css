@@ -12,14 +12,19 @@
   max-height: clamp(320px, 58dvh, 520px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 8px 10px 10px 8px;
+  padding: 10px;
   border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(0, 0, 0, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: var(--kv-glass-surface-raised, #18181b);
 }
 
 .kv-quiz-builder-list {
   gap: 14px;
+}
+
+.kv-quiz-builder-list > .kv-q-card {
+  background: var(--kv-glass-surface-nested, #202024);
+  border-color: rgba(255, 255, 255, 0.12);
 }
 
 .kv-q-builder-opts {
@@ -162,8 +167,8 @@
   margin-top: 8px;
   padding: 12px 14px;
   border-radius: 12px;
-  border: 1px dashed rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--kv-glass-surface-raised, #18181b);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -183,6 +188,29 @@
   gap: 8px;
 }
 
+.kv-q-builder-head {
+  gap: 8px 12px;
+}
+
+.kv-q-tf-edit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.kv-q-tf-edit-row > .kv-app-input,
+.kv-q-tf-edit-row > .kv-app-textarea {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.kv-q-tf-edit-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 @media (max-width: 760px) {
   .kv-quiz-builder-toolbar {
     flex-direction: column;
@@ -191,6 +219,7 @@
   }
   .kv-quiz-builder-toolbar > .kv-pill-row:first-child {
     width: 100%;
+    gap: 6px;
   }
   .kv-quiz-builder-toolbar > .kv-pill-row:first-child > .kv-app-btn {
     flex: 1 1 auto;
@@ -200,5 +229,27 @@
     width: 100%;
     justify-content: space-between;
     flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 560px) {
+  .kv-q-builder-head {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .kv-q-builder-head > .kv-pill-row:last-child {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .kv-q-tf-edit-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .kv-q-tf-edit-btns {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .kv-q-tf-edit-btns > .kv-tf-btn {
+    flex: 1 1 0;
   }
 }

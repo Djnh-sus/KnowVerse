@@ -91,6 +91,31 @@ function isCompatibleKeyValue(partHint, candidateVal) {
   return true;
 }
 
+export function normalizeStemLookup(rawText) {
+  const clean = String(rawText ?? '')
+    .replace(/^(?:câu|bài|question)\s*\d+\s*[:.)\-]?\s*/i, '')
+    .replace(/\$+/g, ' ')
+    .replace(/\\[a-zA-Z]+/g, ' ')
+    .replace(/[{}()[\].,;:!?'"`~^_*+|\\/–—-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  if (!clean) return { key: '', tokens: new Set() };
+  const tokenList = clean.split(' ').filter((w) => w.length >= 2 || /^\d+$/.test(w));
+  return { key: clean, tokens: new Set(tokenList) };
+}
+
+export function computeTokenJaccard(setA, setB) {
+  if (!setA?.size || !setB?.size) return 0;
+  let inter = 0;
+  const [small, big] = setA.size <= setB.size ? [setA, setB] : [setB, setA];
+  for (const tok of small) {
+    if (big.has(tok)) inter += 1;
+  }
+  const union = setA.size + setB.size - inter;
+  return union > 0 ? inter / union : 0;
+}
+
 export function createEmptyKeySet() {
   const answers = new Map();
   const explains = new Map();
@@ -106,6 +131,12 @@ export function createEmptyKeySet() {
     ['short', new Map()],
   ]);
   const globalExplain = new Map();
+  const byStem = new Map();
+  const orderedByPart = new Map([
+    ['mcq', []],
+    ['tf', []],
+    ['short', []],
+  ]);
 
   const set = {
     answers,
@@ -114,6 +145,8 @@ export function createEmptyKeySet() {
     global,
     explainByPart,
     globalExplain,
+    byStem,
+    orderedByPart,
     count: 0,
     recordAnswer(part, qNum, rawVal, { overwrite = true } = {}) {
       if (!Number.isInteger(qNum) || qNum < 1 || qNum > 300) return false;
@@ -139,6 +172,52 @@ export function createEmptyKeySet() {
       if (effPart) explainByPart.get(effPart).set(qNum, clean);
       if (!globalExplain.has(qNum) || !effPart) globalExplain.set(qNum, clean);
       return true;
+    },
+    recordStemEntry(part, { qNum = null, rawAnswer = '', explain = '', stemText = '' } = {}) {
+      const effPart = part === 'mcq' || part === 'tf' || part === 'short' ? part : null;
+      if (!effPart) return false;
+      const cleanAns = String(rawAnswer ?? '').trim();
+      const cleanExp = String(explain ?? '').trim();
+      if (!cleanAns && !cleanExp) return false;
+      const { key: stemKey, tokens: stemTokens } = normalizeStemLookup(stemText);
+      const entry = {
+        part: effPart,
+        qNum: Number.isInteger(qNum) && qNum > 0 ? qNum : null,
+        rawAnswer: cleanAns,
+        explain: cleanExp,
+        stemKey,
+        stemTokens,
+      };
+      orderedByPart.get(effPart).push(entry);
+      if (stemKey && stemKey.length >= 6) {
+        const mapKey = `${effPart}:${stemKey}`;
+        if (!byStem.has(mapKey)) byStem.set(mapKey, []);
+        byStem.get(mapKey).push(entry);
+      }
+      return true;
+    },
+    lookupByStem(partHint, stemText, usedEntries = null) {
+      const effPart = partHint === 'mcq' || partHint === 'tf' || partHint === 'short' ? partHint : null;
+      if (!effPart) return null;
+      const { key: stemKey, tokens: stemTokens } = normalizeStemLookup(stemText);
+      if (stemKey && stemKey.length >= 6) {
+        const exactList = byStem.get(`${effPart}:${stemKey}`) || [];
+        const exactHit = exactList.find((e) => !usedEntries?.has(e));
+        if (exactHit) return exactHit;
+      }
+      if (stemTokens.size < 3) return null;
+      const pool = orderedByPart.get(effPart) || [];
+      let best = null;
+      let bestScore = 0;
+      for (const entry of pool) {
+        if (usedEntries?.has(entry) || entry.stemTokens.size < 3) continue;
+        const score = computeTokenJaccard(stemTokens, entry.stemTokens);
+        if (score >= 0.72 && score > bestScore) {
+          bestScore = score;
+          best = entry;
+        }
+      }
+      return best;
     },
     lookup(partHint, qNum) {
       const hasPartKeys = byPart.get('mcq').size > 0 || byPart.get('tf').size > 0 || byPart.get('short').size > 0;
