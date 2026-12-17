@@ -114,6 +114,8 @@ export function openQuizRunner(options = {}) {
 
       let lenisCtrl = null;
       let attemptCtrl = null;
+      let setupCtrl = null;
+      let resultCtrl = null;
       let latestContribMeta = null;
       let latestMyStars = Number(myStars) || 0;
       let lastAttemptCtx = null;
@@ -125,7 +127,15 @@ export function openQuizRunner(options = {}) {
         modal.setHeaderExtra(shareBtn || null);
       };
 
+      const stopActiveViews = () => {
+        setupCtrl?.destroy?.();
+        setupCtrl = null;
+        resultCtrl?.destroy?.();
+        resultCtrl = null;
+      };
+
       const stopActiveAttempt = () => {
+        stopActiveViews();
         if (!attemptCtrl) return;
         attemptCtrl.destroy();
         attemptCtrl = null;
@@ -227,7 +237,8 @@ export function openQuizRunner(options = {}) {
               onAttemptSaved,
             });
 
-            renderQuizResultView({
+            stopActiveViews();
+            resultCtrl = renderQuizResultView({
               sb,
               host,
               topStrip,
@@ -356,7 +367,8 @@ export function openQuizRunner(options = {}) {
           }
 
           await swapLoadingToContent(host, () => {
-            renderQuizSetupView({
+            stopActiveViews();
+            setupCtrl = renderQuizSetupView({
               host,
               topStrip,
               title,

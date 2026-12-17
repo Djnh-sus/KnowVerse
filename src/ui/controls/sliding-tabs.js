@@ -11,6 +11,7 @@ export function createSlidingTabs({
   ariaLabel = 'Chuyển mục',
   className = '',
   onChange = null,
+  onReselect = null,
 } = {}) {
   let list = Array.isArray(items) ? [...items] : [];
   let curKey = activeKey ?? list[0]?.key ?? null;
@@ -44,16 +45,22 @@ export function createSlidingTabs({
 
     list.forEach((it) => {
       const isAct = it.key === curKey;
+      const extraCls = it.className ? ` ${it.className}` : '';
       const btn = h(
         'button',
         {
           type: 'button',
           role: 'tab',
           disabled: Boolean(it.disabled),
+          title: it.title || null,
           'aria-selected': String(isAct),
-          className: `kv-slide-tab${isAct ? ' is-active' : ''}`,
+          className: `kv-slide-tab${isAct ? ' is-active' : ''}${extraCls}`,
           onClick: () => {
-            if (it.disabled || it.key === curKey) return;
+            if (it.disabled) return;
+            if (it.key === curKey) {
+              onReselect?.(curKey, it);
+              return;
+            }
             curKey = it.key;
             for (const [k, b] of btns.entries()) {
               const on = k === curKey;

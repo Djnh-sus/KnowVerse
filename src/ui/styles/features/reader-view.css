@@ -154,6 +154,18 @@
   text-underline-offset: 2px;
 }
 
+.kv-doc-math-inline {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: middle;
+  line-height: normal;
+}
+
+.kv-doc-math-inline .katex,
+.kv-doc-math-block .katex {
+  font-size: 1.06em;
+}
+
 .kv-doc-math-block {
   margin: 14px 0;
   padding: 10px 12px;
@@ -173,6 +185,21 @@
   height: auto;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.kv-q-opt-figure {
+  margin: 6px 0 2px;
+  text-align: left;
+}
+
+.kv-q-opt-img {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 10px;
 }
 
 /* Bảng dữ liệu trong bài viết & câu hỏi (Spec 011) */

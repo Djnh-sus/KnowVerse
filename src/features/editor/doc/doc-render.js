@@ -55,8 +55,21 @@ export async function resolveStorageSignedUrl(bucket, path) {
   }
 }
 
+const TALL_INLINE_LATEX_RE =
+  /(?:\\(?:frac|tfrac|cfrac|dfrac|int|iint|iiint|oint|sum|prod|coprod|lim|limsup|liminf|binom|tbinom)(?![A-Za-z])|\\begin\{(?:cases|dcases|matrix|pmatrix|bmatrix|vmatrix|Vmatrix|aligned|array)\})/;
+
+export function prepareLatexForDisplay(rawLatex, displayMode = false) {
+  const raw = sanitizeLatex(rawLatex);
+  if (!raw.trim() || displayMode) return raw;
+  if (/\\(?:displaystyle|textstyle)(?![A-Za-z])/.test(raw)) return raw;
+  if (TALL_INLINE_LATEX_RE.test(raw)) {
+    return `\\displaystyle ${raw}`;
+  }
+  return raw;
+}
+
 function renderLatexInto(el, latex, displayMode, customKatex = null) {
-  const raw = sanitizeLatex(latex);
+  const raw = prepareLatexForDisplay(latex, displayMode);
   el.textContent = raw;
   if (!raw.trim()) return;
 
@@ -325,6 +338,53 @@ export function renderDoc(rawDoc, container, options = {}) {
   return { headings, sanitized: clean };
 }
 
+const OPTION_IMG_RE = /!\[([^\]]*)\]\(([^)]+)\)/g;
+
+function buildOptionImageFigure(docInst, rawAlt, rawRef, options) {
+  const cleanRef = String(rawRef || '').trim().replace(/^kv-img:/i, '');
+  const safePath = isSafeStoragePath(cleanRef);
+  if (!safePath) return null;
+
+  const fig = docInst.createElement('figure');
+  fig.className = 'kv-doc-figure kv-q-opt-figure';
+  const img = docInst.createElement('img');
+  img.className = 'kv-doc-img kv-q-opt-img';
+  img.alt = String(rawAlt || '').trim() || 'Hình minh họa phương án';
+  img.loading = 'lazy';
+  fig.appendChild(img);
+
+  const resolver = options.resolveImageUrl || ((p) => resolveStorageSignedUrl('content-images', p));
+  Promise.resolve(resolver(safePath)).then((url) => {
+    const safe = isSafeHttpUrl(url);
+    if (safe && img.isConnected !== false) {
+      img.src = safe;
+    } else {
+      fig.classList.add('is-missing');
+    }
+  });
+  return fig;
+}
+
+function appendInlineMarkdownSegment(segment, container, docInst, options) {
+  if (!segment) return;
+  const inlineNodes = parseInlineMarkdown(segment);
+  for (const node of inlineNodes) {
+    if (node.type === 'text') {
+      const cleanMarks = sanitizeMarks(node.marks);
+      container.appendChild(
+        buildTextNodeWithDoc(docInst, cleanMarks ? { type: 'text', text: node.text, marks: cleanMarks } : { type: 'text', text: node.text })
+      );
+    } else if (node.type === 'mathInline') {
+      const span = docInst.createElement('span');
+      span.className = 'kv-doc-math-inline';
+      renderLatexInto(span, node.attrs?.latex || '', false, options.katex);
+      container.appendChild(span);
+    } else if (node.type === 'hardBreak') {
+      container.appendChild(docInst.createElement('br'));
+    }
+  }
+}
+
 export function renderOptionContent(optionVal, container, options = {}) {
   if (!container) return;
   container.replaceChildren();
@@ -350,21 +410,28 @@ export function renderOptionContent(optionVal, container, options = {}) {
 
   const lines = normalized.split('\n');
   lines.forEach((line, idx) => {
-    const inlineNodes = parseInlineMarkdown(line);
-    for (const node of inlineNodes) {
-      if (node.type === 'text') {
-        const cleanMarks = sanitizeMarks(node.marks);
-        container.appendChild(
-          buildTextNodeWithDoc(docInst, cleanMarks ? { type: 'text', text: node.text, marks: cleanMarks } : { type: 'text', text: node.text })
-        );
-      } else if (node.type === 'mathInline') {
-        const span = docInst.createElement('span');
-        span.className = 'kv-doc-math-inline';
-        renderLatexInto(span, node.attrs?.latex || '', false, options.katex);
-        container.appendChild(span);
-      } else if (node.type === 'hardBreak') {
-        container.appendChild(docInst.createElement('br'));
+    if (line.includes('![') && line.includes('](')) {
+      OPTION_IMG_RE.lastIndex = 0;
+      let lastIdx = 0;
+      let matched = false;
+      let m;
+      while ((m = OPTION_IMG_RE.exec(line)) !== null) {
+        const fig = buildOptionImageFigure(docInst, m[1], m[2], options);
+        if (!fig) continue;
+        matched = true;
+        const before = line.slice(lastIdx, m.index);
+        if (before) appendInlineMarkdownSegment(before, container, docInst, options);
+        container.appendChild(fig);
+        lastIdx = m.index + m[0].length;
       }
+      if (matched) {
+        const after = line.slice(lastIdx);
+        if (after) appendInlineMarkdownSegment(after, container, docInst, options);
+      } else {
+        appendInlineMarkdownSegment(line, container, docInst, options);
+      }
+    } else {
+      appendInlineMarkdownSegment(line, container, docInst, options);
     }
     if (idx < lines.length - 1) {
       container.appendChild(docInst.createElement('br'));

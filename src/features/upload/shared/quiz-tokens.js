@@ -126,6 +126,71 @@ export function parseTfAnswerString(raw) {
   return null;
 }
 
+export const EXPLICIT_CAU_ONLY_RE =
+  /^(?:\*\*|__|#{1,4}\s*)?(?:\[)?(?:câu|question)\s*\d+(?:\])?\s*(?:(?:\(|\[)[^)\]]*(?:\)|\]))*\s*[:.)\-]?/i;
+
+export const EXPLICIT_BAI_START_RE =
+  /^(?:\*\*|__|#{1,4}\s*)?(?:\[)?bài\s*\d+(?:\])?\s*(?:(?:\(|\[)[^)\]]*(?:\)|\]))*\s*[:.)\-]?\s*(.*)$/i;
+
+export const ANSWER_PREFIX_RE =
+  /^(?:\*\*|__)?(?:đáp\s*án|đáp\s*số|đs|đa|key|chọn\s*đáp\s*án|kết\s*quả)(?:\*\*|__)?\s*[:\-]\s*(.*)$/i;
+
+export const ANSWER_LINE_LOOSE_RE =
+  /^(?:\*\*|__)?(?:đáp\s*án|đáp\s*số|đs|đa|key|chọn\s*đáp\s*án|kết\s*quả)(?:\*\*|__)?\s*[:\-]?\s*(.*)$/i;
+
+export function isStandalonePageNumberLine(line) {
+  const t = stripMarkdownWrappers(line);
+  if (!t) return false;
+  return /^(?:[-–—]?\s*\d{1,3}\s*[-–—]?|trang\s*\d{1,3}(?:\s*\/\s*\d{1,3})?)$/i.test(t);
+}
+
+export function hasExplicitCauQuestions(lines) {
+  if (!Array.isArray(lines)) return false;
+  return lines.some((ln) => EXPLICIT_CAU_ONLY_RE.test(String(ln || '').trim()));
+}
+
+function looksLikeLessonTitleBody(rest) {
+  const clean = stripMarkdownWrappers(rest);
+  if (!clean) return true;
+  if (clean.includes('?') || clean.length > 120) return false;
+  // Tiêu đề bài học thường in hoa gần hết chữ cái (vd: "AMINE", "AMINO ACID", "PEPTIDE, PROTEIN VÀ ENZYME")
+  const letters = clean.match(/\p{L}/gu) || [];
+  if (letters.length >= 3) {
+    const upperCount = letters.filter((ch) => ch === ch.toUpperCase() && ch !== ch.toLowerCase()).length;
+    if (upperCount / letters.length >= 0.7) return true;
+  }
+  return false;
+}
+
+/**
+ * Nhận diện dòng tiêu đề phân mục (Chủ đề / Chương / Chuyên đề / Bài học) để KHÔNG biến thành câu hỏi.
+ */
+export function isSectionDividerHeadingLine(line, { usesExplicitCau = false } = {}) {
+  const raw = String(line || '').trim();
+  const t = stripMarkdownWrappers(raw);
+  if (!t) return false;
+  if (/^(?:chủ\s+đề|chương|chuyên\s+đề|tiết|tuần|học\s+kỳ|học\s+kì)\s*[IVX0-9]+(?:\b|[.:])/i.test(t)) {
+    return true;
+  }
+  const mBai = raw.match(EXPLICIT_BAI_START_RE);
+  if (mBai) {
+    if (usesExplicitCau) return true;
+    if (looksLikeLessonTitleBody(mBai[1])) return true;
+  }
+  return false;
+}
+
+export function isExplicitQuestionStart(line, { usesExplicitCau = false } = {}) {
+  const t = String(line || '').trim();
+  if (!t || isGfmTableLine(t)) return false;
+  if (EXPLICIT_CAU_ONLY_RE.test(t)) return true;
+  if (usesExplicitCau) return false;
+  if (EXPLICIT_BAI_START_RE.test(t)) {
+    return !isSectionDividerHeadingLine(t, { usesExplicitCau: false });
+  }
+  return false;
+}
+
 export function detectSectionPartHint(line) {
   const t = stripMarkdownWrappers(line);
   if (!t) return null;

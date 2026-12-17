@@ -73,11 +73,26 @@ export function validateSystemBankForm({ state, lessonOrder }) {
 export function renderSystemBankValidationBanner(valBannerHost, res, { showBanner = false, quizCtrl = null } = {}) {
   if (!valBannerHost) return;
   clearEl(valBannerHost);
-  if (showBanner && res.hasErrors) {
+  const allErrors = Array.isArray(res?.errors) ? res.errors : [];
+  // Khi đang soạn / vừa nạp tệp (showBanner = false): tự hiện ngay bảng đỏ cho các lỗi câu hỏi (thiếu đáp án, trống nội dung...) giống bên Đăng bài;
+  // chỉ hiện lỗi thiếu Tiêu đề / Mô tả / Nhãn khi bấm Lưu bộ đề (showBanner = true).
+  const displayErrors = showBanner
+    ? allErrors
+    : allErrors.filter((er) => Boolean(er?.question_key));
+
+  if (displayErrors.length > 0) {
     valBannerHost.hidden = false;
     const box = h('div', { className: 'kv-banner-err kv-app-stack' });
-    box.appendChild(h('strong', null, `Cần bổ sung ${res.errors.length} mục trước khi lưu:`));
-    res.errors.slice(0, 8).forEach((er) => {
+    box.appendChild(
+      h(
+        'strong',
+        null,
+        showBanner
+          ? `Cần bổ sung ${displayErrors.length} mục trước khi lưu:`
+          : `Có ${displayErrors.length} câu cần kiểm tra:`
+      )
+    );
+    displayErrors.slice(0, 8).forEach((er) => {
       const row = h('div', { className: 'kv-sysbank-val-row' }, h('span', null, `• ${er.message}`));
       if (er.question_key && quizCtrl?.scrollToQuestion) {
         row.appendChild(
@@ -94,17 +109,17 @@ export function renderSystemBankValidationBanner(valBannerHost, res, { showBanne
       }
       box.appendChild(row);
     });
-    if (res.errors.length > 8) {
+    if (displayErrors.length > 8) {
       box.appendChild(
         h(
           'span',
           { className: 'kv-app-meta', style: { margin: 0, color: 'inherit' } },
-          `...và ${res.errors.length - 8} mục khác.`
+          `...và ${displayErrors.length - 8} mục khác.`
         )
       );
     }
     valBannerHost.appendChild(box);
-  } else if (!res.hasErrors) {
+  } else {
     valBannerHost.hidden = true;
   }
 }

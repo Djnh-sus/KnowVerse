@@ -1,10 +1,16 @@
 // src/features/upload/docx/runs-and-markdown.js — Trích runs Word (style, symbol, OMML, MathType OLE) & xuất Markdown sạch.
 import { convertOmmlNodeToLatex } from '../omml-to-latex.js';
 import {
+  makePendingImagePlaceholder,
+  sanitizeImageAlt,
+  guessImageMimeFromPath,
+} from '../image-import.js';
+import {
   getLocalName,
   getAttr,
   firstChildByLocal,
   findDescendantByLocal,
+  findAllDescendantsByLocal,
   isTruthyXmlAttr,
 } from '../shared/xml-dom.js';
 
@@ -19,14 +25,21 @@ const EMPTY_STYLE = {
   italic: false,
   underline: false,
   color: false,
+  colorHex: '',
   highlight: false,
   vertAlign: '',
 };
 
-function isHighlightAnswerColor(hexRaw) {
+function normalizeWordColorHex(hexRaw) {
   const hex = String(hexRaw || '').trim().replace(/^#/, '').toUpperCase();
-  if (!/^[0-9A-F]{6}$/.test(hex)) return false;
-  if (hex === '000000' || hex === 'FFFFFF' || hex === 'AUTO') return false;
+  if (!/^[0-9A-F]{6}$/.test(hex)) return '';
+  if (hex === '000000' || hex === 'FFFFFF' || hex === 'AUTO') return '';
+  return hex;
+}
+
+function isHighlightAnswerColor(hexRaw) {
+  const hex = normalizeWordColorHex(hexRaw);
+  if (!hex) return false;
   const r = parseInt(hex.slice(0, 2), 16);
   const g = parseInt(hex.slice(2, 4), 16);
   const b = parseInt(hex.slice(4, 6), 16);
@@ -64,7 +77,8 @@ function extractRunStyle(rPr) {
   const underline = Boolean(uEl && isTruthyXmlAttr(getAttr(uEl, 'val')));
 
   const colorEl = firstChildByLocal(rPr, 'color');
-  const color = Boolean(colorEl && isHighlightAnswerColor(getAttr(colorEl, 'val')));
+  const colorHex = colorEl ? normalizeWordColorHex(getAttr(colorEl, 'val')) : '';
+  const color = Boolean(colorHex && isHighlightAnswerColor(colorHex));
 
   const hlEl = firstChildByLocal(rPr, 'highlight');
   const hlVal = hlEl ? String(getAttr(hlEl, 'val') || '').toLowerCase() : '';
@@ -75,7 +89,7 @@ function extractRunStyle(rPr) {
   const vaEl = firstChildByLocal(rPr, 'vertAlign');
   const vertAlign = vaEl ? String(getAttr(vaEl, 'val') || '').toLowerCase() : '';
 
-  return { bold, italic, underline, color, highlight, vertAlign };
+  return { bold, italic, underline, color, colorHex, highlight, vertAlign };
 }
 
 function mergeRunStyles(style, inheritedStyle) {
@@ -85,6 +99,7 @@ function mergeRunStyles(style, inheritedStyle) {
     italic: style.italic || inheritedStyle.italic,
     underline: style.underline || inheritedStyle.underline,
     color: style.color || inheritedStyle.color,
+    colorHex: style.colorHex || inheritedStyle.colorHex || '',
     highlight: style.highlight || inheritedStyle.highlight,
     vertAlign: style.vertAlign || inheritedStyle.vertAlign,
   };
@@ -111,13 +126,77 @@ function pushMathRun(runs, latex, display = false) {
   runs.push({ text: wrapped, isMath: true, ...EMPTY_STYLE });
 }
 
+function pushImageTokenRun(runs, assetMeta, ctx) {
+  if (!assetMeta || !ctx?.extractedImages) return;
+  const idx = ctx.extractedImages.length + 1;
+  const placeholder = makePendingImagePlaceholder(idx);
+  ctx.extractedImages.push({
+    placeholder,
+    dedupeKey: assetMeta.target || assetMeta.fileName || placeholder,
+    alt: sanitizeImageAlt(assetMeta.alt, 'Hình minh họa'),
+    mimeType: guessImageMimeFromPath(assetMeta.fileName || assetMeta.target),
+    fileName: assetMeta.fileName || `image-${idx}.png`,
+    bytes: assetMeta.bytes,
+  });
+  const prevRun = runs[runs.length - 1];
+  if (prevRun && prevRun.text && !/\s$/.test(prevRun.text)) {
+    runs.push({ text: ' ', isMath: false, ...EMPTY_STYLE });
+  }
+  runs.push({ text: placeholder, isMath: true, ...EMPTY_STYLE });
+}
+
+function extractDrawingAlt(drawingEl) {
+  const docPr = findDescendantByLocal(drawingEl, 'docPr');
+  if (!docPr) return '';
+  const descr = String(getAttr(docPr, 'descr') || '').trim();
+  const title = String(getAttr(docPr, 'title') || '').trim();
+  const name = String(getAttr(docPr, 'name') || '').trim();
+  const candidate = descr || title || name;
+  // Bỏ qua tên tự sinh chung chung kiểu "Picture 1" nếu không có mô tả thực
+  if (!candidate || /^picture\s*\d*$/i.test(candidate)) return '';
+  return candidate;
+}
+
+function emitDrawingOrPictImages(containerEl, runs, ctx) {
+  if (!containerEl || !ctx?.imageByRelId?.size) return;
+  const seenLocal = new Set();
+  const altHint = extractDrawingAlt(containerEl);
+
+  const blips = findAllDescendantsByLocal(containerEl, 'blip');
+  for (const blip of blips) {
+    const rId = getAttr(blip, 'embed') || getAttr(blip, 'link');
+    if (!rId || seenLocal.has(rId)) continue;
+    const imgEntry = ctx.imageByRelId.get(rId);
+    if (!imgEntry) continue;
+    seenLocal.add(rId);
+    pushImageTokenRun(runs, { ...imgEntry, alt: altHint }, ctx);
+  }
+
+  const vmlImgs = findAllDescendantsByLocal(containerEl, 'imagedata');
+  for (const vImg of vmlImgs) {
+    const rId = getAttr(vImg, 'id') || getAttr(vImg, 'relid');
+    if (!rId || seenLocal.has(rId)) continue;
+    const imgEntry = ctx.imageByRelId.get(rId);
+    if (!imgEntry) continue;
+    seenLocal.add(rId);
+    const vTitle = String(getAttr(vImg, 'title') || '').trim();
+    pushImageTokenRun(runs, { ...imgEntry, alt: altHint || vTitle }, ctx);
+  }
+}
+
 function emitOleObjectNode(objEl, runs, ctx) {
   const oleEl = findDescendantByLocal(objEl, 'OLEObject');
-  if (!oleEl) return;
+  if (!oleEl) {
+    emitDrawingOrPictImages(objEl, runs, ctx);
+    return;
+  }
   const progId = String(getAttr(oleEl, 'ProgID') || '');
   const rId = getAttr(oleEl, 'id');
   const isMathType = /equation/i.test(progId) || (rId && ctx.oleByRelId.has(rId));
-  if (!isMathType) return;
+  if (!isMathType) {
+    emitDrawingOrPictImages(objEl, runs, ctx);
+    return;
+  }
 
   const entry = rId ? ctx.oleByRelId.get(rId) : null;
   if (entry?.ok && entry.latex) {
@@ -137,6 +216,13 @@ function collectRunElement(rEl, runs, inheritedStyle, ctx) {
   const merged = mergeRunStyles(extractRunStyle(firstChildByLocal(rEl, 'rPr')), inheritedStyle);
   let buf = '';
 
+  const flushBuf = () => {
+    if (buf) {
+      runs.push({ text: buf, isMath: false, ...merged });
+      buf = '';
+    }
+  };
+
   for (let k = 0; k < rEl.childNodes.length; k += 1) {
     const rChild = rEl.childNodes[k];
     if (rChild.nodeType !== 1) continue;
@@ -149,17 +235,21 @@ function collectRunElement(rEl, runs, inheritedStyle, ctx) {
       buf += '   ';
     } else if (rln === 'br' || rln === 'cr') {
       buf += '\n';
-    } else if (rln === 'object') {
-      if (buf) {
-        runs.push({ text: buf, isMath: false, ...merged });
-        buf = '';
+    } else if (rln === 'drawing' || rln === 'pict') {
+      flushBuf();
+      emitDrawingOrPictImages(rChild, runs, ctx);
+    } else if (rln === 'AlternateContent') {
+      const choiceEl = firstChildByLocal(rChild, 'Choice') || firstChildByLocal(rChild, 'Fallback');
+      if (choiceEl) {
+        flushBuf();
+        emitDrawingOrPictImages(choiceEl, runs, ctx);
       }
+    } else if (rln === 'object') {
+      flushBuf();
       emitOleObjectNode(rChild, runs, ctx);
     }
   }
-  if (buf) {
-    runs.push({ text: buf, isMath: false, ...merged });
-  }
+  flushBuf();
 }
 
 function collectParagraphRuns(el, runs, inheritedStyle, ctx) {
@@ -168,7 +258,12 @@ function collectParagraphRuns(el, runs, inheritedStyle, ctx) {
     const ch = el.childNodes[i];
     if (ch.nodeType !== 1) continue;
     const ln = getLocalName(ch);
-    if (ln === 'pPr' || ln === 'drawing') continue;
+    if (ln === 'pPr') continue;
+
+    if (ln === 'drawing' || ln === 'pict') {
+      emitDrawingOrPictImages(ch, runs, ctx);
+      continue;
+    }
 
     if (ln === 'r') {
       collectRunElement(ch, runs, inheritedStyle, ctx);
@@ -200,12 +295,16 @@ function collectParagraphRuns(el, runs, inheritedStyle, ctx) {
 
 export function extractParagraphRuns(pEl, ctx) {
   const runs = [];
-  collectParagraphRuns(pEl, runs, null, ctx);
+  const pPr = firstChildByLocal(pEl, 'pPr');
+  const paraRPr = pPr ? firstChildByLocal(pPr, 'rPr') : null;
+  const paraInherited = paraRPr ? extractRunStyle(paraRPr) : null;
+  collectParagraphRuns(pEl, runs, paraInherited, ctx);
   return runs;
 }
 
 export function getPlainParagraphText(pEl, ctx) {
-  return extractParagraphRuns(pEl, ctx)
+  const probeCtx = ctx ? { ...ctx, extractedImages: null } : ctx;
+  return extractParagraphRuns(pEl, probeCtx)
     .map((r) => r.text)
     .join('')
     .replace(/[ \t]+/g, ' ')
@@ -247,6 +346,7 @@ export function sliceCharsToRuns(fullText, charStyles, start, end) {
         italic: Boolean(st.italic),
         underline: Boolean(st.underline),
         color: Boolean(st.color),
+        colorHex: st.colorHex || '',
         highlight: Boolean(st.highlight),
         vertAlign: st.vertAlign || '',
       });

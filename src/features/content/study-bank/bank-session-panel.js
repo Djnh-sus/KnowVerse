@@ -1,8 +1,23 @@
 // src/features/content/study-bank/bank-session-panel.js — Khối thống kê pool khớp lọc, mẫu Đề chuẩn và cấu hình phiên dùng chung cho Ngân hàng đề.
-import { formatTypeQuotaSummary, sumTypeQuotas } from '../../editor/quiz-type-quota-modal.js';
+import {
+  formatTypeQuotaSummary,
+  normalizeTypeQuotas,
+  openQuizTypeQuotaModal,
+  sumTypeQuotas,
+} from '../../editor/quiz-type-quota-modal.js';
 import { createQuizSessionConfigUI, formatSessionConfigSummary } from '../quiz/quiz-session-config.js';
 import { HUB_TIME_CHOICES } from './bank-constants.js';
+import { createSlidingTabs } from '../../../ui/select.js';
 import { h, clearEl, renderStateBox } from '../../../ui/dom.js';
+
+function buildSingleTypeInitialQuota(availCounts, customCount) {
+  if (!availCounts || availCounts.typesCount !== 1) return null;
+  const count = Math.max(1, Math.floor(Number(customCount) || 1));
+  if (availCounts.mcq > 0) return { mcq: Math.min(availCounts.mcq, count), tf: 0, short: 0 };
+  if (availCounts.tf > 0) return { mcq: 0, tf: Math.min(availCounts.tf, count), short: 0 };
+  if (availCounts.short > 0) return { mcq: 0, tf: 0, short: Math.min(availCounts.short, count) };
+  return null;
+}
 
 function renderEmptyPoolState(poolSummaryCardEl, state, { onSwitchTab, onResetFilter }) {
   let emptyMsg = '';
@@ -102,70 +117,148 @@ export function renderBankSessionPanel({
   ctaBarEl.hidden = false;
 
   const summaryMetaEl = h('p', { className: 'kv-bank-hub-session-summary' }, '');
+  let presetTabsCtrl = null;
+  const isBankTab = state.activeTab === 'bank';
 
-  let customPresetBtn = null;
-  let stdPresetBtn = null;
-  const syncPresetButtons = () => {
-    if (customPresetBtn) {
-      customPresetBtn.classList.toggle('is-active', state.presetMode === 'custom');
-      customPresetBtn.setAttribute('aria-pressed', String(state.presetMode === 'custom'));
-    }
-    if (stdPresetBtn) {
-      stdPresetBtn.classList.toggle('is-active', state.presetMode === 'standard');
-      stdPresetBtn.setAttribute('aria-pressed', String(state.presetMode === 'standard'));
-    }
-  };
+  if (isBankTab) {
+    const activePresetKey =
+      state.presetMode === 'standard' && stdQuotas
+        ? 'standard'
+        : state.countMode === 'custom'
+          ? 'custom'
+          : 'all';
 
-  if (state.activeTab === 'bank') {
     const stdLabel = stdQuotas
       ? `Đề chuẩn (${formatTypeQuotaSummary(stdQuotas)})`
       : 'Đề chuẩn (12 NLC · 4 Đ/S · 6 TLN)';
 
-    customPresetBtn = h(
-      'button',
-      {
-        type: 'button',
-        className: `kv-bank-hub-preset-btn${state.presetMode === 'custom' ? ' is-active' : ''}`,
-        'aria-pressed': String(state.presetMode === 'custom'),
-        onClick: () => {
-          if (state.presetMode === 'custom') return;
+    const openCustomQuotaModal = (prevKey) => {
+      let applied = false;
+      const singleInit =
+        !state.customTypeQuotas && state.countMode === 'custom'
+          ? buildSingleTypeInitialQuota(state.availCounts, state.customCount)
+          : null;
+      const initialQuotas =
+        state.customTypeQuotas || singleInit || (prevKey === 'standard' && stdQuotas ? stdQuotas : null);
+
+      openQuizTypeQuotaModal({
+        availCounts: state.availCounts,
+        initialQuotas,
+        onApply: (nextQ) => {
+          applied = true;
+          const normalized = normalizeTypeQuotas(nextQ, state.availCounts);
+          if (!normalized) return;
+          const nextTotal = sumTypeQuotas(normalized);
           state.presetMode = 'custom';
-          state.customTypeQuotas = null;
+          if (nextTotal >= total) {
+            state.countMode = 'all';
+            state.customTypeQuotas = null;
+            state.customCount = total;
+          } else {
+            state.countMode = 'custom';
+            state.customTypeQuotas = state.availCounts.typesCount >= 2 ? normalized : null;
+            state.customCount = nextTotal;
+          }
           onRerender?.();
         },
-      },
-      'Tùy chỉnh'
-    );
+        onClose: () => {
+          if (!applied) {
+            presetTabsCtrl?.setActive(prevKey, true);
+          }
+        },
+      });
+    };
 
-    stdPresetBtn = h(
-      'button',
-      {
-        type: 'button',
-        className: `kv-bank-hub-preset-btn${state.presetMode === 'standard' ? ' is-active' : ''}`,
-        disabled: !stdQuotas,
-        title: stdQuotas
-          ? `Tự động chọn ${formatTypeQuotaSummary(stdQuotas)}`
-          : 'Cần có đủ 3 dạng NLC, Đ/S và TLN để dùng mẫu đề chuẩn',
-        'aria-pressed': String(state.presetMode === 'standard'),
-        onClick: () => {
-          if (!stdQuotas || state.presetMode === 'standard') return;
+    const customEffCount =
+      activePresetKey === 'custom'
+        ? state.customTypeQuotas
+          ? sumTypeQuotas(state.customTypeQuotas)
+          : Math.max(1, Math.min(total, Math.floor(Number(state.customCount) || 1)))
+        : null;
+
+    presetTabsCtrl = createSlidingTabs({
+      items: [
+        { key: 'all', label: `Toàn bộ (${total})` },
+        {
+          key: 'standard',
+          label: stdLabel,
+          disabled: !stdQuotas,
+          title: stdQuotas
+            ? `Tự động chọn ${formatTypeQuotaSummary(stdQuotas)}`
+            : 'Cần có đủ 3 dạng NLC, Đ/S và TLN để dùng mẫu đề chuẩn',
+        },
+        {
+          key: 'custom',
+          label: 'Tùy chỉnh',
+          badge: customEffCount,
+          disabled: total <= 1,
+          title:
+            total <= 1
+              ? 'Cần ít nhất 2 câu để tùy chỉnh số câu'
+              : 'Mở bảng phân bổ số câu theo từng dạng NLC · Đ/S · TLN',
+        },
+      ],
+      activeKey: activePresetKey,
+      ariaLabel: 'Chọn mẫu đề và số câu',
+      className: 'is-compact kv-bank-hub-preset-tabs',
+      onChange: (nextKey) => {
+        if (nextKey === 'all') {
+          state.presetMode = 'custom';
+          state.countMode = 'all';
+          state.customTypeQuotas = null;
+          onRerender?.();
+          return;
+        }
+        if (nextKey === 'standard') {
+          if (!stdQuotas) return;
           state.presetMode = 'standard';
           state.countMode = 'custom';
           state.customTypeQuotas = { ...stdQuotas };
           state.customCount = sumTypeQuotas(stdQuotas);
           if (state.chosenTimeSec === 0) state.chosenTimeSec = 2700;
           onRerender?.();
-        },
+          return;
+        }
+        if (nextKey === 'custom') {
+          openCustomQuotaModal(activePresetKey);
+        }
       },
-      stdLabel
-    );
+      onReselect: (key) => {
+        if (key === 'custom') openCustomQuotaModal('custom');
+      },
+    });
+
+    const customSummaryNote =
+      activePresetKey === 'custom'
+        ? h(
+            'div',
+            { className: 'kv-bank-hub-custom-note' },
+            h(
+              'span',
+              { className: 'kv-bank-hub-custom-txt' },
+              state.customTypeQuotas
+                ? `Đang chọn ${customEffCount}/${total} câu (${formatTypeQuotaSummary(state.customTypeQuotas)})`
+                : `Đang chọn ${customEffCount}/${total} câu`
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'kv-link-btn',
+                onClick: () => openCustomQuotaModal('custom'),
+              },
+              'Chỉnh lại'
+            )
+          )
+        : null;
 
     sessionCardEl.appendChild(
       h(
         'div',
-        { className: 'kv-bank-hub-preset-row' },
-        h('span', { className: 'kv-up-setting-label' }, 'Mẫu đề nhanh'),
-        h('div', { className: 'kv-bank-hub-preset-pills' }, customPresetBtn, stdPresetBtn)
+        { className: 'kv-up-setting-row kv-bank-hub-preset-row' },
+        h('span', { className: 'kv-up-setting-label' }, 'Mẫu đề & số câu'),
+        h('div', { className: 'kv-bank-hub-preset-ctrl' }, presetTabsCtrl.element),
+        customSummaryNote
       )
     );
   }
@@ -180,6 +273,7 @@ export function renderBankSessionPanel({
   const configUI = createQuizSessionConfigUI({
     totalQuestions: total,
     availCounts: state.availCounts,
+    hideCountRow: isBankTab,
     initialState: {
       countMode: state.presetMode === 'standard' ? 'custom' : state.countMode,
       customCount: state.customCount,
@@ -191,11 +285,10 @@ export function renderBankSessionPanel({
     timeChoices: HUB_TIME_CHOICES,
     timeRowClassName: 'kv-bank-hub-time-row',
     maxCountWarnText: (t) => `Tối đa ${t} câu khớp bộ lọc.`,
-    getExternalTypeQuotas: () => (state.activeTab === 'bank' && state.presetMode === 'standard' ? stdQuotas : null),
+    getExternalTypeQuotas: () => (isBankTab && state.presetMode === 'standard' ? stdQuotas : null),
     onManualCountEdit: ({ reason }) => {
       if (state.presetMode !== 'custom') {
         state.presetMode = 'custom';
-        syncPresetButtons();
       }
       if (reason === 'quota') {
         state.countMode = 'custom';
@@ -238,4 +331,12 @@ export function renderBankSessionPanel({
 
   ctaBarEl.append(summaryMetaEl, startBtn);
   onLayoutResize?.();
+
+  return {
+    destroy() {
+      presetTabsCtrl?.destroy?.();
+      presetTabsCtrl = null;
+      configUI?.destroy?.();
+    },
+  };
 }

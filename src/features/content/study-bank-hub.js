@@ -84,6 +84,7 @@ export function openStudyBankHub({
       let lenisCtrl = null;
       let mainTabsCtrl = null;
       let filterPanel = null;
+      let sessionPanelCtrl = null;
       let poolSummaryCardEl = null;
       let sessionCardEl = null;
       let ctaBarEl = null;
@@ -96,6 +97,8 @@ export function openStudyBankHub({
 
       modal.onCleanup(() => {
         store.destroy();
+        sessionPanelCtrl?.destroy?.();
+        sessionPanelCtrl = null;
         filterPanel?.destroy?.();
         mainTabsCtrl?.destroy?.();
         lenisCtrl?.destroy?.();
@@ -113,7 +116,8 @@ export function openStudyBankHub({
 
       const renderSession = () => {
         if (!poolSummaryCardEl || !sessionCardEl || !ctaBarEl) return;
-        renderBankSessionPanel({
+        sessionPanelCtrl?.destroy?.();
+        sessionPanelCtrl = renderBankSessionPanel({
           store,
           poolSummaryCardEl,
           sessionCardEl,
@@ -155,6 +159,7 @@ export function openStudyBankHub({
         store.state.activeTab = target;
         if (target === 'wrong' && store.state.presetMode === 'standard') {
           store.state.presetMode = 'custom';
+          store.state.countMode = 'all';
           store.state.customTypeQuotas = null;
         }
         const hdr = getHeaderMeta(target, resolvedGradeId);
@@ -169,6 +174,8 @@ export function openStudyBankHub({
 
       const mountShell = () => {
         clearEl(host);
+        sessionPanelCtrl?.destroy?.();
+        sessionPanelCtrl = null;
         mainTabsCtrl?.destroy?.();
         filterPanel?.destroy?.();
 

@@ -7,8 +7,9 @@ import {
   firstChildByLocal,
   parseXmlDoc,
   loadOleEquationsMap,
+  loadDocxImagesMap,
 } from '../shared/xml-dom.js';
-import { buildGfmTableLines } from '../shared/quiz-tokens.js';
+import { buildGfmTableLines, isStandalonePageNumberLine } from '../shared/quiz-tokens.js';
 import { parseNumberingContext, resolveNumberingPrefix } from './numbering.js';
 import {
   extractParagraphRuns,
@@ -59,7 +60,7 @@ function tableLooksLikeOptionsGrid(rows, ctx) {
       const txt = directChildrenByLocal(tc, 'p').map((p) => getPlainParagraphText(p, ctx)).filter(Boolean).join(' ').trim();
       if (!txt) continue;
       totalNonEmpty += 1;
-      if (/^(?:\*?\s*[A-F][.)]|(?:\([a-d]\)|[a-d][.):]))\s+/i.test(txt)) optCells += 1;
+      if (/^(?:\*?\s*[A-F][.)]|(?:\([a-d]\)|[a-d][.):]))(?:\s+|$|\[\[KV_PENDING_IMG_)/i.test(txt)) optCells += 1;
     }
   }
   return totalNonEmpty >= 2 && optCells >= 2 && optCells / totalNonEmpty >= 0.5;
@@ -149,6 +150,7 @@ function pushParagraphToEntries(pEl, lineEntries, ctx) {
       italic: false,
       underline: false,
       color: false,
+      colorHex: '',
       highlight: false,
       vertAlign: '',
     });
@@ -161,11 +163,12 @@ function pushParagraphToEntries(pEl, lineEntries, ctx) {
     if (i === fullText.length || fullText[i] === '\n') {
       const pieceText = fullText.slice(segStart, i);
       const pieceStyles = charStyles.slice(segStart, i);
-      if (pieceText.trim()) {
-        if (!ctx.afterAnswerKeyHeading && ctx.sawQuestion && isAnswerKeyHeadingLine(pieceText.trim())) {
+      const pieceTrim = pieceText.trim();
+      if (pieceTrim && !isStandalonePageNumberLine(pieceTrim)) {
+        if (!ctx.afterAnswerKeyHeading && ctx.sawQuestion && isAnswerKeyHeadingLine(pieceTrim)) {
           ctx.afterAnswerKeyHeading = true;
         }
-        if (/^(?:câu|bài|question)\s*\d+/i.test(pieceText.trim())) {
+        if (/^(?:câu|question)\s*\d+/i.test(pieceTrim)) {
           ctx.sawQuestion = true;
         }
         const segs = splitInlineSegmentsWithStyles(pieceText, pieceStyles);
@@ -266,12 +269,16 @@ async function loadDocxPackage(arrayBuffer) {
   const root = xmlDoc?.documentElement;
   const body = root ? firstChildByLocal(root, 'body') : null;
   if (!body) return null;
-  const [numCtx, oleByRelId] = await Promise.all([parseNumberingContext(zip), loadOleEquationsMap(zip)]);
-  return { zip, body, numCtx, oleByRelId };
+  const [numCtx, oleByRelId, imageByRelId] = await Promise.all([
+    parseNumberingContext(zip),
+    loadOleEquationsMap(zip),
+    loadDocxImagesMap(zip),
+  ]);
+  return { zip, body, numCtx, oleByRelId, imageByRelId };
 }
 
 /**
- * Trích xuất đề thi từ .docx kèm metadata chẩn đoán (MathType decoded/warnings, autoNumberedCount, answerKeyTables).
+ * Trích xuất đề thi từ .docx kèm metadata chẩn đoán (MathType decoded/warnings, autoNumberedCount, answerKeyTables, extractedImages).
  */
 export async function extractQuizFromDocxWithMeta(arrayBuffer) {
   try {
@@ -281,6 +288,8 @@ export async function extractQuizFromDocxWithMeta(arrayBuffer) {
     const ctx = {
       numCtx: pkg.numCtx,
       oleByRelId: pkg.oleByRelId,
+      imageByRelId: pkg.imageByRelId,
+      extractedImages: [],
       afterAnswerKeyHeading: false,
       sawQuestion: false,
       meta: {
@@ -302,6 +311,7 @@ export async function extractQuizFromDocxWithMeta(arrayBuffer) {
     return {
       text: out,
       tables: ctx.meta.answerKeyTables,
+      extractedImages: ctx.extractedImages,
       diagnostics: {
         mathtypeDecodedCount: ctx.meta.mathtypeDecodedCount,
         mathtypeWarnings: ctx.meta.mathtypeWarnings,
@@ -415,6 +425,8 @@ export async function extractDocumentFromDocxWithMeta(arrayBuffer) {
     const ctx = {
       numCtx: pkg.numCtx,
       oleByRelId: pkg.oleByRelId,
+      imageByRelId: pkg.imageByRelId,
+      extractedImages: [],
       meta: {
         mathtypeDecodedCount: 0,
         mathtypeWarnings: [],
@@ -429,6 +441,7 @@ export async function extractDocumentFromDocxWithMeta(arrayBuffer) {
     if (!out) return null;
     return {
       text: out,
+      extractedImages: ctx.extractedImages,
       diagnostics: {
         mathtypeDecodedCount: ctx.meta.mathtypeDecodedCount,
         mathtypeWarnings: ctx.meta.mathtypeWarnings,

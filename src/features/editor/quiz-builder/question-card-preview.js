@@ -44,6 +44,23 @@ export function buildOrderAndDeleteButtons(idx, total, { onMoveUp, onMoveDown, o
   return [moveUpBtn, moveDownBtn, delBtn];
 }
 
+export function getCardErrorBadgeText(q) {
+  if (!q) return 'Cần sửa';
+  if (q.qtype === 'mcq') {
+    const opts = Array.isArray(q.options) ? q.options : [];
+    const ansIdx = q.answer?.index;
+    const missingAns = !Number.isInteger(ansIdx) || ansIdx < 0 || ansIdx >= opts.length;
+    if (missingAns) return 'Thiếu đáp án';
+  } else if (q.qtype === 'tf') {
+    const vals = Array.isArray(q.answer?.values) ? q.answer.values : [];
+    if (vals.length !== 4 || vals.some((v) => typeof v !== 'boolean')) return 'Thiếu đáp án';
+  } else if (q.qtype === 'short') {
+    const acc = Array.isArray(q.answer?.accepted) ? q.answer.accepted.filter((s) => String(s || '').trim()) : [];
+    if (!acc.length) return 'Thiếu đáp án';
+  }
+  return 'Cần sửa';
+}
+
 export function mountPreviewQuestionCard(
   card,
   q,
@@ -60,6 +77,12 @@ export function mountPreviewQuestionCard(
     'Sửa'
   );
 
+  const errPill = h(
+    'span',
+    { className: 'kv-review-pill is-bad kv-q-card-err-pill', hidden: !isBad },
+    getCardErrorBadgeText(q)
+  );
+
   const head = h(
     'div',
     { className: 'kv-q-head kv-q-builder-head' },
@@ -67,7 +90,7 @@ export function mountPreviewQuestionCard(
       'div',
       { className: 'kv-pill-row' },
       h('span', { className: 'kv-chip kv-q-num-badge' }, `Câu ${idx + 1}`),
-      isBad ? h('span', { className: 'kv-review-pill is-bad' }, 'Cần sửa') : null,
+      errPill,
       h('span', { className: 'kv-chip' }, QTYPE_DISPLAY_LABEL[q.qtype] || 'Trắc nghiệm')
     ),
     h('div', { className: 'kv-pill-row' }, editBtn, ...buildOrderAndDeleteButtons(idx, total, { onMoveUp, onMoveDown, onDelete }))

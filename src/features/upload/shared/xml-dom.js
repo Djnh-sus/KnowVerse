@@ -60,6 +60,17 @@ export function findDescendantByLocal(el, localName) {
   return null;
 }
 
+export function findAllDescendantsByLocal(el, localName, out = []) {
+  if (!el?.childNodes) return out;
+  for (let i = 0; i < el.childNodes.length; i += 1) {
+    const n = el.childNodes[i];
+    if (!n || n.nodeType !== 1) continue;
+    if (getLocalName(n) === localName) out.push(n);
+    findAllDescendantsByLocal(n, localName, out);
+  }
+  return out;
+}
+
 export async function parseXmlDoc(xmlStr) {
   if (typeof DOMParser !== 'undefined') {
     return new DOMParser().parseFromString(xmlStr, 'application/xml');
@@ -98,4 +109,56 @@ export async function loadOleEquationsMap(zip, { targetPattern = /embeddings\//i
     // Bỏ qua nếu rels hỏng
   }
   return oleByRelId;
+}
+
+function normalizeDocxRelTarget(rawTarget) {
+  const cleaned = String(rawTarget || '').trim().replace(/\\/g, '/');
+  if (!cleaned) return '';
+  if (cleaned.startsWith('/')) return cleaned.replace(/^\/+/, '');
+  const parts = `word/${cleaned}`.split('/');
+  const resolved = [];
+  for (const seg of parts) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      resolved.pop();
+    } else {
+      resolved.push(seg);
+    }
+  }
+  return resolved.join('/');
+}
+
+/**
+ * Đọc bản đồ ảnh nhúng từ word/_rels/document.xml.rels (rId -> { id, target, fileName, bytes }).
+ */
+export async function loadDocxImagesMap(zip) {
+  const imageByRelId = new Map();
+  const relsEntry = zip?.file?.('word/_rels/document.xml.rels');
+  if (!relsEntry) return imageByRelId;
+
+  try {
+    const relsDoc = await parseXmlDoc(await relsEntry.async('string'));
+    const rels = relsDoc?.documentElement ? directChildrenByLocal(relsDoc.documentElement, 'Relationship') : [];
+    for (const rel of rels) {
+      const id = getAttr(rel, 'Id');
+      const type = String(getAttr(rel, 'Type') || '');
+      const targetMode = String(getAttr(rel, 'TargetMode') || '').toLowerCase();
+      const target = getAttr(rel, 'Target') || '';
+      if (!id || targetMode === 'external') continue;
+      if (!/\/image$/i.test(type) && !/(?:^|\/)media\//i.test(target)) continue;
+
+      const fullPath = normalizeDocxRelTarget(target);
+      if (!fullPath) continue;
+      const imgFile = zip.file(fullPath);
+      if (!imgFile) continue;
+
+      const bytes = await imgFile.async('uint8array');
+      if (!bytes || !bytes.byteLength) continue;
+      const fileName = fullPath.split('/').pop() || `${id}.png`;
+      imageByRelId.set(id, { id, target: fullPath, fileName, bytes });
+    }
+  } catch {
+    // Bỏ qua nếu rels hỏng
+  }
+  return imageByRelId;
 }

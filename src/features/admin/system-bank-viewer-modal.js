@@ -3,6 +3,7 @@ import { translateError } from '../../app/errors.js';
 import { extractPlainText } from '../editor/doc.js';
 import { renderQuestionPreviewCard } from '../shared/quiz-preview-list.js';
 import { renderTabErrorBox } from '../../ui/async-tab-controller.js';
+import { createSlidingTabs } from '../../ui/select.js';
 import { h, clearEl, formatDate, renderStateBox, swapLoadingToContent, createSearchInputBox } from '../../ui/dom.js';
 import { openOverlay, attachScopedLenis } from '../../ui/modal.js';
 import { showToast } from '../../ui/toast.js';
@@ -266,13 +267,18 @@ export function openSystemBankViewerModal({
       body.appendChild(stage);
 
       let lenisCtrl = null;
+      let typeTabsCtrl = null;
       let closed = false;
       modal.onCleanup(() => {
         closed = true;
+        typeTabsCtrl?.destroy?.();
+        typeTabsCtrl = null;
         lenisCtrl?.destroy?.();
       });
 
       async function loadDetail() {
+        typeTabsCtrl?.destroy?.();
+        typeTabsCtrl = null;
         clearEl(host);
         host.appendChild(renderStateBox('loading', 'Đang tải nội dung bộ đề...'));
 
@@ -365,37 +371,27 @@ export function openSystemBankViewerModal({
           );
 
           const filterRow = h('div', { className: 'kv-sysbank-viewer-filters' });
-          const typePillsHost = h('div', { className: 'kv-sysbank-filter-pills' });
           const qListHost = h('div', { className: 'kv-sysbank-viewer-list' });
 
           const typeFilterDefs = [
-            { key: 'all', label: `Tất cả (${counts.total})` },
-            counts.mcq > 0 ? { key: 'mcq', label: `TN (${counts.mcq})` } : null,
-            counts.tf > 0 ? { key: 'tf', label: `Đ/S (${counts.tf})` } : null,
-            counts.short > 0 ? { key: 'short', label: `TLN (${counts.short})` } : null,
+            { key: 'all', label: 'Tất cả', badge: counts.total },
+            counts.mcq > 0 ? { key: 'mcq', label: 'TN', badge: counts.mcq } : null,
+            counts.tf > 0 ? { key: 'tf', label: 'Đ/S', badge: counts.tf } : null,
+            counts.short > 0 ? { key: 'short', label: 'TLN', badge: counts.short } : null,
           ].filter(Boolean);
 
-          const drawTypePills = () => {
-            clearEl(typePillsHost);
-            if (typeFilterDefs.length <= 2) return;
-            typeFilterDefs.forEach((f) => {
-              typePillsHost.appendChild(
-                h(
-                  'button',
-                  {
-                    type: 'button',
-                    className: `kv-sysbank-filter-pill${activeQtype === f.key ? ' is-active' : ''}`,
-                    onClick: () => {
-                      activeQtype = f.key;
-                      drawTypePills();
-                      drawQuestions();
-                    },
-                  },
-                  f.label
-                )
-              );
+          if (typeFilterDefs.length > 2) {
+            typeTabsCtrl = createSlidingTabs({
+              items: typeFilterDefs,
+              activeKey: activeQtype,
+              ariaLabel: 'Lọc dạng câu hỏi',
+              className: 'is-compact',
+              onChange: (nextKey) => {
+                activeQtype = nextKey;
+                drawQuestions();
+              },
             });
-          };
+          }
 
           const searchBox =
             questions.length >= 6
@@ -410,8 +406,8 @@ export function openSystemBankViewerModal({
                 })
               : null;
 
-          if (typeFilterDefs.length > 2 || searchBox) {
-            if (typeFilterDefs.length > 2) filterRow.appendChild(typePillsHost);
+          if (typeTabsCtrl || searchBox) {
+            if (typeTabsCtrl) filterRow.appendChild(typeTabsCtrl.element);
             if (searchBox) filterRow.appendChild(searchBox.element);
           }
 
@@ -452,7 +448,6 @@ export function openSystemBankViewerModal({
           await swapLoadingToContent(host, () => {
             if (closed) return;
             host.append(summaryHead, filterRow.childElementCount ? filterRow : null, qListHost);
-            drawTypePills();
             drawQuestions();
             lenisCtrl?.destroy?.();
             lenisCtrl = attachScopedLenis(scrollWrap, host);

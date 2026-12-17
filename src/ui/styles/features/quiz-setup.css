@@ -196,6 +196,41 @@
   white-space: nowrap;
 }
 
+.kv-app-panel.is-page .kv-quiz-host .kv-quiz-quota-btn {
+  border-radius: 10px;
+  border-color: var(--line-strong, rgba(255, 255, 255, 0.24));
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--text, #eef1f6);
+  box-shadow: none;
+}
+
+.kv-quiz-quota-btn.is-applied,
+.kv-app-panel.is-page .kv-quiz-host .kv-quiz-quota-btn.is-applied {
+  background: #eef1f6;
+  border-color: #eef1f6;
+  color: #0a0d14;
+  font-weight: 700;
+}
+
+.kv-app-panel.is-page .kv-quiz-host .kv-quiz-quota-btn:hover:not(:disabled),
+.kv-app-panel.is-page .kv-quiz-host .kv-quiz-quota-btn:focus-visible {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.36);
+  box-shadow: none;
+}
+
+.kv-app-panel.is-page .kv-quiz-host .kv-quiz-quota-btn.is-applied:hover:not(:disabled),
+.kv-app-panel.is-page .kv-quiz-host .kv-quiz-quota-btn.is-applied:focus-visible {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #0a0d14;
+  box-shadow: none;
+}
+
+.kv-quiz-time-tabs {
+  max-width: 100%;
+}
+
 .kv-quiz-count-input::-webkit-outer-spin-button,
 .kv-quiz-count-input::-webkit-inner-spin-button {
   -webkit-appearance: none;

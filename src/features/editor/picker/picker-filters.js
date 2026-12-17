@@ -4,6 +4,7 @@ import {
   createCheckPill,
   createCustomSelect,
   createMultiSelectDropdown,
+  createSlidingTabs,
 } from '../../../ui/select.js';
 import { h, clearEl, createSearchInputBox } from '../../../ui/dom.js';
 
@@ -41,27 +42,6 @@ export function normalizeFilterMeta(raw) {
   };
 }
 
-export function drawTypeFilterPills(typeBar, state, onTypeChange) {
-  clearEl(typeBar);
-  for (const f of TYPE_FILTERS) {
-    typeBar.appendChild(
-      h(
-        'button',
-        {
-          type: 'button',
-          className: `kv-sysbank-filter-pill${state.activeType === f.key ? ' is-active' : ''}`,
-          onClick: () => {
-            state.activeType = f.key;
-            drawTypeFilterPills(typeBar, state, onTypeChange);
-            onTypeChange();
-          },
-        },
-        f.label
-      )
-    );
-  }
-}
-
 export function mountFilterToolbar(toolbar, state, { onQueryChange, onTypeChange }) {
   const searchBox = createSearchInputBox({
     placeholder: 'Tìm theo nội dung câu hỏi hoặc tên bộ đề...',
@@ -73,9 +53,18 @@ export function mountFilterToolbar(toolbar, state, { onQueryChange, onTypeChange
     },
   });
 
-  const typeBar = h('div', { className: 'kv-sysbank-filter-pills' });
-  toolbar.append(searchBox.element, typeBar);
-  drawTypeFilterPills(typeBar, state, onTypeChange);
+  const typeTabs = createSlidingTabs({
+    items: TYPE_FILTERS,
+    activeKey: state.activeType,
+    ariaLabel: 'Lọc dạng câu hỏi',
+    className: 'is-compact',
+    onChange: (nextType) => {
+      state.activeType = nextType;
+      onTypeChange();
+    },
+  });
+  state.rootCleanups?.push(() => typeTabs.destroy());
+  toolbar.append(searchBox.element, typeTabs.element);
 }
 
 function renderLessonsSubFilter(subBarHost, state, subBarCleanups, onFilterChange) {
@@ -173,37 +162,31 @@ function renderLessonRangeSubFilter(subBarHost, state, subBarCleanups, onFilterC
   );
 }
 
-function drawExamPeriodPills(pillsWrap, state, onFilterChange) {
-  clearEl(pillsWrap);
-  for (const opt of EXAM_PERIOD_OPTIONS) {
-    const cnt = state.meta.periodCounts.get(opt.value) || 0;
-    const active = state.selectedExamPeriod === opt.value;
-    pillsWrap.appendChild(
-      h(
-        'button',
-        {
-          type: 'button',
-          className: `kv-sysbank-filter-pill${active ? ' is-active' : ''}`,
-          onClick: () => {
-            state.selectedExamPeriod = opt.value;
-            drawExamPeriodPills(pillsWrap, state, onFilterChange);
-            onFilterChange();
-          },
-        },
-        cnt > 0 ? `${opt.label} (${cnt})` : opt.label
-      )
-    );
-  }
-}
-
-function renderExamPeriodSubFilter(subBarHost, state, onFilterChange) {
+function renderExamPeriodSubFilter(subBarHost, state, subBarCleanups, onFilterChange) {
   if (!state.selectedExamPeriod) {
     const firstAvailable = EXAM_PERIOD_OPTIONS.find((o) => (state.meta.periodCounts.get(o.value) || 0) > 0);
     state.selectedExamPeriod = firstAvailable?.value || EXAM_PERIOD_OPTIONS[0].value;
   }
-  const pillsWrap = h('div', { className: 'kv-sysbank-filter-pills' });
-  drawExamPeriodPills(pillsWrap, state, onFilterChange);
-  subBarHost.appendChild(pillsWrap);
+  const periodTabs = createSlidingTabs({
+    items: EXAM_PERIOD_OPTIONS.map((opt) => {
+      const cnt = state.meta.periodCounts.get(opt.value) || 0;
+      return {
+        key: opt.value,
+        label: opt.label,
+        badge: cnt > 0 ? cnt : null,
+        className: cnt === 0 ? 'is-zero' : '',
+      };
+    }),
+    activeKey: state.selectedExamPeriod,
+    ariaLabel: 'Chọn kỳ kiểm tra',
+    className: 'is-compact',
+    onChange: (nextPeriod) => {
+      state.selectedExamPeriod = nextPeriod;
+      onFilterChange();
+    },
+  });
+  subBarCleanups.push(() => periodTabs.destroy());
+  subBarHost.appendChild(periodTabs.element);
 }
 
 export function renderSubFilterBar(subBarHost, state, subBarCleanups, onFilterChange) {
@@ -223,5 +206,5 @@ export function renderSubFilterBar(subBarHost, state, subBarCleanups, onFilterCh
     renderLessonRangeSubFilter(subBarHost, state, subBarCleanups, onFilterChange);
     return;
   }
-  renderExamPeriodSubFilter(subBarHost, state, onFilterChange);
+  renderExamPeriodSubFilter(subBarHost, state, subBarCleanups, onFilterChange);
 }

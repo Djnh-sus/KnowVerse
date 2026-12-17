@@ -7,39 +7,70 @@ import {
 } from './docx-clues.js';
 import { isAnswerKeyHeadingLine } from './answer-key/key-set.js';
 import { buildGfmTableLines } from './shared/quiz-tokens.js';
+import {
+  makePendingImagePlaceholder,
+  sanitizeImageAlt,
+  decodeDataImageUri,
+  uploadExtractedImagesAndReplace,
+} from './image-import.js';
 
 export const MAX_FILE_BYTES = 2 * 1024 * 1024;
-export const MAX_TOTAL_CHARS = 60000;
+export const MAX_MEDIA_FILE_BYTES = 20 * 1024 * 1024;
+export const MAX_TOTAL_CHARS = 120000;
 export const MAX_CHUNK_CHARS = 12000;
-export const MAX_CHUNKS = 5;
+export const MAX_CHUNKS = 10;
 
-function isHtmlColorHighlight(styleStr) {
+const NAMED_COLOR_HEX = {
+  red: 'FF0000',
+  crimson: 'DC143C',
+  firebrick: 'B22222',
+  darkred: '8B0000',
+  blue: '0000FF',
+  navy: '000080',
+  green: '008000',
+  teal: '008080',
+  orange: 'FFA500',
+  purple: '800080',
+  magenta: 'FF00FF',
+};
+
+function extractHtmlColorHex(styleStr) {
   const m = String(styleStr || '').match(/(?:^|;)\s*color\s*:\s*([^;]+)/i);
-  if (!m) return false;
+  if (!m) return '';
   const val = m[1].trim().toLowerCase();
   if (!val || val === 'black' || val === 'inherit' || val === 'initial' || val === 'currentcolor' || val === '#000' || val === '#000000') {
-    return false;
+    return '';
   }
-  if (/^(?:red|crimson|firebrick|darkred|blue|navy|green|teal|orange|purple|magenta)$/.test(val)) return true;
-  const hex = val.match(/^#([0-9a-f]{6})$/);
-  if (hex) {
-    const r = parseInt(hex[1].slice(0, 2), 16);
-    const g = parseInt(hex[1].slice(2, 4), 16);
-    const b = parseInt(hex[1].slice(4, 6), 16);
-    return Math.max(r, g, b) - Math.min(r, g, b) >= 38 && Math.min(r, g, b) <= 215;
+  if (NAMED_COLOR_HEX[val]) return NAMED_COLOR_HEX[val];
+  const hex3 = val.match(/^#([0-9a-f]{3})$/);
+  if (hex3) {
+    const s = hex3[1];
+    return `${s[0]}${s[0]}${s[1]}${s[1]}${s[2]}${s[2]}`.toUpperCase();
+  }
+  const hex6 = val.match(/^#([0-9a-f]{6})$/);
+  if (hex6) {
+    const r = parseInt(hex6[1].slice(0, 2), 16);
+    const g = parseInt(hex6[1].slice(2, 4), 16);
+    const b = parseInt(hex6[1].slice(4, 6), 16);
+    if (Math.max(r, g, b) - Math.min(r, g, b) >= 38 && Math.min(r, g, b) <= 215) {
+      return hex6[1].toUpperCase();
+    }
+    return '';
   }
   const rgb = val.match(/^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/);
   if (rgb) {
     const [r, g, b] = [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
-    return Math.max(r, g, b) - Math.min(r, g, b) >= 38 && Math.min(r, g, b) <= 215;
+    if (Math.max(r, g, b) - Math.min(r, g, b) >= 38 && Math.min(r, g, b) <= 215) {
+      return [r, g, b].map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('').toUpperCase();
+    }
   }
-  return false;
+  return '';
 }
 
 function inspectHtmlOptionClue(el, plainLine) {
   if (!el || typeof el.querySelectorAll !== 'function') return null;
   const text = String(plainLine || el.textContent || '').trim();
-  const optMatch = text.match(/^\*?\s*([A-F])[.)]\s+/);
+  const optMatch = text.match(/^\*?\s*([A-F])[.)](?:\s+|$)/);
   if (!optMatch) return null;
   const labelToken = optMatch[1];
   const labelRe = new RegExp(`^\\*?\\s*${labelToken}(?:[.)]|\\b)`);
@@ -50,7 +81,7 @@ function inspectHtmlOptionClue(el, plainLine) {
       const t = (node.textContent || '').replace(/\s+/g, ' ').trim();
       if (!t) continue;
       if (checkFull) {
-        if (t.length >= text.length * 0.85) return true;
+        if (t.length >= text.length * 0.68) return true;
       } else if (labelRe.test(t) || t === labelToken || t === text) {
         return true;
       }
@@ -58,14 +89,17 @@ function inspectHtmlOptionClue(el, plainLine) {
     return false;
   };
 
-  let color = isHtmlColorHighlight(el.getAttribute?.('style'));
-  if (!color) {
+  let colorHex = extractHtmlColorHex(el.getAttribute?.('style'));
+  if (!colorHex) {
     const styled = el.querySelectorAll('[style],[color]');
     for (const node of styled) {
       const t = (node.textContent || '').replace(/\s+/g, ' ').trim();
-      if (!t || (!labelRe.test(t) && t !== labelToken && t.length < text.length * 0.5)) continue;
-      if (isHtmlColorHighlight(node.getAttribute?.('style')) || isHtmlColorHighlight(`color:${node.getAttribute?.('color') || ''}`)) {
-        color = true;
+      if (!t || (!labelRe.test(t) && t !== labelToken && t.length < text.length * 0.45)) continue;
+      const hitHex =
+        extractHtmlColorHex(node.getAttribute?.('style')) ||
+        extractHtmlColorHex(`color:${node.getAttribute?.('color') || ''}`);
+      if (hitHex) {
+        colorHex = hitHex;
         break;
       }
     }
@@ -77,7 +111,8 @@ function inspectHtmlOptionClue(el, plainLine) {
   return {
     label: labelToken,
     highlight: hasMatchInNodes('mark'),
-    color,
+    color: Boolean(colorHex),
+    colorHex,
     underline: underlineLabel || underlineFull,
     underlineFull,
     boldLabel: hasMatchInNodes('strong, b'),
@@ -104,13 +139,37 @@ function resolveHtmlOptionClues(entries) {
     if (!group.length) return;
     let matchedTier = null;
     if (group.length >= 2 && !group.some((o) => /^\*\s*[A-F][.)]/.test(o.line))) {
-      const tiers = ['highlight', 'color', 'underline'];
-      for (const tier of tiers) {
-        const hits = group.filter((o) => o.clue?.[tier] === true);
-        if (hits.length === 1) {
-          hits[0].marked = true;
-          matchedTier = tier;
-          break;
+      const hlHits = group.filter((o) => o.clue?.highlight === true);
+      if (hlHits.length === 1) {
+        hlHits[0].marked = true;
+        matchedTier = 'highlight';
+      }
+      if (!matchedTier) {
+        const buckets = new Map();
+        for (const o of group) {
+          const k = o.clue?.colorHex || 'DEFAULT';
+          const arr = buckets.get(k) || [];
+          arr.push(o);
+          buckets.set(k, arr);
+        }
+        if (buckets.size === 2) {
+          let uniqueOpt = null;
+          let maj = 0;
+          for (const [k, arr] of buckets.entries()) {
+            if (arr.length === 1 && k !== 'DEFAULT') uniqueOpt = arr[0];
+            else if (arr.length >= 2) maj = arr.length;
+          }
+          if (uniqueOpt && maj >= group.length - 1) {
+            uniqueOpt.marked = true;
+            matchedTier = 'color';
+          }
+        }
+      }
+      if (!matchedTier) {
+        const ulHits = group.filter((o) => o.clue?.underline === true);
+        if (ulHits.length === 1) {
+          ulHits[0].marked = true;
+          matchedTier = 'underline';
         }
       }
     }
@@ -147,16 +206,38 @@ function wrapMarkHoistingSpaces(innerText, openMark, closeMark = openMark) {
   return `${lead}${openMark}${core}${closeMark}${trail}`;
 }
 
-function serializeHtmlInlineNode(node) {
+function pushHtmlImagePlaceholder(imgEl, extractedImages) {
+  if (!imgEl || !Array.isArray(extractedImages)) return '';
+  const src = String(imgEl.getAttribute?.('src') || '').trim();
+  if (!src || !/^data:image\//i.test(src)) return '';
+  const decoded = decodeDataImageUri(src);
+  if (!decoded) return '';
+  const idx = extractedImages.length + 1;
+  const placeholder = makePendingImagePlaceholder(idx);
+  const alt = sanitizeImageAlt(imgEl.getAttribute?.('alt') || imgEl.getAttribute?.('title'), 'Hình minh họa');
+  extractedImages.push({
+    placeholder,
+    dedupeKey: decoded.dedupeKey,
+    alt,
+    mimeType: decoded.mimeType,
+    fileName: `html-image-${idx}.${decoded.ext || 'png'}`,
+    bytes: decoded.bytes,
+    oversize: Boolean(decoded.oversize),
+  });
+  return ` ${placeholder} `;
+}
+
+function serializeHtmlInlineNode(node, extractedImages = null) {
   if (!node) return '';
   if (node.nodeType === 3) return node.textContent || '';
   if (node.nodeType !== 1) return '';
   const tag = node.tagName;
   if (tag === 'BR') return '\n';
+  if (tag === 'IMG') return pushHtmlImagePlaceholder(node, extractedImages);
 
   let inner = '';
   for (const ch of node.childNodes) {
-    inner += serializeHtmlInlineNode(ch);
+    inner += serializeHtmlInlineNode(ch, extractedImages);
   }
   if (!inner) return '';
 
@@ -179,7 +260,7 @@ function escapePipeForCell(text) {
   return String(text || '').replace(/\|/g, '\\|');
 }
 
-function emitHtmlTable(tableEl, blockEntries, { preserveAnswerClues, afterAnswerKeyHeading }) {
+function emitHtmlTable(tableEl, blockEntries, { preserveAnswerClues, afterAnswerKeyHeading, extractedImages = null }) {
   const trs = [...tableEl.querySelectorAll(':scope > tr, :scope > thead > tr, :scope > tbody > tr, :scope > tfoot > tr')];
   if (!trs.length) return;
 
@@ -192,16 +273,17 @@ function emitHtmlTable(tableEl, blockEntries, { preserveAnswerClues, afterAnswer
       for (const cell of tr.children) {
         if (cell.tagName !== 'TD' && cell.tagName !== 'TH') continue;
         const plain = (cell.textContent || '').replace(/\s+/g, ' ').trim();
-        if (!plain) continue;
+        const hasImg = Boolean(cell.querySelector?.('img[src^="data:image/"]'));
+        if (!plain && !hasImg) continue;
         nonEmpty += 1;
         cellNodes.push(cell);
-        if (/^(?:\*?\s*[A-F][.)]|(?:\([a-d]\)|[a-d][.):]))\s+/i.test(plain)) optCells += 1;
+        if (/^(?:\*?\s*[A-F][.)]|(?:\([a-d]\)|[a-d][.):]))\s*/i.test(plain)) optCells += 1;
       }
     }
     if (nonEmpty >= 2 && optCells >= 2 && optCells / nonEmpty >= 0.5) {
       for (const cell of cellNodes) {
         const plain = (cell.textContent || '').replace(/\s+/g, ' ').trim();
-        const md = serializeHtmlInlineNode(cell).replace(/[ \t]+/g, ' ').trim();
+        const md = serializeHtmlInlineNode(cell, extractedImages).replace(/[ \t]+/g, ' ').trim();
         if (md) {
           blockEntries.push({ line: md, clue: inspectHtmlOptionClue(cell, plain) });
         }
@@ -218,7 +300,7 @@ function emitHtmlTable(tableEl, blockEntries, { preserveAnswerClues, afterAnswer
     for (const cell of tr.children) {
       if (cell.tagName !== 'TD' && cell.tagName !== 'TH') continue;
       const cs = Math.max(1, Math.min(20, Number(cell.getAttribute('colspan')) || 1));
-      const md = serializeHtmlInlineNode(cell)
+      const md = serializeHtmlInlineNode(cell, extractedImages)
         .replace(/\u00a0/g, ' ')
         .replace(/\s*\n+\s*/g, '<br>')
         .replace(/[ \t]+/g, ' ')
@@ -250,7 +332,7 @@ function emitHtmlTable(tableEl, blockEntries, { preserveAnswerClues, afterAnswer
   }
 }
 
-export function extractTextFromHtml(htmlString, { preserveAnswerClues = false } = {}) {
+export function extractTextFromHtml(htmlString, { preserveAnswerClues = false, extractedImages = null } = {}) {
   const parser = new DOMParser();
   const doc = parser.parseFromString(String(htmlString || ''), 'text/html');
   doc.querySelectorAll('script, style, iframe, object, embed, noscript, svg').forEach((el) => el.remove());
@@ -270,6 +352,7 @@ export function extractTextFromHtml(htmlString, { preserveAnswerClues = false } 
     'PRE',
     'SECTION',
     'ARTICLE',
+    'FIGURE',
   ]);
   let afterAnswerKeyHeading = false;
   let sawQuestion = false;
@@ -286,13 +369,18 @@ export function extractTextFromHtml(htmlString, { preserveAnswerClues = false } 
       buf.push('\n');
       return;
     }
+    if (tag === 'IMG') {
+      const ph = pushHtmlImagePlaceholder(node, extractedImages);
+      if (ph) buf.push(ph);
+      return;
+    }
     if (tag === 'TABLE') {
-      emitHtmlTable(node, blockEntries, { preserveAnswerClues, afterAnswerKeyHeading });
+      emitHtmlTable(node, blockEntries, { preserveAnswerClues, afterAnswerKeyHeading, extractedImages });
       return;
     }
     if (tag === 'TR') {
       const cells = [...node.children].map((c) =>
-        serializeHtmlInlineNode(c).replace(/\s+/g, ' ').trim()
+        serializeHtmlInlineNode(c, extractedImages).replace(/\s+/g, ' ').trim()
       );
       if (cells.some(Boolean)) {
         blockEntries.push({ line: `| ${cells.join(' | ')} |`, clue: null });
@@ -308,7 +396,7 @@ export function extractTextFromHtml(htmlString, { preserveAnswerClues = false } 
       }
 
       const plainText = (node.textContent || '').replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').trim();
-      let line = serializeHtmlInlineNode(node).replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').trim();
+      let line = serializeHtmlInlineNode(node, extractedImages).replace(/\u00a0/g, ' ').replace(/[ \t]+/g, ' ').trim();
       if (!line) return;
 
       if (sawQuestion && isAnswerKeyHeadingLine(plainText)) afterAnswerKeyHeading = true;
@@ -327,7 +415,7 @@ export function extractTextFromHtml(htmlString, { preserveAnswerClues = false } 
       return;
     }
     if (tag === 'STRONG' || tag === 'B' || tag === 'EM' || tag === 'I' || tag === 'U' || tag === 'SUB' || tag === 'SUP' || tag === 'CODE') {
-      buf.push(serializeHtmlInlineNode(node));
+      buf.push(serializeHtmlInlineNode(node, extractedImages));
       return;
     }
     for (const ch of node.childNodes) walk(ch, buf);
@@ -343,14 +431,34 @@ export function extractTextFromHtml(htmlString, { preserveAnswerClues = false } 
   return blocks.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-export async function extractFromFile(file, selectedKind) {
+export async function extractFromFile(file, selectedKind, options = {}) {
   if (!file) throw new Error('Chưa chọn tệp.');
-  if (file.size > MAX_FILE_BYTES) {
-    throw new Error('Tệp quá lớn (tối đa 2 MB).');
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const isMediaContainer = ext === 'docx' || ext === 'html' || ext === 'htm';
+  const maxBytes = isMediaContainer && selectedKind !== 'artifact' ? MAX_MEDIA_FILE_BYTES : MAX_FILE_BYTES;
+  if (file.size > maxBytes) {
+    const maxMb = Math.round(maxBytes / (1024 * 1024));
+    throw new Error(`Tệp quá lớn (tối đa ${maxMb} MB).`);
   }
 
-  const ext = (file.name.split('.').pop() || '').toLowerCase();
   const baseTitle = file.name.replace(/\.[^.]+$/, '');
+  const shouldUploadImages = options.uploadImages !== false;
+  const finalizeExtractedImages = async (rawText, extractedImages) => {
+    if (!shouldUploadImages || !Array.isArray(extractedImages) || !extractedImages.length) {
+      return { text: rawText, imageWarnings: [], uploadedImageCount: 0 };
+    }
+    const { text, report } = await uploadExtractedImagesAndReplace({
+      text: rawText,
+      assets: extractedImages,
+      onProgress: options.onImageProgress,
+      signal: options.signal,
+    });
+    return {
+      text,
+      imageWarnings: report.warnings || [],
+      uploadedImageCount: report.uploadedCount || 0,
+    };
+  };
 
   // Loại artifact (HTML tương tác): không dùng AI, nhận nguyên file <= 200.000 ký tự
   if (selectedKind === 'artifact') {
@@ -420,9 +528,18 @@ export async function extractFromFile(file, selectedKind) {
       }
       return { mode: 'artifact', html, title: baseTitle };
     }
-    const text = extractTextFromHtml(html, { preserveAnswerClues: selectedKind === 'quiz' });
+    const extractedImages = [];
+    const rawText = extractTextFromHtml(html, { preserveAnswerClues: selectedKind === 'quiz', extractedImages });
+    const imgOut = await finalizeExtractedImages(rawText, extractedImages);
     const hasInteractiveTags = /<(script|canvas|svg|style)\b/i.test(html);
-    return { mode: 'text', text, hasInteractiveTags, title: baseTitle };
+    return {
+      mode: 'text',
+      text: imgOut.text,
+      hasInteractiveTags,
+      title: baseTitle,
+      imageWarnings: imgOut.imageWarnings,
+      uploadedImageCount: imgOut.uploadedImageCount,
+    };
   }
 
   if (ext === 'docx') {
@@ -430,23 +547,29 @@ export async function extractFromFile(file, selectedKind) {
     if (selectedKind === 'quiz') {
       const xmlRes = await extractQuizFromDocxWithMeta(arrayBuffer);
       if (xmlRes?.text && xmlRes.text.trim()) {
+        const imgOut = await finalizeExtractedImages(xmlRes.text, xmlRes.extractedImages);
         return {
           mode: 'text',
-          text: xmlRes.text,
+          text: imgOut.text,
           title: baseTitle,
           tables: xmlRes.tables || [],
           mathtypeWarnings: xmlRes.diagnostics?.mathtypeWarnings || [],
+          imageWarnings: imgOut.imageWarnings,
+          uploadedImageCount: imgOut.uploadedImageCount,
           diagnostics: xmlRes.diagnostics || {},
         };
       }
     } else {
       const docRes = await extractDocumentFromDocxWithMeta(arrayBuffer);
       if (docRes?.text && docRes.text.trim()) {
+        const imgOut = await finalizeExtractedImages(docRes.text, docRes.extractedImages);
         return {
           mode: 'text',
-          text: docRes.text,
+          text: imgOut.text,
           title: baseTitle,
           mathtypeWarnings: docRes.diagnostics?.mathtypeWarnings || [],
+          imageWarnings: imgOut.imageWarnings,
+          uploadedImageCount: imgOut.uploadedImageCount,
           diagnostics: docRes.diagnostics || {},
         };
       }
@@ -454,8 +577,16 @@ export async function extractFromFile(file, selectedKind) {
     const mammothMod = await import('mammoth');
     const mammoth = mammothMod.default || mammothMod;
     const res = await mammoth.convertToHtml({ arrayBuffer });
-    const text = extractTextFromHtml(res?.value || '', { preserveAnswerClues: selectedKind === 'quiz' });
-    return { mode: 'text', text, title: baseTitle };
+    const extractedImages = [];
+    const rawText = extractTextFromHtml(res?.value || '', { preserveAnswerClues: selectedKind === 'quiz', extractedImages });
+    const imgOut = await finalizeExtractedImages(rawText, extractedImages);
+    return {
+      mode: 'text',
+      text: imgOut.text,
+      title: baseTitle,
+      imageWarnings: imgOut.imageWarnings,
+      uploadedImageCount: imgOut.uploadedImageCount,
+    };
   }
 
   throw new Error('Định dạng tệp chưa hỗ trợ. Hãy chọn .md, .txt, .html, .docx hoặc .json.');

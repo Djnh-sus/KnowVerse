@@ -44,12 +44,12 @@
 
 .kv-q-card.is-invalid {
   border-color: var(--kv-danger-border);
-  background: rgba(239, 68, 68, 0.06);
+  background: var(--kv-glass-surface-raised, #18181b);
 }
 
 .kv-q-card.is-jump-highlight {
-  border-color: rgba(251, 191, 36, 0.72);
-  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.24);
+  border-color: rgba(255, 255, 255, 0.58);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.16);
   transition: border-color 0.24s ease, box-shadow 0.24s ease;
 }
 
@@ -87,11 +87,14 @@
 }
 
 .kv-q-stem {
-  font-size: 15.5px;
-  line-height: 1.65;
+  font-size: 15px;
+  line-height: 1.7;
   color: var(--text, #eef1f6);
   min-width: 0;
   max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
 }
 
 .kv-q-stem p:last-child {
@@ -160,8 +163,9 @@
 .kv-q-opt-btn,
 .kv-q-opt-static {
   width: 100%;
+  height: auto;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
   padding: 12px 15px;
   min-height: 46px;
@@ -171,8 +175,8 @@
   color: var(--text, #eef1f6);
   text-align: left;
   font: inherit;
-  font-size: 14.5px;
-  line-height: 1.5;
+  font-size: 15px;
+  line-height: 1.65;
   cursor: pointer;
 }
 
@@ -202,7 +206,17 @@
   min-width: 0;
   flex: 1 1 0;
   max-width: 100%;
+  height: auto;
+  padding: 2px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
   overflow-wrap: anywhere;
+}
+
+.kv-q-opt-body .kv-doc-math-inline,
+.kv-q-tf-stmt .kv-doc-math-inline {
+  padding: 2px 0;
 }
 
 .kv-q-tf-list {
@@ -218,10 +232,13 @@
   flex-wrap: wrap;
   gap: 10px 12px;
   padding: 12px 15px;
+  min-height: 46px;
+  height: auto;
   border-radius: 12px;
   border: 1px solid var(--line, rgba(255, 255, 255, 0.13));
   background: rgba(255, 255, 255, 0.032);
-  line-height: 1.5;
+  font-size: 15px;
+  line-height: 1.65;
 }
 
 .kv-tf-btn {
@@ -282,6 +299,10 @@
 .kv-q-tf-stmt {
   flex: 1;
   min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overflow-wrap: anywhere;
 }
 
 .kv-review-pill.is-ok {

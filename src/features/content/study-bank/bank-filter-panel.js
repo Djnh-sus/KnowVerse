@@ -1,5 +1,5 @@
 // src/features/content/study-bank/bank-filter-panel.js — Bảng lọc 4 chế độ (Tất cả / Theo bài học / Khoảng bài / Kỳ kiểm tra) của Ngân hàng đề.
-import { createCustomSelect, createCheckPill } from '../../../ui/select.js';
+import { createCustomSelect, createCheckPill, createSlidingTabs } from '../../../ui/select.js';
 import { h, clearEl, svgEl, createSearchInputBox } from '../../../ui/dom.js';
 import { prefersReducedMotion } from '../../../ui/modal.js';
 import { EXAM_PERIODS, FILTER_MODES, normalizeTextKey } from './bank-constants.js';
@@ -10,41 +10,25 @@ function iconCheckTiny() {
 
 export function createBankFilterPanel({ store, onFilterChange, onLayoutResize }) {
   const { state } = store;
-  const modeBtnMap = new Map();
   let fromSelectCtrl = null;
   let toSelectCtrl = null;
+  let periodTabsCtrl = null;
 
   const destroySubControls = () => {
     fromSelectCtrl?.destroy?.();
     fromSelectCtrl = null;
     toSelectCtrl?.destroy?.();
     toSelectCtrl = null;
+    periodTabsCtrl?.destroy?.();
+    periodTabsCtrl = null;
   };
 
-  const modeBar = h('div', {
-    className: 'kv-bank-hub-mode-bar',
-    role: 'radiogroup',
-    'aria-label': 'Chế độ lọc câu hỏi',
-  });
-
-  FILTER_MODES.forEach((m) => {
-    const isOn = m.key === state.filterMode;
-    const btn = h(
-      'button',
-      {
-        type: 'button',
-        role: 'radio',
-        'aria-checked': String(isOn),
-        className: `kv-bank-hub-mode-btn${isOn ? ' is-active' : ''}`,
-        onClick: () => {
-          if (state.filterMode === m.key) return;
-          setFilterMode(m.key, { animate: true });
-        },
-      },
-      m.label
-    );
-    modeBtnMap.set(m.key, btn);
-    modeBar.appendChild(btn);
+  const modeTabsCtrl = createSlidingTabs({
+    items: FILTER_MODES.map((m) => ({ key: m.key, label: m.label })),
+    activeKey: state.filterMode,
+    ariaLabel: 'Chế độ lọc câu hỏi',
+    className: 'is-compact kv-bank-hub-mode-tabs',
+    onChange: (nextMode) => setFilterMode(nextMode, { animate: true }),
   });
 
   const bodyEl = h('div', { className: 'kv-bank-hub-filter-body' });
@@ -55,7 +39,7 @@ export function createBankFilterPanel({ store, onFilterChange, onLayoutResize })
       'div',
       { className: 'kv-bank-hub-card-head' },
       h('span', { className: 'kv-bank-hub-section-lbl' }, 'Phạm vi câu hỏi'),
-      modeBar
+      modeTabsCtrl.element
     ),
     bodyEl
   );
@@ -254,35 +238,26 @@ export function createBankFilterPanel({ store, onFilterChange, onLayoutResize })
   }
 
   function renderPeriodMode() {
-    const periodGrid = h('div', {
-      className: 'kv-bank-hub-period-grid',
-      role: 'radiogroup',
-      'aria-label': 'Chọn kỳ kiểm tra',
+    periodTabsCtrl = createSlidingTabs({
+      items: EXAM_PERIODS.map((p) => {
+        const cnt = state.periodCounts.get(p.key) || 0;
+        return {
+          key: p.key,
+          label: p.label,
+          badge: state.activeTab === 'bank' ? cnt : null,
+          className: state.activeTab === 'bank' && cnt === 0 ? 'is-zero' : '',
+        };
+      }),
+      activeKey: state.selectedPeriod,
+      ariaLabel: 'Chọn kỳ kiểm tra',
+      className: 'is-compact kv-bank-hub-period-tabs',
+      onChange: (nextPeriod) => {
+        if (state.selectedPeriod === nextPeriod) return;
+        state.selectedPeriod = nextPeriod;
+        onFilterChange?.();
+      },
     });
-    EXAM_PERIODS.forEach((p) => {
-      const cnt = state.periodCounts.get(p.key) || 0;
-      const isSel = state.selectedPeriod === p.key;
-      periodGrid.appendChild(
-        h(
-          'button',
-          {
-            type: 'button',
-            role: 'radio',
-            'aria-checked': String(isSel),
-            className: `kv-bank-hub-period-chip${isSel ? ' is-active' : ''}${state.activeTab === 'bank' && cnt === 0 ? ' is-zero' : ''}`,
-            onClick: () => {
-              if (state.selectedPeriod === p.key) return;
-              state.selectedPeriod = p.key;
-              render(false);
-              onFilterChange?.();
-            },
-          },
-          h('span', { className: 'kv-bank-hub-period-lbl' }, p.label),
-          state.activeTab === 'bank' ? h('span', { className: 'kv-bank-hub-period-cnt' }, String(cnt)) : null
-        )
-      );
-    });
-    bodyEl.appendChild(periodGrid);
+    bodyEl.appendChild(periodTabsCtrl.element);
   }
 
   function render(animate = false) {
@@ -318,11 +293,7 @@ export function createBankFilterPanel({ store, onFilterChange, onLayoutResize })
   function setFilterMode(nextMode, { animate = true, skipFetch = false } = {}) {
     if (!FILTER_MODES.some((m) => m.key === nextMode)) return;
     state.filterMode = nextMode;
-    for (const [k, btn] of modeBtnMap.entries()) {
-      const on = k === state.filterMode;
-      btn.classList.toggle('is-active', on);
-      btn.setAttribute('aria-checked', String(on));
-    }
+    modeTabsCtrl.setActive(state.filterMode, animate);
     render(animate);
     if (!skipFetch) onFilterChange?.();
   }
@@ -331,6 +302,9 @@ export function createBankFilterPanel({ store, onFilterChange, onLayoutResize })
     element: cardEl,
     render,
     setFilterMode,
-    destroy: destroySubControls,
+    destroy() {
+      modeTabsCtrl.destroy();
+      destroySubControls();
+    },
   };
 }

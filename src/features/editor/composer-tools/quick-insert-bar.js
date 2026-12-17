@@ -76,7 +76,7 @@ function renderArtifactTools(toolsBox, { rawTextarea, getTitle }) {
   );
 }
 
-function renderQuizTools(toolsBox, { rawTextarea, getRawText, getQuestions, onAppendQuestion }) {
+function renderQuizTools(toolsBox, { rawTextarea, imgInput, getRawText, getQuestions, onAppendQuestion }) {
   const appendQuestion = (qtype) => {
     const qs = getQuestions();
     const nextNum = (qs.length || 0) + 1;
@@ -102,7 +102,8 @@ function renderQuizTools(toolsBox, { rawTextarea, getRawText, getQuestions, onAp
     buildToolBtn('+ Thêm phần', () => insertAtCursor(rawTextarea, '\n\n## Phần mới: ')),
     buildToolBtn('+ Thêm đáp án', () => insertAtCursor(rawTextarea, '\nE. Phương án thêm\nĐáp án: ')),
     buildToolBtn('+ Thêm giải thích', () => insertAtCursor(rawTextarea, '\nGiải thích: ')),
-    buildToolBtn('+ Bảng', () => insertTableSnippet(rawTextarea))
+    buildToolBtn('+ Bảng', () => insertTableSnippet(rawTextarea)),
+    ...(imgInput ? [buildToolBtn('+ Chèn ảnh minh họa', () => imgInput.click())] : [])
   );
 }
 
@@ -118,7 +119,7 @@ export function renderComposerTools(
   }
 
   if (selectedKind === 'quiz') {
-    renderQuizTools(toolsBox, { rawTextarea, getRawText, getQuestions, onAppendQuestion });
+    renderQuizTools(toolsBox, { rawTextarea, imgInput, getRawText, getQuestions, onAppendQuestion });
     return;
   }
 

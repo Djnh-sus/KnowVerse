@@ -13,6 +13,7 @@ export function createSystemBankAiController({
   getElements,
   answerKeyCtrl,
   syncHeaderBusyState,
+  syncManualGuardBanner,
   remountQuizBuilder,
   refreshStatusAndValidation,
 }) {
@@ -131,7 +132,10 @@ export function createSystemBankAiController({
     }
 
     state.questions = nextQs;
+    state.quizManuallyEdited = false;
+    state.pendingRawQuizRescan = false;
     state.dirty = true;
+    syncManualGuardBanner?.();
     remountQuizBuilder();
     refreshStatusAndValidation();
 

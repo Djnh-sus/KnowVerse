@@ -6,6 +6,13 @@ import {
   detectSectionPartHint,
   extractQuestionAnswerEvidence,
 } from '../../upload/structure-scanner.js';
+import {
+  ANSWER_LINE_LOOSE_RE,
+  hasExplicitCauQuestions,
+  isSectionDividerHeadingLine,
+  isExplicitQuestionStart,
+  isStandalonePageNumberLine,
+} from '../../upload/shared/quiz-tokens.js';
 
 export function batchJsonItemsForAi(items, maxChunkChars = 3600) {
   if (!Array.isArray(items) || !items.length) return [];
@@ -47,24 +54,25 @@ export function buildSkeletonTextForScan(rawChunk) {
   const out = lines.map((ln) => {
     if (ln.length <= 160) return ln;
     const t = ln.trim();
-    if (/^(?:đáp án|đa|key|chọn|kết quả|bảng\s+đáp\s+án)/i.test(t)) return ln;
+    if (ANSWER_LINE_LOOSE_RE.test(t) || /^(?:chọn|bảng\s+đáp\s+án)/i.test(t)) return ln;
+    if (/\[\[KV_IMG_\d+\]\]/i.test(t)) return ln;
     if (/[A-F][.)]\s+.+[B-F][.)]\s+/.test(t)) return ln;
     return `${ln.slice(0, 115)} ... ${ln.slice(-30)}`;
   });
   return out.join('\n');
 }
 
-function isQuizQuestionStartLine(line) {
+function isQuizQuestionStartLine(line, usesExplicitCau, usesAnyExplicitKeyword) {
   const t = String(line || '').trim();
-  return (
-    /^(?:\*\*|__|#{1,4}\s*)?(?:\[)?(?:câu|bài|question)\s*\d+(?:\])?\s*(?:\([^)]*\))?\s*[:.)\-]?/i.test(t) ||
-    /^(?:\*\*|__)?\d{1,3}\s*[.)]\s+\S/.test(t)
-  );
+  if (!t) return false;
+  if (isExplicitQuestionStart(t, { usesExplicitCau })) return true;
+  if (usesAnyExplicitKeyword) return false;
+  return /^(?:\*\*|__)?\d{1,3}\s*[.)]\s+\S/.test(t);
 }
 
 function isQuizSectionHeadingLine(line) {
   const t = String(line || '').trim();
-  return /^(?:#{1,4}\s*)?(?:phần|part)\s+[IVX0-9]+\b/i.test(t);
+  return /^(?:\*\*|__|#{1,4}\s*)?(?:phần|part)\s+[IVX0-9]+\b/i.test(t);
 }
 
 function extractUnitQuestionNum(firstLine) {
@@ -76,6 +84,9 @@ function extractUnitQuestionNum(firstLine) {
 }
 
 function groupLinesIntoQuestionUnits(effectiveLines) {
+  const usesExplicitCau = hasExplicitCauQuestions(effectiveLines);
+  const usesAnyExplicitKeyword =
+    usesExplicitCau || effectiveLines.some((ln) => isExplicitQuestionStart(ln, { usesExplicitCau: false }));
   const units = [];
   let activePartHeader = '';
   let activePartHint = null;
@@ -91,19 +102,32 @@ function groupLinesIntoQuestionUnits(effectiveLines) {
   };
 
   for (const ln of effectiveLines) {
-    if (isQuizSectionHeadingLine(ln) && !isQuizQuestionStartLine(ln)) {
+    const trimmed = String(ln || '').trim();
+    if (isStandalonePageNumberLine(trimmed)) continue;
+
+    const isStart = isQuizQuestionStartLine(trimmed, usesExplicitCau, usesAnyExplicitKeyword);
+    const detectedPart = detectSectionPartHint(trimmed);
+
+    if ((isQuizSectionHeadingLine(trimmed) || detectedPart) && !isStart) {
       flushUnit();
-      activePartHeader = ln.trim();
-      activePartHint = detectSectionPartHint(activePartHeader);
+      activePartHeader = trimmed;
+      activePartHint = detectedPart === 'auto' ? null : detectedPart;
       continue;
     }
-    if (isQuizQuestionStartLine(ln)) {
+
+    if (!isStart && isSectionDividerHeadingLine(trimmed, { usesExplicitCau })) {
+      flushUnit();
+      continue;
+    }
+
+    if (isStart) {
       sawQuestionStart = true;
       flushUnit();
       curUnitLines = [ln];
       continue;
     }
-    if (sawQuestionStart && (ln.trim() || curUnitLines.length > 0)) {
+
+    if (sawQuestionStart && (trimmed || curUnitLines.length > 0)) {
       curUnitLines.push(ln);
     }
   }
@@ -162,7 +186,7 @@ export function chunkQuizByQuestions(rawText, { mode = 'scan', maxChars = null, 
 
   const limChars = maxChars || (mode === 'scan' ? 14000 : 3200);
   const limQuestions = maxQuestions || (mode === 'scan' ? 50 : 8);
-  const limParts = mode === 'scan' ? 6 : 24;
+  const limParts = mode === 'scan' ? 10 : 35;
 
   const units = groupLinesIntoQuestionUnits(effectiveLines);
   if (units.length === 0) {

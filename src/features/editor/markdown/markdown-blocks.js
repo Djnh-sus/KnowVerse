@@ -98,6 +98,47 @@ function isParagraphBreakLine(lines, idx) {
   );
 }
 
+const INLINE_KV_IMG_RE = /!\[([^\]]*)\]\(([^)]+)\)/g;
+
+function pushParagraphOrImageBlocks(paraLines, blocks) {
+  let pendingLines = [];
+  const flushPending = () => {
+    if (pendingLines.length) {
+      blocks.push(makeParagraphFromLines(pendingLines));
+      pendingLines = [];
+    }
+  };
+
+  for (const rawLine of paraLines) {
+    if (!rawLine.includes('![') || !rawLine.includes('](')) {
+      pendingLines.push(rawLine);
+      continue;
+    }
+    INLINE_KV_IMG_RE.lastIndex = 0;
+    let lastIdx = 0;
+    let matchedSafe = false;
+    let m;
+    while ((m = INLINE_KV_IMG_RE.exec(rawLine)) !== null) {
+      const rawRef = m[2].trim().replace(/^kv-img:/i, '');
+      const safePath = isSafeStoragePath(rawRef);
+      if (!safePath) continue;
+      matchedSafe = true;
+      const before = rawLine.slice(lastIdx, m.index).trim();
+      if (before) pendingLines.push(before);
+      flushPending();
+      blocks.push({ type: 'image', attrs: { path: safePath, alt: m[1].trim() } });
+      lastIdx = m.index + m[0].length;
+    }
+    if (!matchedSafe) {
+      pendingLines.push(rawLine);
+    } else {
+      const after = rawLine.slice(lastIdx).trim();
+      if (after) pendingLines.push(after);
+    }
+  }
+  flushPending();
+}
+
 function parseParagraphBlock(lines, startIdx) {
   const paraLines = [];
   let i = startIdx;
@@ -105,8 +146,10 @@ function parseParagraphBlock(lines, startIdx) {
     paraLines.push(lines[i]);
     i += 1;
   }
+  const nodes = [];
+  if (paraLines.length) pushParagraphOrImageBlocks(paraLines, nodes);
   return {
-    node: paraLines.length ? makeParagraphFromLines(paraLines) : null,
+    nodes,
     nextIdx: i,
   };
 }
@@ -194,7 +237,7 @@ export function markdownToDoc(markdownText) {
     }
 
     const res = parseParagraphBlock(lines, i);
-    if (res.node) blocks.push(res.node);
+    if (res.nodes.length) blocks.push(...res.nodes);
     i = res.nextIdx;
   }
 

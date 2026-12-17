@@ -9,6 +9,7 @@ import {
   renderSystemBankQuestionCard,
 } from '../system-bank-viewer-modal.js';
 import { renderTabErrorBox } from '../../../ui/async-tab-controller.js';
+import { createSlidingTabs } from '../../../ui/select.js';
 import { h, clearEl, formatDate, renderStateBox, swapLoadingToContent } from '../../../ui/dom.js';
 
 function countClusterPeers(questions) {
@@ -53,6 +54,7 @@ export function renderSystemBankContentTab({
   let activeQtype = 'all';
   let searchQuery = '';
   let redrawQuestions = null;
+  let typeTabsCtrl = null;
 
   ws.setTopBar({
     title: 'Nội dung bộ đề',
@@ -66,6 +68,8 @@ export function renderSystemBankContentTab({
   });
 
   async function runLoad() {
+    typeTabsCtrl?.destroy?.();
+    typeTabsCtrl = null;
     clearEl(bodyHost);
     bodyHost.appendChild(renderStateBox('loading', 'Đang tải nội dung bộ đề...'));
 
@@ -144,34 +148,24 @@ export function renderSystemBankContentTab({
       );
 
       const typeFilterDefs = [
-        { key: 'all', label: `Tất cả (${counts.total})` },
-        counts.mcq > 0 ? { key: 'mcq', label: `TN (${counts.mcq})` } : null,
-        counts.tf > 0 ? { key: 'tf', label: `Đ/S (${counts.tf})` } : null,
-        counts.short > 0 ? { key: 'short', label: `TLN (${counts.short})` } : null,
+        { key: 'all', label: 'Tất cả', badge: counts.total },
+        counts.mcq > 0 ? { key: 'mcq', label: 'TN', badge: counts.mcq } : null,
+        counts.tf > 0 ? { key: 'tf', label: 'Đ/S', badge: counts.tf } : null,
+        counts.short > 0 ? { key: 'short', label: 'TLN', badge: counts.short } : null,
       ].filter(Boolean);
 
-      const typePillsHost = h('div', { className: 'kv-sysbank-filter-pills' });
       const qListHost = h('div', { className: 'kv-sysbank-viewer-list' });
 
-      function drawTypePills() {
-        clearEl(typePillsHost);
-        if (typeFilterDefs.length <= 2) return;
-        typeFilterDefs.forEach((f) => {
-          typePillsHost.appendChild(
-            h(
-              'button',
-              {
-                type: 'button',
-                className: `kv-sysbank-filter-pill${activeQtype === f.key ? ' is-active' : ''}`,
-                onClick: () => {
-                  activeQtype = f.key;
-                  drawTypePills();
-                  drawQuestions();
-                },
-              },
-              f.label
-            )
-          );
+      if (typeFilterDefs.length > 2) {
+        typeTabsCtrl = createSlidingTabs({
+          items: typeFilterDefs,
+          activeKey: activeQtype,
+          ariaLabel: 'Lọc dạng câu hỏi',
+          className: 'is-compact',
+          onChange: (nextKey) => {
+            activeQtype = nextKey;
+            drawQuestions();
+          },
         });
       }
 
@@ -206,10 +200,9 @@ export function renderSystemBankContentTab({
         if (cancelled) return;
         bodyHost.append(
           summaryCard,
-          typeFilterDefs.length > 2 ? typePillsHost : null,
+          typeTabsCtrl ? typeTabsCtrl.element : null,
           qListHost
         );
-        drawTypePills();
         drawQuestions();
       });
     } catch (err) {
@@ -230,5 +223,7 @@ export function renderSystemBankContentTab({
   return () => {
     cancelled = true;
     redrawQuestions = null;
+    typeTabsCtrl?.destroy?.();
+    typeTabsCtrl = null;
   };
 }

@@ -16,8 +16,6 @@
   .kv-cselect-opt,
   .kv-check-pill,
   .kv-slide-tab,
-  .kv-sysbank-filter-pill,
-  .kv-sysbank-period-btn,
   .kv-sysbank-set-card {
     transition: opacity 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
   }
@@ -30,14 +28,9 @@
   .kv-cselect:active,
   .kv-check-pill:active,
   .kv-slide-tab:active,
-  .kv-sysbank-filter-pill:active,
-  .kv-sysbank-period-btn:active,
   .kv-shell-back-pill:active,
   .kv-mws-back-pill:active,
-  .kv-bank-hub-mode-btn:active,
   .kv-bank-hub-lesson-pill:active,
-  .kv-bank-hub-period-chip:active,
-  .kv-bank-hub-preset-btn:active,
   .kv-dock-item:active {
     transform: none;
   }
@@ -46,10 +39,7 @@
   .kv-mws-back-pill,
   .kv-quiz-nav-btn,
   .kv-q-flag-btn,
-  .kv-bank-hub-mode-btn,
-  .kv-bank-hub-lesson-pill,
-  .kv-bank-hub-period-chip,
-  .kv-bank-hub-preset-btn {
+  .kv-bank-hub-lesson-pill {
     transition: none;
   }
 

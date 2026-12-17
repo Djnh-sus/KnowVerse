@@ -60,9 +60,18 @@ export async function handleImportedFile(deps, file) {
   state.unsupportedFileNotice = '';
   cancelActiveAiRun({ showNotice: true });
 
+  const prevUploadText = uploadBar.textContent;
+  uploadBar.textContent = `Đang đọc tệp: ${file.name}...`;
   try {
-    const out = await extractFromFile(file, state.selectedKind);
-    uploadBar.textContent = `Đã chọn: ${file.name} (Bấm để đổi tệp khác)`;
+    const out = await extractFromFile(file, state.selectedKind, {
+      onImageProgress: ({ done, total }) => {
+        if (total > 0) {
+          uploadBar.textContent = `Đang tải hình ảnh (${done}/${total}) · ${file.name}`;
+        }
+      },
+    });
+    const imgSuffix = out.uploadedImageCount > 0 ? ` · ${out.uploadedImageCount} ảnh` : '';
+    uploadBar.textContent = `Đã chọn: ${file.name}${imgSuffix} (Bấm để đổi tệp khác)`;
     if (!state.currentTitle.trim() && out.title) {
       state.currentTitle = out.title;
       titleInput.value = state.currentTitle;
@@ -217,6 +226,7 @@ export async function handleImportedFile(deps, file) {
       );
     }
   } catch (err) {
+    uploadBar.textContent = prevUploadText;
     showToast(err?.message || 'Không đọc được tệp.');
   }
 }

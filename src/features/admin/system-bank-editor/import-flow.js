@@ -15,6 +15,9 @@ export function createSystemBankImportFlow({
   getElements,
   getQuizQuestions,
   abortAiIfRunning,
+  syncHeaderBusyState,
+  updateRawCharInfo,
+  syncManualGuardBanner,
   remountQuizBuilder,
   refreshStatusAndValidation,
 }) {
@@ -85,16 +88,30 @@ export function createSystemBankImportFlow({
     state.answerKeyNotices = [];
     abortAiIfRunning(true);
     const { uploadExamBtn, uploadBtnLabel, titleInput, rawTextarea } = getElements();
+    const prevBtnText = uploadBtnLabel ? uploadBtnLabel.textContent : '';
+
+    state.uploadingImages = true;
+    syncHeaderBusyState?.();
+    if (uploadBtnLabel) {
+      uploadBtnLabel.textContent = `Đang đọc tệp: ${file.name}...`;
+    }
 
     try {
-      const out = await extractFromFile(file, 'quiz');
+      const out = await extractFromFile(file, 'quiz', {
+        onImageProgress: ({ done, total }) => {
+          if (total > 0 && uploadBtnLabel) {
+            uploadBtnLabel.textContent = `Đang tải hình ảnh (${done}/${total}) · ${file.name}`;
+          }
+        },
+      });
       state.uploadedFileName = file.name;
+      const imgSuffix = out.uploadedImageCount > 0 ? ` · ${out.uploadedImageCount} ảnh` : '';
       if (uploadBtnLabel) {
-        uploadBtnLabel.textContent = `Tệp đề: ${file.name}`;
+        uploadBtnLabel.textContent = `Tệp đề: ${file.name}${imgSuffix}`;
       }
       if (uploadExamBtn) {
         uploadExamBtn.classList.add('has-file');
-        uploadExamBtn.title = `Tệp đề: ${file.name} (bấm để đổi tệp)`;
+        uploadExamBtn.title = `Tệp đề: ${file.name}${imgSuffix} (bấm để đổi tệp)`;
       }
       if (!state.title.trim() && out.title) {
         state.title = out.title;
@@ -103,10 +120,13 @@ export function createSystemBankImportFlow({
 
       // Reset trạng thái tệp đáp án cũ khi nạp đề mới
       answerKeyCtrl.resetSilent();
+      state.quizManuallyEdited = false;
+      state.pendingRawQuizRescan = false;
+      syncManualGuardBanner?.();
 
       if (out.mode === 'direct_quiz') {
         state.rawText = out.rawText || '';
-        if (rawTextarea) rawTextarea.value = '';
+        if (rawTextarea) rawTextarea.value = state.rawText;
         state.questions = Array.isArray(out.questions) ? out.questions : [];
         state.uploadedRawItemsByKey.clear();
         (out.rawItems || []).forEach((rawItem, idx) => {
@@ -131,6 +151,7 @@ export function createSystemBankImportFlow({
       }
 
       state.dirty = true;
+      updateRawCharInfo?.();
       renderNotices();
       remountQuizBuilder();
       refreshStatusAndValidation();
@@ -138,36 +159,93 @@ export function createSystemBankImportFlow({
       const diag = computeQuizDiagnostics(state.questions);
       showToast(
         diag.missingAnswerCount > 0
-          ? `Đã nạp ${state.questions.length} câu từ "${file.name}" (${diag.missingAnswerCount} câu thiếu đáp án).`
-          : `Đã nạp ${state.questions.length} câu từ "${file.name}" (đủ đáp án).`,
+          ? `Đã nạp ${state.questions.length} câu${imgSuffix} từ "${file.name}" (${diag.missingAnswerCount} câu thiếu đáp án).`
+          : `Đã nạp ${state.questions.length} câu${imgSuffix} từ "${file.name}" (đủ đáp án).`,
         3800
       );
     } catch (err) {
+      if (uploadBtnLabel) {
+        uploadBtnLabel.textContent = prevBtnText || 'Tải tệp đề (.docx, .txt, .md, .html, .json)';
+      }
       showToast(err?.message || 'Không đọc được tệp đề.');
+    } finally {
+      state.uploadingImages = false;
+      syncHeaderBusyState?.();
+    }
+  }
+
+  function applyRawQuizRescanNow({ showFeedback = true } = {}) {
+    const { rawTextarea, titleInput } = getElements();
+    const txt = (rawTextarea?.value ?? state.rawText ?? '').trim();
+    state.unsupportedFileNotice = '';
+    state.rawText = rawTextarea ? rawTextarea.value : state.rawText;
+    state.quizManuallyEdited = false;
+    state.pendingRawQuizRescan = false;
+    syncManualGuardBanner?.();
+
+    if (txt) {
+      const scanned = scanRawQuizDeterministically(txt);
+      const scannedQs = scanned.questions || [];
+      state.questions = answerKeyCtrl.hasActiveKey()
+        ? answerKeyCtrl.applyToQuestions(scannedQs, { takeSnapshot: true })
+        : scannedQs;
+      if (!state.title.trim() && scanned.title) {
+        state.title = scanned.title;
+        if (titleInput) titleInput.value = state.title;
+      }
+      state.importDiagnostics = extractImportDiagnostics(null, scanned);
+    } else {
+      state.questions = [];
+      state.importDiagnostics = { skippedEssayCount: 0, mathtypeWarnings: [], extraWarnings: [] };
+    }
+    state.dirty = true;
+    renderNotices();
+    remountQuizBuilder();
+    refreshStatusAndValidation();
+    if (showFeedback) {
+      showToast(`Đã tách ${state.questions.length} câu từ khung chữ.`);
     }
   }
 
   function handleParseRawText() {
-    const { rawTextarea, titleInput } = getElements();
+    const { rawTextarea } = getElements();
     const txt = (rawTextarea?.value || '').trim();
     if (!txt) {
       showToast('Chưa có văn bản để tách câu hỏi.');
       return;
     }
-    state.unsupportedFileNotice = '';
-    state.rawText = txt;
+    applyRawQuizRescanNow({ showFeedback: true });
+  }
+
+  function handleRawTextDebounced() {
+    if (state.quizManuallyEdited) {
+      state.pendingRawQuizRescan = true;
+      syncManualGuardBanner?.();
+      return;
+    }
+    const { rawTextarea, titleInput } = getElements();
+    const txt = (rawTextarea?.value || '').trim();
+    if (!txt) {
+      state.questions = [];
+      state.importDiagnostics = { skippedEssayCount: 0, mathtypeWarnings: [], extraWarnings: [] };
+      renderNotices();
+      remountQuizBuilder();
+      refreshStatusAndValidation();
+      return;
+    }
     const scanned = scanRawQuizDeterministically(txt);
-    state.questions = scanned.questions || [];
+    const scannedQs = scanned.questions || [];
+    state.questions = answerKeyCtrl.hasActiveKey()
+      ? answerKeyCtrl.applyToQuestions(scannedQs, { takeSnapshot: true })
+      : scannedQs;
     if (!state.title.trim() && scanned.title) {
       state.title = scanned.title;
       if (titleInput) titleInput.value = state.title;
     }
     state.importDiagnostics = extractImportDiagnostics(null, scanned);
-    state.dirty = true;
     renderNotices();
     remountQuizBuilder();
     refreshStatusAndValidation();
-    showToast(`Đã tách ${state.questions.length} câu từ văn bản.`);
   }
 
   return {
@@ -178,5 +256,7 @@ export function createSystemBankImportFlow({
     handleUploadExamFile,
     handleUploadAnswerKeyFile: (file) => answerKeyCtrl.handleUploadFile(file),
     handleParseRawText,
+    handleRawTextDebounced,
+    applyRawQuizRescanNow,
   };
 }

@@ -10,6 +10,7 @@ import {
 import { buildQuestionReviewCard } from './quiz-review-card.js';
 import { retryPendingSubmit } from './quiz-autosave.js';
 import { invalidateAfterAttemptSaved } from './quiz-submit.js';
+import { createSlidingTabs } from '../../../ui/select.js';
 import { h, clearEl, renderStateBox } from '../../../ui/dom.js';
 import { showToast } from '../../../ui/toast.js';
 
@@ -289,38 +290,15 @@ export function renderQuizResultView({
   const notFullCount = indexedItems.filter((it) => !it.is_correct).length;
   let activeFilter = 'all';
 
-  const filterBar = h('div', { className: 'kv-subtabs kv-quiz-result-filters', role: 'tablist', 'aria-label': 'Lọc câu xem lại' });
-  const reviewList = h('div', { className: 'kv-app-stack', style: { marginTop: '10px' } });
-
   const filterTabs = [
-    { key: 'all', label: `Tất cả (${gradedItems.length})` },
-    { key: 'wrong', label: `Câu sai (${wrongCount})` },
-    { key: 'not_full', label: `Chưa trọn điểm (${notFullCount})` },
+    { key: 'all', label: 'Tất cả', badge: gradedItems.length },
+    { key: 'wrong', label: 'Câu sai', badge: wrongCount },
+    { key: 'not_full', label: 'Chưa trọn điểm', badge: notFullCount },
   ];
 
-  const drawReviewList = (notifyResize = false) => {
-    clearEl(filterBar);
-    filterTabs.forEach((tab) => {
-      const on = activeFilter === tab.key;
-      filterBar.appendChild(
-        h(
-          'button',
-          {
-            type: 'button',
-            role: 'tab',
-            'aria-selected': String(on),
-            className: `kv-subtab${on ? ' is-active' : ''}`,
-            onClick: () => {
-              if (activeFilter === tab.key) return;
-              activeFilter = tab.key;
-              drawReviewList(true);
-            },
-          },
-          tab.label
-        )
-      );
-    });
+  const reviewList = h('div', { className: 'kv-app-stack', style: { marginTop: '10px' } });
 
+  const drawReviewList = (notifyResize = false) => {
     clearEl(reviewList);
     const shown = filterGradedItems(indexedItems, activeFilter);
     if (!shown.length) {
@@ -352,6 +330,23 @@ export function renderQuizResultView({
     if (notifyResize) onAfterFilterRender?.();
   };
 
+  const filterTabsCtrl = createSlidingTabs({
+    items: filterTabs,
+    activeKey: activeFilter,
+    ariaLabel: 'Lọc câu xem lại',
+    className: 'is-compact kv-quiz-result-filters',
+    onChange: (nextKey) => {
+      activeFilter = nextKey;
+      drawReviewList(true);
+    },
+  });
+
   drawReviewList(false);
-  host.append(summaryCard, filterBar, reviewList);
+  host.append(summaryCard, filterTabsCtrl.element, reviewList);
+
+  return {
+    destroy() {
+      filterTabsCtrl.destroy();
+    },
+  };
 }

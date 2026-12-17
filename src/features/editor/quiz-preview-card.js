@@ -8,7 +8,7 @@ const MCQ_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
 const TF_LETTERS = ['a', 'b', 'c', 'd'];
 const MATH_DELIM_RE = /\$[^$\n]+\$|\\\(|\\\[/;
 const RICH_MARKDOWN_RE =
-  /\$[^$\n]+\$|\\\(|\\\[|\*\*[^*\n]+\*\*|\*[^*\s][^*\n]*?\*|\+\+[^+\n]+\+\+|<u>[\s\S]+?<\/u>|(?<!~)~[^\s~][^~\n]{0,30}~(?!~)|\^[^\s^][^\^\n]{0,30}\^|`[^`\n]+`/;
+  /\$[^$\n]+\$|\\\(|\\\[|!\[[^\]]*\]\([^)]+\)|\*\*[^*\n]+\*\*|\*[^*\s][^*\n]*?\*|\+\+[^+\n]+\+\+|<u>[\s\S]+?<\/u>|(?<!~)~[^\s~][^~\n]{0,30}~(?!~)|\^[^\s^][^\^\n]{0,30}\^|`[^`\n]+`/;
 const RICH_BLOCK_TYPES = new Set([
   'mathInline',
   'mathBlock',
@@ -151,9 +151,6 @@ function buildMcqPreviewBlock(q) {
     );
   });
 
-  if (ansIdx < 0) {
-    wrap.appendChild(h('p', { className: 'kv-app-meta kv-q-preview-warn' }, 'Chưa chọn đáp án đúng.'));
-  }
   return wrap;
 }
 
@@ -177,7 +174,7 @@ function buildTfPreviewBlock(q) {
         ? h('span', { className: 'kv-review-pill is-ok' }, 'Đúng')
         : val === false
           ? h('span', { className: 'kv-review-pill is-bad' }, 'Sai')
-          : h('span', { className: 'kv-review-pill is-warn' }, 'Chưa chọn');
+          : h('span', { className: 'kv-chip' }, 'Chưa chọn');
 
     wrap.appendChild(
       h(
@@ -200,7 +197,7 @@ function buildShortPreviewBlock(q) {
   const wrap = h('div', { className: 'kv-q-preview-opts' });
 
   if (!accepted.length) {
-    wrap.appendChild(h('p', { className: 'kv-app-meta kv-q-preview-warn' }, 'Chưa nhập đáp án chấp nhận.'));
+    wrap.appendChild(h('p', { className: 'kv-app-meta', style: { margin: '2px 0 0' } }, 'Chưa có đáp án chấp nhận.'));
     return wrap;
   }
 

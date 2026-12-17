@@ -1,9 +1,20 @@
 // src/features/editor/composer/answer-key-controller.js — Quản lý nhập tệp đáp án riêng, đổi mã đề, hoàn tác & banner ghép đáp án dùng chung.
 import { parseAnswerKeyInput, mergeAnswerKeyIntoQuestions } from '../../upload/answer-key-parser.js';
 import { computeQuizDiagnostics } from '../../upload/structure-scanner.js';
+import { createSlidingTabs } from '../../../ui/select.js';
 import { h, clearEl } from '../../../ui/dom.js';
 import { showToast } from '../../../ui/toast.js';
 import { cloneQuestionsSnapshot } from './import-diagnostics.js';
+
+const bannerTabsMap = new WeakMap();
+
+function disposeBannerTabs(host) {
+  const prev = host ? bannerTabsMap.get(host) : null;
+  if (prev) {
+    prev.destroy?.();
+    bannerTabsMap.delete(host);
+  }
+}
 
 export function renderAnswerMergeBanner(
   host,
@@ -20,6 +31,7 @@ export function renderAnswerMergeBanner(
   } = {}
 ) {
   if (!host) return;
+  disposeBannerTabs(host);
   clearEl(host);
   if (hidden || !parsed || (variant === 'sysbank' && !stats)) {
     host.hidden = true;
@@ -55,22 +67,20 @@ export function renderAnswerMergeBanner(
     );
 
     if (codes.length > 1) {
+      const codeTabs = createSlidingTabs({
+        items: codes.map((code) => ({ key: code, label: `Mã ${code}` })),
+        activeKey: selectedCode || codes[0],
+        ariaLabel: 'Chọn mã đề',
+        className: 'is-compact',
+        onChange: (code) => onSwitchCode?.(code),
+      });
+      bannerTabsMap.set(host, codeTabs);
       banner.appendChild(
         h(
           'div',
           { className: 'kv-sysbank-code-pills' },
           h('span', { className: 'kv-app-meta', style: { margin: 0, color: 'inherit' } }, 'Mã đề:'),
-          ...codes.map((code) =>
-            h(
-              'button',
-              {
-                type: 'button',
-                className: `kv-sysbank-filter-pill${selectedCode === code ? ' is-active' : ''}`,
-                onClick: () => onSwitchCode?.(code),
-              },
-              `Mã ${code}`
-            )
-          )
+          codeTabs.element
         )
       );
     }
@@ -109,29 +119,22 @@ export function renderAnswerMergeBanner(
   );
 
   if (codes.length > 1) {
-    const codeRow = h(
-      'div',
-      { className: 'kv-answer-code-row' },
-      h('span', { className: 'kv-app-meta', style: { margin: 0 } }, 'Chọn mã đề:')
+    const codeTabs = createSlidingTabs({
+      items: codes.map((code) => ({ key: code, label: `Mã đề ${code}` })),
+      activeKey: selectedCode || codes[0],
+      ariaLabel: 'Chọn mã đề',
+      className: 'is-compact',
+      onChange: (code) => onSwitchCode?.(code),
+    });
+    bannerTabsMap.set(host, codeTabs);
+    banner.appendChild(
+      h(
+        'div',
+        { className: 'kv-answer-code-row' },
+        h('span', { className: 'kv-app-meta', style: { margin: 0 } }, 'Chọn mã đề:'),
+        codeTabs.element
+      )
     );
-    for (const code of codes) {
-      const active = code === selectedCode;
-      codeRow.appendChild(
-        h(
-          'button',
-          {
-            type: 'button',
-            className: `kv-code-chip${active ? ' is-active' : ''}`,
-            'aria-pressed': String(active),
-            onClick: () => {
-              if (!active) onSwitchCode?.(code);
-            },
-          },
-          `Mã đề ${code}`
-        )
-      );
-    }
-    banner.appendChild(codeRow);
   }
 
   const warns = Array.isArray(parsed.warnings) ? parsed.warnings.filter(Boolean) : [];

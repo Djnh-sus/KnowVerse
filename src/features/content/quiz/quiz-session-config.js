@@ -1,5 +1,6 @@
 // src/features/content/quiz/quiz-session-config.js — Khối cấu hình phiên làm bài dùng chung cho màn chuẩn bị Quiz và Ngân hàng đề.
 import { buildSegmentedControl } from '../../../ui/segmented-control.js';
+import { createSlidingTabs } from '../../../ui/select.js';
 import {
   normalizeTypeQuotas,
   sumTypeQuotas,
@@ -70,6 +71,7 @@ export function createQuizSessionConfigUI({
   availCounts,
   initialState = {},
   locks = {},
+  hideCountRow = false,
   timeChoices = DEFAULT_TIME_CHOICES,
   timeRowClassName = '',
   maxCountWarnText = null,
@@ -127,10 +129,12 @@ export function createQuizSessionConfigUI({
   const emitChange = (reason) => onChange?.(getState(), reason);
 
   // 1. Hàng chọn số câu mỗi lượt làm + phân bổ dạng câu
-  let countRow;
+  let countRow = null;
   let countInputEl = null;
 
-  if (lockedCount !== null) {
+  if (hideCountRow) {
+    countRow = null;
+  } else if (lockedCount !== null) {
     const lockedQuotaTxt = lockedQuotas ? ` (${formatTypeQuotaSummary(lockedQuotas)})` : '';
     countRow = buildLockedChipRow('Số câu mỗi lượt làm', `Quy định: ${lockedCount}/${total} câu${lockedQuotaTxt}`);
   } else {
@@ -181,8 +185,7 @@ export function createQuizSessionConfigUI({
       const activeQ = getEffectiveTypeQuotas();
       const lbl = activeQ ? formatTypeQuotaSummary(activeQ) : '';
       quotaBtn.textContent = lbl ? `Dạng câu: ${lbl}` : 'Phân bổ dạng câu';
-      quotaBtn.classList.toggle('is-primary', Boolean(lbl));
-      quotaBtn.classList.toggle('is-ghost', !Boolean(lbl));
+      quotaBtn.classList.toggle('is-applied', Boolean(lbl));
     };
 
     countInputEl = h('input', {
@@ -312,29 +315,25 @@ export function createQuizSessionConfigUI({
     className: timeRowClassName ? `kv-pill-row ${timeRowClassName}` : 'kv-pill-row',
     style: timeRowClassName ? undefined : { justifyContent: 'flex-end' },
   });
+  let timeTabsCtrl = null;
   if (presetTimeSec > 0) {
     timePickerWrap.appendChild(h('span', { className: 'kv-chip' }, `Quy định: ${Math.round(presetTimeSec / 60)} phút`));
   } else {
-    const timeBtns = timeChoices.map((tc) =>
-      h(
-        'button',
-        {
-          type: 'button',
-          className: `kv-app-btn is-sm ${tc.sec === chosenTimeSec ? 'is-primary' : 'is-ghost'}`,
-          onClick: () => {
-            chosenTimeSec = tc.sec;
-            timeBtns.forEach((b, i) => {
-              const on = timeChoices[i].sec === chosenTimeSec;
-              b.classList.toggle('is-primary', on);
-              b.classList.toggle('is-ghost', !on);
-            });
-            emitChange('time');
-          },
-        },
-        tc.label
-      )
-    );
-    timePickerWrap.append(...timeBtns);
+    const matchedTime = timeChoices.some((tc) => tc.sec === chosenTimeSec)
+      ? chosenTimeSec
+      : (timeChoices[0]?.sec ?? 0);
+    chosenTimeSec = matchedTime;
+    timeTabsCtrl = createSlidingTabs({
+      items: timeChoices.map((tc) => ({ key: String(tc.sec), label: tc.label })),
+      activeKey: String(chosenTimeSec),
+      ariaLabel: 'Thời gian làm bài',
+      className: 'is-compact kv-quiz-time-tabs',
+      onChange: (val) => {
+        chosenTimeSec = Number(val) || 0;
+        emitChange('time');
+      },
+    });
+    timePickerWrap.appendChild(timeTabsCtrl.element);
   }
 
   const timeRow = h(
@@ -345,10 +344,14 @@ export function createQuizSessionConfigUI({
   );
 
   return {
-    rows: [countRow, shuffleRow, shuffleOptRow, timeRow],
+    rows: [countRow, shuffleRow, shuffleOptRow, timeRow].filter(Boolean),
     getState,
     focusCountInput() {
       countInputEl?.focus?.();
+    },
+    destroy() {
+      timeTabsCtrl?.destroy?.();
+      timeTabsCtrl = null;
     },
   };
 }

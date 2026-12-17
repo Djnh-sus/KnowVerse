@@ -1,6 +1,7 @@
 // src/features/editor/composer-tools/ai-client.js — Gọi API /api/convert tuần tự theo từng phần kèm retry, abort & ghép đáp án ngoài.
 import { translateError } from '../../../app/errors.js';
 import { chunkText, MAX_TOTAL_CHARS } from '../../upload/file-extract.js';
+import { maskKvImagesForAi, restoreKvImagesInAiResult } from '../../upload/image-import.js';
 import { buildSkeletonTextForScan, chunkQuizByQuestions } from './ai-chunker.js';
 
 const KEY_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -128,7 +129,8 @@ async function requestChunkWithRetry({
   abortCtrl,
   onQuota,
 }) {
-  const payloadText = mode === 'scan' ? buildSkeletonTextForScan(chunkStr) : chunkStr;
+  const { maskedText, tokenToMarkdown } = maskKvImagesForAi(chunkStr);
+  const payloadText = mode === 'scan' ? buildSkeletonTextForScan(maskedText) : maskedText;
   let lastCode = 'ai_failed';
   let lastErr = null;
   let hardStop = false;
@@ -178,13 +180,15 @@ async function requestChunkWithRetry({
       }
 
       if (resp.quota) onQuota?.(resp.quota);
+      const restoredResult =
+        tokenToMarkdown.size > 0 ? restoreKvImagesInAiResult(resp.result, tokenToMarkdown) : resp.result;
       return {
         ok: true,
         aborted: false,
         hardStop: false,
         entry: {
           chunkIndex,
-          result: resp.result,
+          result: restoredResult,
           mode: resp.mode || mode,
           // Luôn giữ dòng gốc đầy đủ (không bị rút gọn) để marker-applier tái dựng nguyên văn 100%
           lines: chunkStr.replace(/\r\n?/g, '\n').split('\n'),

@@ -1,9 +1,15 @@
 // src/features/admin/system-bank-editor/editor-view.js — Lắp biểu mẫu DOM trình soạn bộ đề Ngân hàng hệ thống.
+import { translateError } from '../../../app/errors.js';
 import { mountQuizBuilder } from '../../editor/quiz-builder.js';
+import { uploadContentImage } from '../../editor/tiptap-editor.js';
+import { insertAtCursor } from '../../editor/editor-helpers.js';
+import { renderComposerTools } from '../../editor/composer-tools.js';
+import { MAX_TOTAL_CHARS } from '../../upload/file-extract.js';
 import { countSystemQuestionsByType, formatQtypeBreakdown } from '../system-bank-viewer-modal.js';
 import { createSlidingTabs } from '../../../ui/select.js';
 import { h, clearEl } from '../../../ui/dom.js';
 import { attachScopedLenis } from '../../../ui/modal.js';
+import { showToast } from '../../../ui/toast.js';
 import { validateSystemBankForm, renderSystemBankValidationBanner } from './validator.js';
 import { renderTagModePanel } from './tag-mode-panel.js';
 import { createSystemBankImportFlow } from './import-flow.js';
@@ -47,6 +53,8 @@ export function mountSystemBankEditorView({
     answerKeyBtn: null,
     answerKeyBtnLabel: null,
     rawTextarea: null,
+    rawCharMeta: null,
+    manualGuardHost: null,
     aiScanBtn: null,
     aiFormatBtn: null,
     aiStopBtn: null,
@@ -59,15 +67,65 @@ export function mountSystemBankEditorView({
 
   let importFlow = null;
   let aiCtrl = null;
+  let rawInputDebounce = 0;
 
   function syncHeaderBusyState() {
-    const busy = state.saving || state.aiRunning;
+    const busy = state.saving || state.aiRunning || state.uploadingImages;
     if (saveBtn) saveBtn.disabled = busy;
     if (cancelBtn) cancelBtn.disabled = state.saving;
     if (modal) modal.locked = state.saving;
     if (els.aiScanBtn) els.aiScanBtn.disabled = busy;
     if (els.aiFormatBtn) els.aiFormatBtn.disabled = busy;
     if (els.aiStopBtn) els.aiStopBtn.hidden = !state.aiRunning;
+  }
+
+  function updateRawCharInfo() {
+    if (!els.rawCharMeta || !els.rawTextarea) return;
+    const len = els.rawTextarea.value.length;
+    els.rawCharMeta.textContent = `${len.toLocaleString('vi-VN')} / ${MAX_TOTAL_CHARS.toLocaleString('vi-VN')} ký tự`;
+  }
+
+  function syncManualGuardBanner() {
+    if (!els.manualGuardHost) return;
+    clearEl(els.manualGuardHost);
+    if (!state.pendingRawQuizRescan) {
+      els.manualGuardHost.hidden = true;
+      return;
+    }
+    els.manualGuardHost.hidden = false;
+    els.manualGuardHost.appendChild(
+      h(
+        'div',
+        { className: 'kv-banner-warn', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+        h('span', null, 'Khung chữ vừa thay đổi. Các câu hỏi bên dưới đã chỉnh tay nên tạm giữ nguyên để tránh mất dữ liệu.'),
+        h(
+          'div',
+          { className: 'kv-pill-row' },
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'kv-app-btn is-primary is-sm',
+              onClick: () => importFlow?.applyRawQuizRescanNow({ showFeedback: true }),
+            },
+            'Quét lại từ khung chữ'
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'kv-app-btn is-ghost is-sm',
+              onClick: () => {
+                state.pendingRawQuizRescan = false;
+                syncManualGuardBanner();
+              },
+            },
+            'Giữ câu đã chỉnh'
+          )
+        )
+      )
+    );
+    requestAnimationFrame(() => lenisCtrl?.instance?.resize?.());
   }
 
   function refreshStatusAndValidation({ showBanner = false } = {}) {
@@ -94,6 +152,7 @@ export function mountSystemBankEditorView({
       initialQuestions: state.questions,
       onChange: (qs) => {
         state.questions = qs;
+        state.quizManuallyEdited = true;
         state.dirty = true;
         refreshStatusAndValidation();
       },
@@ -107,6 +166,9 @@ export function mountSystemBankEditorView({
     getElements: () => els,
     getQuizQuestions: () => (quizCtrl ? quizCtrl.getQuestions() : state.questions),
     abortAiIfRunning: (silent) => aiCtrl?.abortAiIfRunning(silent),
+    syncHeaderBusyState,
+    updateRawCharInfo,
+    syncManualGuardBanner,
     remountQuizBuilder,
     refreshStatusAndValidation,
   });
@@ -118,11 +180,16 @@ export function mountSystemBankEditorView({
     getElements: () => els,
     answerKeyCtrl: importFlow.answerKeyCtrl,
     syncHeaderBusyState,
+    syncManualGuardBanner,
     remountQuizBuilder,
     refreshStatusAndValidation,
   });
 
   cleanups.push(() => {
+    if (rawInputDebounce) {
+      clearTimeout(rawInputDebounce);
+      rawInputDebounce = 0;
+    }
     aiCtrl.abortAiIfRunning(true);
     clearTagPanelCleanups();
     quizCtrl?.destroy?.();
@@ -202,7 +269,7 @@ export function mountSystemBankEditorView({
     h(
       'label',
       { className: 'kv-app-field' },
-      h('div', { className: 'kv-q-builder-head' }, h('span', { className: 'kv-app-label' }, 'Mô tả *'), descCountEl),
+      h('div', { className: 'kv-sysbank-field-head' }, h('span', { className: 'kv-app-label' }, 'Mô tả *'), descCountEl),
       descInput
     ),
     h('div', { className: 'kv-app-field' }, h('span', { className: 'kv-app-label' }, 'Gắn nhãn phân loại *'), tagModeTabs.element, tagPanelHost)
@@ -268,39 +335,68 @@ export function mountSystemBankEditorView({
     importFlow.handleUploadAnswerKeyFile(e.dataTransfer?.files?.[0]);
   });
 
+  const imgInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true });
+  imgInput.addEventListener('change', async () => {
+    const f = imgInput.files?.[0];
+    imgInput.value = '';
+    if (!f) return;
+    try {
+      showToast('Đang tải ảnh lên...');
+      const safePath = await uploadContentImage(f);
+      insertAtCursor(els.rawTextarea, `\n![${f.name.replace(/\.[^.]+$/, '')}](kv-img:${safePath})\n`);
+      showToast('Đã chèn ảnh vào bộ đề.');
+    } catch (err) {
+      showToast(translateError(err));
+    }
+  });
+
   els.rawTextarea = h('textarea', {
-    className: 'kv-app-textarea',
-    rows: 6,
-    placeholder: 'Dán nội dung bộ đề vào đây (Câu 1: ... A. ... B. ... Đáp án: A)...',
+    className: 'kv-up-raw-textarea',
+    placeholder: 'Nhập hoặc dán nội dung bộ đề vào đây (Câu 1: ... A. ... B. ... Đáp án: A)...',
     value: state.rawText,
     onInput: (e) => {
+      if (state.aiRunning) aiCtrl.abortAiIfRunning(true);
       state.rawText = e.target.value;
+      state.dirty = true;
+      updateRawCharInfo();
+      if (rawInputDebounce) clearTimeout(rawInputDebounce);
+      rawInputDebounce = window.setTimeout(() => {
+        rawInputDebounce = 0;
+        importFlow.handleRawTextDebounced();
+      }, 220);
     },
   });
+  els.rawCharMeta = h('span', { className: 'kv-app-meta', style: { margin: '6px 0 0', textAlign: 'right' } }, `0 / ${MAX_TOTAL_CHARS.toLocaleString('vi-VN')} ký tự`);
+
+  const toolsBox = h('div', { className: 'kv-up-tools-box' });
+  renderComposerTools(toolsBox, {
+    selectedKind: 'quiz',
+    rawTextarea: els.rawTextarea,
+    imgInput,
+    getTitle: () => state.title,
+    getRawText: () => state.rawText,
+    getQuestions: () => (quizCtrl ? quizCtrl.getQuestions() : state.questions),
+    onAppendQuestion: (emptyQ) => {
+      const cur = quizCtrl ? quizCtrl.getQuestions() : state.questions;
+      state.questions = [...cur, emptyQ];
+      state.quizManuallyEdited = true;
+      state.dirty = true;
+      remountQuizBuilder();
+      refreshStatusAndValidation();
+    },
+  });
+
+  const rawGridRow = h(
+    'div',
+    { className: 'kv-up-grid' },
+    h('div', { className: 'kv-up-input-box' }, els.rawTextarea, els.rawCharMeta),
+    toolsBox
+  );
+
   const parseRawBtn = h(
     'button',
-    { type: 'button', className: 'kv-app-btn is-primary is-sm', onClick: () => importFlow.handleParseRawText() },
-    'Tách câu từ văn bản'
-  );
-  const rawDrawer = h(
-    'div',
-    { className: 'kv-sysbank-raw-drawer kv-app-stack', hidden: true },
-    els.rawTextarea,
-    h('div', { className: 'kv-app-actions-end', style: { marginTop: 0 } }, parseRawBtn)
-  );
-  const toggleRawBtn = h(
-    'button',
-    {
-      type: 'button',
-      className: 'kv-app-btn is-ghost is-sm',
-      onClick: () => {
-        rawDrawer.hidden = !rawDrawer.hidden;
-        toggleRawBtn.textContent = rawDrawer.hidden ? 'Dán văn bản đề' : 'Ẩn khung dán';
-        if (!rawDrawer.hidden) requestAnimationFrame(() => els.rawTextarea.focus());
-        requestAnimationFrame(() => lenisCtrl?.instance?.resize?.());
-      },
-    },
-    'Dán văn bản đề'
+    { type: 'button', className: 'kv-app-btn is-ghost is-sm', onClick: () => importFlow.handleParseRawText() },
+    'Tách câu từ khung chữ'
   );
 
   els.aiScanBtn = h(
@@ -338,6 +434,7 @@ export function mountSystemBankEditorView({
     'Dừng AI'
   );
 
+  els.manualGuardHost = h('div', { className: 'kv-app-stack', hidden: true });
   els.noticeHost = h('div', { className: 'kv-app-stack', hidden: true });
   els.mergeBannerHost = h('div', { className: 'kv-app-stack', hidden: true });
   els.diagHost = h('div', { className: 'kv-up-setting-row kv-sysbank-diag-bar', hidden: true });
@@ -351,15 +448,16 @@ export function mountSystemBankEditorView({
     { className: 'kv-app-card kv-app-stack' },
     examFileInput,
     answerKeyFileInput,
+    imgInput,
     uploadRow,
+    rawGridRow,
     h(
       'div',
       { className: 'kv-sysbank-upload-tools' },
-      h('div', { className: 'kv-pill-row' }, toggleRawBtn),
+      h('div', { className: 'kv-pill-row' }, parseRawBtn),
       h('div', { className: 'kv-pill-row' }, els.aiScanBtn, els.aiFormatBtn, els.aiStopBtn)
     ),
     aiCtrl.progressElement,
-    rawDrawer,
     els.noticeHost,
     els.mergeBannerHost
   );
@@ -367,6 +465,7 @@ export function mountSystemBankEditorView({
   const questionsSection = h(
     'section',
     { className: 'kv-app-card kv-app-stack' },
+    els.manualGuardHost,
     els.diagHost,
     els.valBannerHost,
     els.quizMountHost
@@ -374,7 +473,9 @@ export function mountSystemBankEditorView({
 
   formHost.append(metaCard, uploadSection, questionsSection);
 
+  updateRawCharInfo();
   remountQuizBuilder();
+  syncManualGuardBanner();
   importFlow.renderNotices();
   importFlow.renderMergeBanner();
   refreshStatusAndValidation();

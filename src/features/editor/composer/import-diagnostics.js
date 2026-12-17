@@ -102,9 +102,14 @@ export function extractImportDiagnostics(primary, secondary = null) {
   ]);
 
   const extraWarnings = [];
-  const rawExtra = Array.isArray(primary?.warnings) ? primary.warnings : [];
-  for (const w of rawExtra.slice(0, 2)) {
-    if (typeof w === 'string' && w.trim()) extraWarnings.push(w.trim());
+  const rawExtra = [
+    ...(Array.isArray(primary?.warnings) ? primary.warnings : []),
+    ...(Array.isArray(primary?.imageWarnings) ? primary.imageWarnings : []),
+  ];
+  for (const w of rawExtra.slice(0, 4)) {
+    if (typeof w === 'string' && w.trim() && !extraWarnings.includes(w.trim())) {
+      extraWarnings.push(w.trim());
+    }
   }
 
   return {

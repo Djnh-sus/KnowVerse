@@ -27,6 +27,15 @@
   border-color: rgba(255, 255, 255, 0.12);
 }
 
+.kv-quiz-builder-list > .kv-q-card.is-invalid {
+  border-color: var(--kv-danger-border);
+  background: var(--kv-glass-surface-nested, #202024);
+}
+
+.kv-q-card-err-pill[hidden] {
+  display: none;
+}
+
 .kv-q-builder-opts {
   display: flex;
   flex-direction: column;
@@ -63,10 +72,12 @@
 .kv-q-preview-stem {
   height: auto;
   padding: 4px 0;
-  font-size: 14.5px;
-  line-height: 1.75;
+  font-size: 15px;
+  line-height: 1.7;
   color: var(--text, #eef1f6);
-  overflow: visible;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
   overflow-wrap: anywhere;
 }
 
@@ -86,8 +97,11 @@
 
 .kv-q-preview-opts .kv-q-opt-static {
   height: auto;
+  min-height: 46px;
   align-items: center;
-  padding: 13px 16px;
+  padding: 12px 15px;
+  font-size: 15px;
+  line-height: 1.65;
   overflow: visible;
 }
 
@@ -100,10 +114,13 @@
   flex: 1 1 0;
   min-width: 0;
   height: auto;
-  padding: 4px 0;
-  overflow: visible;
+  padding: 2px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
   overflow-wrap: anywhere;
-  line-height: 1.7;
+  font-size: 15px;
+  line-height: 1.65;
 }
 
 .kv-q-preview-opt-body .kv-doc-p:first-child {

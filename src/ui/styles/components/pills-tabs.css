@@ -161,11 +161,17 @@ label.kv-pill-row {
   width: fit-content;
   max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
   padding: 4px;
   border-radius: 12px;
   border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
   background: rgba(255, 255, 255, 0.045);
   flex: 0 0 auto;
+}
+
+.kv-slide-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .kv-q-head > .kv-slide-tabs:not(.is-full) {
@@ -234,6 +240,33 @@ label.kv-pill-row {
 .kv-slide-tab.is-active {
   color: #0a0d14;
   font-weight: 730;
+}
+
+.kv-slide-tab:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.kv-slide-tab.is-zero:not(.is-active) {
+  opacity: 0.62;
+}
+
+.kv-slide-tabs.is-compact {
+  padding: 3px;
+  border-radius: 11px;
+}
+
+.kv-slide-tabs.is-compact .kv-slide-tabs-thumb {
+  top: 3px;
+  bottom: 3px;
+  border-radius: 8px;
+}
+
+.kv-slide-tabs.is-compact .kv-slide-tab {
+  min-height: 30px;
+  padding: 4px 11px;
+  border-radius: 8px;
+  font-size: 12.5px;
 }
 
 .kv-slide-tab-badge {
@@ -342,6 +375,9 @@ label.kv-pill-row {
   }
   .kv-slide-tab:hover:not(.is-active):not(:disabled) {
     color: var(--text, #eef1f6);
+  }
+  .kv-slide-tab.is-zero:not(.is-active):not(:disabled):hover {
+    opacity: 1;
   }
   .kv-back-pill:hover {
     background: rgba(255, 255, 255, 0.11);

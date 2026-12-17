@@ -242,4 +242,10 @@ export function renderQuizSetupView({
       startBtn
     )
   );
+
+  return {
+    destroy() {
+      configUI.destroy?.();
+    },
+  };
 }

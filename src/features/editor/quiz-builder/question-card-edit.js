@@ -5,7 +5,7 @@ import { createCustomSelect, createCheckPill } from '../../../ui/select.js';
 import { createLiveMathPreviewBox } from '../quiz-preview-card.js';
 import { h } from '../../../ui/dom.js';
 import { convertQuestionType } from './question-model.js';
-import { buildOrderAndDeleteButtons } from './question-card-preview.js';
+import { buildOrderAndDeleteButtons, getCardErrorBadgeText } from './question-card-preview.js';
 
 function buildOptionEditorField(rawVal, placeholder, onValChange, onBlurFlush) {
   const optStr =
@@ -252,7 +252,11 @@ export function mountEditableQuestionCard(
         'div',
         { className: 'kv-pill-row' },
         h('span', { className: 'kv-chip kv-q-num-badge' }, `Câu ${idx + 1}`),
-        isBad ? h('span', { className: 'kv-review-pill is-bad' }, 'Cần sửa') : null,
+        h(
+          'span',
+          { className: 'kv-review-pill is-bad kv-q-card-err-pill', hidden: !isBad },
+          getCardErrorBadgeText(q)
+        ),
         typeSelect.element
       ),
       h(

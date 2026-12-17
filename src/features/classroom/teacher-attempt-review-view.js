@@ -1,6 +1,7 @@
 // src/features/classroom/teacher-attempt-review-view.js — Màn toàn màn hình xem toàn bộ câu hỏi, đáp án học sinh chọn và đáp án chuẩn của 1 lần làm bài.
 import { translateError } from '../../app/errors.js';
 import { buildQuestionReviewCard } from '../content/quiz/quiz-review-card.js';
+import { createSlidingTabs } from '../../ui/select.js';
 import { h, clearEl, formatDateTime, renderStateBox, swapLoadingToContent } from '../../ui/dom.js';
 import { getActiveShellPageId, openShellPage, pushShellSubView } from '../../ui/shell/full-page.js';
 
@@ -108,7 +109,7 @@ function buildObservationLogCard(attempt) {
   );
 }
 
-async function renderAttemptReviewContent(host, sb, attemptId) {
+async function renderAttemptReviewContent(host, sb, attemptId, onCleanup = null) {
   clearEl(host);
   host.appendChild(renderStateBox('loading', 'Đang tải chi tiết bài làm...'));
 
@@ -121,31 +122,9 @@ async function renderAttemptReviewContent(host, sb, attemptId) {
     const wrongOnlyList = questions.filter((q) => !q.is_correct);
     let filterMode = 'all';
 
-    const filterRow = h('div', { className: 'kv-subtabs' });
     const listHost = h('div', { className: 'kv-app-stack' });
 
     const drawQuestions = () => {
-      clearEl(filterRow);
-      [
-        { key: 'all', label: `Tất cả câu (${questions.length})` },
-        { key: 'wrong', label: `Câu chưa trọn điểm (${wrongOnlyList.length})` },
-      ].forEach((tab) => {
-        filterRow.appendChild(
-          h(
-            'button',
-            {
-              type: 'button',
-              className: `kv-subtab${filterMode === tab.key ? ' is-active' : ''}`,
-              onClick: () => {
-                filterMode = tab.key;
-                drawQuestions();
-              },
-            },
-            tab.label
-          )
-        );
-      });
-
       clearEl(listHost);
       const shown = filterMode === 'wrong' ? wrongOnlyList : questions;
       if (!shown.length) {
@@ -174,6 +153,21 @@ async function renderAttemptReviewContent(host, sb, attemptId) {
       );
     };
 
+    const filterTabsCtrl = createSlidingTabs({
+      items: [
+        { key: 'all', label: 'Tất cả câu', badge: questions.length },
+        { key: 'wrong', label: 'Câu chưa trọn điểm', badge: wrongOnlyList.length },
+      ],
+      activeKey: filterMode,
+      ariaLabel: 'Lọc câu xem lại',
+      className: 'is-compact',
+      onChange: (nextKey) => {
+        filterMode = nextKey;
+        drawQuestions();
+      },
+    });
+    onCleanup?.(() => filterTabsCtrl.destroy());
+
     const metaLine = h(
       'p',
       { className: 'kv-app-meta', style: { margin: 0 } },
@@ -192,7 +186,7 @@ async function renderAttemptReviewContent(host, sb, attemptId) {
             buildAttemptSummaryCard(attempt)
           ),
           obsCard,
-          filterRow,
+          filterTabsCtrl.element,
           listHost,
         ].filter(Boolean)
       );
@@ -213,7 +207,7 @@ export function openAttemptFullReviewView({ attemptId, studentName = '', title =
   if (!sb || !attemptId) return;
 
   const pageTitle = studentName ? `Bài làm của ${studentName}` : title || 'Chi tiết bài làm';
-  const renderFn = (ctx) => renderAttemptReviewContent(ctx.host, sb, attemptId);
+  const renderFn = (ctx) => renderAttemptReviewContent(ctx.host, sb, attemptId, ctx.onCleanup);
 
   if (getActiveShellPageId()) {
     pushShellSubView({

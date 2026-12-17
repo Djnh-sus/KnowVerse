@@ -1,13 +1,17 @@
 // src/features/upload/scanner/deterministic-scan.js — Tầng 1: Bộ quét cấu trúc đề cục bộ (tách hàm phẳng, không hàm lồng).
 import { cleanHtmlToMarkdown } from '../html-cleaner.js';
 import { parseAnswerKeyCore } from '../answer-key/prose-core.js';
-import { detectSectionPartHint, isGfmTableLine } from '../shared/quiz-tokens.js';
+import {
+  detectSectionPartHint,
+  isGfmTableLine,
+  hasExplicitCauQuestions,
+  isSectionDividerHeadingLine,
+  isExplicitQuestionStart,
+  isStandalonePageNumberLine,
+} from '../shared/quiz-tokens.js';
 import { computeQuizDiagnostics } from './diagnostics.js';
 import { detectAndParseJsonInput } from './json-importer.js';
 import { parseQuizBlockLines } from './block-parser.js';
-
-const EXPLICIT_CAU_RE =
-  /^(?:\*\*|__|#{1,4}\s*)?(?:\[)?(?:câu|bài|question)\s*\d+(?:\])?\s*(?:(?:\(|\[)[^)\]]*(?:\)|\]))*\s*[:.)\-]?/i;
 
 /**
  * Tách bảng / khối đáp án ở cuối đề (ủy quyền cho answer-key-parser.js hỗ trợ đủ 5 bố cục KHKT).
@@ -40,11 +44,11 @@ export function extractTrailingAnswerKey(lines, tables = []) {
   };
 }
 
-function isQuestionStartLine(line, usesExplicitCauKeyword) {
+function isQuestionStartLine(line, usesExplicitCau, usesAnyExplicitKeyword) {
   const t = String(line || '').trim();
   if (!t || isGfmTableLine(t)) return false;
-  if (EXPLICIT_CAU_RE.test(t)) return true;
-  if (usesExplicitCauKeyword) return false;
+  if (isExplicitQuestionStart(t, { usesExplicitCau })) return true;
+  if (usesAnyExplicitKeyword) return false;
   return /^(?:\*\*|__)?\d{1,3}\s*[.)]\s+\S/.test(t);
 }
 
@@ -72,7 +76,9 @@ function flushActiveBlock(state) {
 }
 
 function splitContentLinesIntoBlocks(contentLines) {
-  const usesExplicitCauKeyword = contentLines.some((ln) => EXPLICIT_CAU_RE.test(ln.trim()));
+  const usesExplicitCau = hasExplicitCauQuestions(contentLines);
+  const usesAnyExplicitKeyword =
+    usesExplicitCau || contentLines.some((ln) => isExplicitQuestionStart(ln, { usesExplicitCau: false }));
   const state = {
     blocks: [],
     preambleLines: [],
@@ -88,8 +94,10 @@ function splitContentLinesIntoBlocks(contentLines) {
 
   for (const rawLine of contentLines) {
     const trimmed = rawLine.trim();
+    if (isStandalonePageNumberLine(trimmed)) continue;
+
     const detectedPart = detectSectionPartHint(trimmed);
-    const isStart = isQuestionStartLine(trimmed, usesExplicitCauKeyword);
+    const isStart = isQuestionStartLine(trimmed, usesExplicitCau, usesAnyExplicitKeyword);
 
     if (detectedPart && (!isStart || /^\d+[.)]\s*(?:câu\s+)?trắc\s+nghiệm/i.test(trimmed.replace(/^(?:\*\*|__)+/, '')))) {
       state.sawAnySection = true;
@@ -104,13 +112,21 @@ function splitContentLinesIntoBlocks(contentLines) {
       continue;
     }
 
-    if ((/^#{1,3}\s+/.test(trimmed) || /^(?:\*\*|__)?(?:phần|part)\s+[IVX0-9]+/i.test(trimmed)) && !isStart) {
+    if (
+      !isStart &&
+      (isSectionDividerHeadingLine(trimmed, { usesExplicitCau }) ||
+        /^#{1,3}\s+/.test(trimmed) ||
+        /^(?:\*\*|__)?(?:phần|part)\s+[IVX0-9]+/i.test(trimmed))
+    ) {
+      if (!state.sawNumberedStart && !state.sawAnySection && trimmed) {
+        state.preambleLines.push(trimmed);
+      }
       state.sawAnySection = true;
       flushActiveBlock(state);
       continue;
     }
 
-    if (isQuestionStartLine(rawLine, usesExplicitCauKeyword)) {
+    if (isStart) {
       state.sawNumberedStart = true;
       flushActiveBlock(state);
       state.curLines = [rawLine];

@@ -127,7 +127,28 @@ export function createComposerPreviewController({
       previewStatusBadge.textContent = `${errs.length} mục cần bổ sung`;
       valBannerHost.hidden = false;
       const box = h('div', { className: 'kv-banner-err kv-app-stack' });
-      errs.slice(0, 5).forEach((e) => box.appendChild(h('span', null, `• ${e.message}`)));
+      errs.slice(0, 8).forEach((e) => {
+        const row = h('div', { className: 'kv-sysbank-val-row' }, h('span', null, `• ${e.message}`));
+        if (e.question_key && quizPreviewCtrl?.scrollToQuestion) {
+          row.appendChild(
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'kv-tb-btn',
+                onClick: () => quizPreviewCtrl.scrollToQuestion(e.question_key),
+              },
+              'Đi tới'
+            )
+          );
+        }
+        box.appendChild(row);
+      });
+      if (errs.length > 8) {
+        box.appendChild(
+          h('span', { className: 'kv-app-meta', style: { margin: 0, color: 'inherit' } }, `...và ${errs.length - 8} mục khác.`)
+        );
+      }
       valBannerHost.appendChild(box);
     } else if (warns.length > 0) {
       previewStatusBadge.className = 'kv-review-pill is-warn';

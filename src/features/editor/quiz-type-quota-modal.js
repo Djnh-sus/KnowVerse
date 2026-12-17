@@ -70,7 +70,7 @@ export function formatTypeQuotaSummary(quotas) {
  * Mở hộp thoại giữa màn hình cho phép chọn số câu của từng dạng (tương thích desktop & mobile).
  * @param {{ availCounts: { mcq: number, tf: number, short: number, total: number }, initialQuotas?: object|null, onApply?: (quotas: { mcq: number, tf: number, short: number }|null) => void }} cfg
  */
-export function openQuizTypeQuotaModal({ availCounts, initialQuotas = null, onApply = null } = {}) {
+export function openQuizTypeQuotaModal({ availCounts, initialQuotas = null, onApply = null, onClose = null } = {}) {
   const avail = {
     mcq: Math.max(0, Math.floor(Number(availCounts?.mcq) || 0)),
     tf: Math.max(0, Math.floor(Number(availCounts?.tf) || 0)),
@@ -90,6 +90,7 @@ export function openQuizTypeQuotaModal({ availCounts, initialQuotas = null, onAp
     title: 'Phân bổ dạng câu',
     subtitle: 'Chọn số câu theo từng dạng. Bài làm xếp theo thứ tự NLC, Đúng / Sai, Trả lời ngắn.',
     size: 'sm',
+    onClose,
     renderBody(body, modal) {
       const listEl = h('div', { className: 'kv-app-stack kv-quota-type-list' });
       const summaryEl = h('div', { className: 'kv-quota-type-summary' });

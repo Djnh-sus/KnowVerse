@@ -5,68 +5,153 @@
 
 .kv-sysbank-stat-chip,
 .kv-sysbank-stat-line,
-.kv-sysbank-q-num,
-.kv-sysbank-filter-pill {
+.kv-sysbank-q-num {
   font-variant-numeric: tabular-nums;
+}
+
+.kv-sysbank-subview-bar {
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+}
+
+.kv-sysbank-subview-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 240px;
+  flex-wrap: wrap;
+}
+
+.kv-sysbank-subview-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.kv-sysbank-subview-actions:empty {
+  display: none;
+}
+
+.kv-sysbank-toolbar-shell {
+  width: 100%;
+  min-width: 0;
+  container-type: inline-size;
+  container-name: sysbank-toolbar;
 }
 
 .kv-sysbank-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 12px;
-  flex-wrap: wrap;
+  gap: 8px;
+  flex-wrap: nowrap;
+  width: 100%;
+  min-width: 0;
 }
 
 .kv-sysbank-toolbar-actions {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
   margin-left: auto;
 }
 
+.kv-sysbank-toolbar-actions > .kv-app-btn {
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .kv-sysbank-filter-pills {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kv-sysbank-filter-tabs {
+  max-width: 100%;
+}
+
+.kv-sysbank-filter-select {
+  display: none;
   min-width: 0;
 }
 
-.kv-sysbank-filter-pill {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.kv-sysbank-filter-cselect {
+  width: 100%;
   min-height: 34px;
-  padding: 5px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--kv-glass-border, rgba(255, 255, 255, 0.14));
-  background: var(--kv-glass-surface-raised, #18181b);
-  color: var(--muted, #9aa3b2);
-  font: inherit;
-  font-size: clamp(11.5px, 2.9vw, 12.5px);
-  font-weight: 640;
-  white-space: nowrap;
-  flex-shrink: 0;
-  cursor: pointer;
-  transition:
-    background-color 160ms var(--kv-ease-out),
-    border-color 160ms var(--kv-ease-out),
-    color 160ms var(--kv-ease-out),
-    transform 120ms var(--kv-ease-out);
+  padding: 5px 10px;
+  font-size: 12.5px;
 }
 
-.kv-sysbank-filter-pill:active {
-  transform: scale(0.97);
+@container sysbank-toolbar (max-width: 650px) {
+  .kv-sysbank-toolbar {
+    gap: 6px;
+  }
+  .kv-sysbank-filter-tabs .kv-slide-tab {
+    padding: 4px 8px;
+    font-size: 11.5px;
+    gap: 4px;
+  }
+  .kv-sysbank-filter-tabs .kv-slide-tab-badge {
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    font-size: 10.5px;
+  }
+  .kv-sysbank-toolbar-actions {
+    gap: 5px;
+  }
+  .kv-sysbank-toolbar-actions > .kv-app-btn {
+    padding: 4px 8px;
+    font-size: 11.5px;
+  }
 }
 
-.kv-sysbank-filter-pill.is-active {
-  background: #eef1f6;
-  border-color: #eef1f6;
-  color: #0a0d14;
-  font-weight: 720;
+@container sysbank-toolbar (max-width: 565px) {
+  .kv-sysbank-filter-pills {
+    display: none;
+  }
+  .kv-sysbank-filter-select {
+    display: block;
+    flex: 1 1 130px;
+    max-width: 220px;
+  }
+  .kv-sysbank-toolbar-actions > .kv-app-btn {
+    min-height: 34px;
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+}
+
+@container sysbank-toolbar (max-width: 370px) {
+  .kv-sysbank-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .kv-sysbank-filter-select {
+    flex: 0 0 auto;
+    max-width: none;
+    width: 100%;
+  }
+  .kv-sysbank-toolbar-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+  .kv-sysbank-toolbar-actions > .kv-app-btn {
+    flex: 1 1 0;
+  }
 }
 
 .kv-sysbank-set-card {
@@ -104,9 +189,9 @@
 }
 
 .kv-sysbank-tag-chip.is-mode-period {
-  border-color: rgba(251, 191, 36, 0.34);
-  background: rgba(251, 191, 36, 0.11);
-  color: #fef3c7;
+  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text, #eef1f6);
 }
 
 .kv-sysbank-set-actions {
@@ -114,9 +199,35 @@
   gap: 6px;
 }
 
-/* Editor modal */
+/* Editor modal — đồng bộ thang nền đục trung tính với #kvShellPage (#09090b -> #111113 -> #18181b -> #202024) */
+#kvSystemBankEditorOverlay .kv-app-panel {
+  background: var(--kv-shell-bg, #09090b);
+  border-color: var(--kv-glass-border, rgba(255, 255, 255, 0.12));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+#kvSystemBankEditorOverlay .kv-app-card {
+  background: var(--kv-glass-surface, #111113);
+  border-color: var(--kv-glass-border, rgba(255, 255, 255, 0.12));
+}
+
 .kv-sysbank-editor-host {
   padding-bottom: 18px;
+}
+
+.kv-sysbank-editor-host .kv-up-title-input {
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: 46px;
+}
+
+.kv-sysbank-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
 }
 
 .kv-sysbank-desc-input {
@@ -142,42 +253,8 @@
   gap: 10px;
 }
 
-.kv-sysbank-period-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
-  gap: 8px;
-}
-
-.kv-sysbank-period-btn {
-  appearance: none;
-  min-height: 40px;
-  padding: 8px 12px;
-  border-radius: 11px;
-  border: 1px solid var(--kv-glass-border, rgba(255, 255, 255, 0.14));
-  background: var(--kv-glass-surface-raised, #18181b);
-  color: var(--text, #eef1f6);
-  font: inherit;
-  font-size: clamp(12px, 3vw, 13px);
-  font-weight: 620;
-  text-align: center;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background-color 160ms var(--kv-ease-out),
-    border-color 160ms var(--kv-ease-out),
-    color 160ms var(--kv-ease-out),
-    transform 120ms var(--kv-ease-out);
-}
-
-.kv-sysbank-period-btn:active {
-  transform: scale(0.975);
-}
-
-.kv-sysbank-period-btn.is-selected {
-  background: #eef1f6;
-  border-color: #eef1f6;
-  color: #0a0d14;
-  font-weight: 720;
+.kv-sysbank-period-tabs {
+  max-width: 100%;
 }
 
 .kv-sysbank-upload-main.is-drag {
@@ -232,10 +309,6 @@
   justify-content: space-between;
   gap: 8px 12px;
   flex-wrap: wrap;
-}
-
-.kv-sysbank-raw-drawer[hidden] {
-  display: none;
 }
 
 .kv-sysbank-merge-banner {
@@ -427,31 +500,21 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .kv-sysbank-filter-pill:hover:not(.is-active) {
-    background: rgba(255, 255, 255, 0.09);
-    border-color: rgba(255, 255, 255, 0.28);
-    color: var(--text, #eef1f6);
-  }
-  .kv-sysbank-period-btn:hover:not(.is-selected) {
-    background: rgba(255, 255, 255, 0.09);
-    border-color: rgba(255, 255, 255, 0.28);
-  }
   .kv-sysbank-set-card:hover {
     border-color: var(--line-strong, rgba(255, 255, 255, 0.26));
   }
 }
 
 @media (max-width: 900px) {
-  .kv-sysbank-toolbar {
-    flex-direction: column;
-    align-items: stretch;
+  .kv-sysbank-subview-bar {
+    align-items: flex-start;
   }
-  .kv-sysbank-toolbar-actions {
+  .kv-sysbank-subview-actions {
     margin-left: 0;
     width: 100%;
   }
-  .kv-sysbank-toolbar-actions > .kv-app-btn {
-    flex: 1 1 auto;
+  .kv-sysbank-subview-actions > .kv-app-btn {
+    width: 100%;
   }
   .kv-sysbank-set-actions {
     width: auto;

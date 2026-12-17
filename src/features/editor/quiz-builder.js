@@ -7,7 +7,7 @@ import {
   normalizeIncomingQuestion,
   createQuestionPayloadBuilder,
 } from './quiz-builder/question-model.js';
-import { mountPreviewQuestionCard } from './quiz-builder/question-card-preview.js';
+import { mountPreviewQuestionCard, getCardErrorBadgeText } from './quiz-builder/question-card-preview.js';
 import { mountEditableQuestionCard } from './quiz-builder/question-card-edit.js';
 
 export { createEmptyQuestion, normalizeIncomingQuestion };
@@ -247,9 +247,15 @@ export function mountQuizBuilder(hostEl, { initialQuestions = [], onChange = nul
     flush: flushEmitChange,
     setInvalidKeys(keySet) {
       invalidKeys = keySet instanceof Set ? keySet : new Set();
-      listWrap.querySelectorAll('.kv-q-card').forEach((card) => {
+      listWrap.querySelectorAll('.kv-q-card').forEach((card, idx) => {
         const k = card.dataset.qKey;
-        card.classList.toggle('is-invalid', invalidKeys.has(k));
+        const bad = invalidKeys.has(k);
+        card.classList.toggle('is-invalid', bad);
+        const errPill = card.querySelector('.kv-q-card-err-pill');
+        if (errPill) {
+          errPill.hidden = !bad;
+          if (bad && questions[idx]) errPill.textContent = getCardErrorBadgeText(questions[idx]);
+        }
       });
     },
     scrollToQuestion(qKey) {

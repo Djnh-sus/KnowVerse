@@ -398,10 +398,11 @@ export function buildComposerStep2Dom({
             ? chunkQuizByQuestions(trimmed, { mode: state.aiMode }).chunks.length
             : chunkText(trimmed, state.aiMode === 'format' ? 4500 : 12000, state.aiMode === 'format' ? 12 : 5).length;
       }
+      const maxLabel = MAX_TOTAL_CHARS.toLocaleString('vi-VN');
       rawCharMeta.textContent =
         state.aiEnabled && parts > 0
-          ? `${len.toLocaleString('vi-VN')} / 60.000 ký tự · ~${parts} lượt AI`
-          : `${len.toLocaleString('vi-VN')} / 60.000 ký tự`;
+          ? `${len.toLocaleString('vi-VN')} / ${maxLabel} ký tự · ~${parts} lượt AI`
+          : `${len.toLocaleString('vi-VN')} / ${maxLabel} ký tự`;
     }
     syncAiRowState();
   }

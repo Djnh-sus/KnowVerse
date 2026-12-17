@@ -28,6 +28,9 @@ export function createSystemBankEditorState(orderedLessons) {
     dirty: false,
     saving: false,
     aiRunning: false,
+    uploadingImages: false,
+    quizManuallyEdited: false,
+    pendingRawQuizRescan: false,
     savedDone: false,
   };
 }
@@ -63,5 +66,8 @@ export async function hydrateSystemBankEditorState(sb, setId, state, orderedLess
     }
   });
   state.dirty = false;
+  state.quizManuallyEdited = state.questions.length > 0;
+  state.pendingRawQuizRescan = false;
+  state.uploadingImages = false;
   return true;
 }

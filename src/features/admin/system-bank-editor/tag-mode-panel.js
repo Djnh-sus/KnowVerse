@@ -1,6 +1,6 @@
 // src/features/admin/system-bank-editor/tag-mode-panel.js — Render vùng chọn nhãn phân loại (theo bài học / khoảng bài / kỳ kiểm tra).
 import { EXAM_PERIOD_OPTIONS } from '../system-bank-viewer-modal.js';
-import { createCustomSelect, createMultiSelectDropdown } from '../../../ui/select.js';
+import { createCustomSelect, createMultiSelectDropdown, createSlidingTabs } from '../../../ui/select.js';
 import { h, clearEl } from '../../../ui/dom.js';
 
 export function renderTagModePanel({
@@ -183,37 +183,17 @@ export function renderTagModePanel({
   }
 
   // exam_period
-  const periodGrid = h('div', {
-    className: 'kv-sysbank-period-grid',
-    role: 'radiogroup',
-    'aria-label': 'Chọn kỳ kiểm tra',
+  const periodTabs = createSlidingTabs({
+    items: EXAM_PERIOD_OPTIONS.map((opt) => ({ key: opt.value, label: opt.label })),
+    activeKey: state.examPeriod || EXAM_PERIOD_OPTIONS[0]?.value,
+    ariaLabel: 'Chọn kỳ kiểm tra',
+    className: 'is-compact kv-sysbank-period-tabs',
+    onChange: (nextVal) => {
+      state.examPeriod = nextVal;
+      state.dirty = true;
+      onChanged?.();
+    },
   });
-
-  const drawPeriodBtns = () => {
-    clearEl(periodGrid);
-    EXAM_PERIOD_OPTIONS.forEach((opt) => {
-      const active = state.examPeriod === opt.value;
-      periodGrid.appendChild(
-        h(
-          'button',
-          {
-            type: 'button',
-            role: 'radio',
-            'aria-checked': String(active),
-            className: `kv-sysbank-period-btn${active ? ' is-selected' : ''}`,
-            onClick: () => {
-              state.examPeriod = opt.value;
-              state.dirty = true;
-              drawPeriodBtns();
-              onChanged?.();
-            },
-          },
-          opt.label
-        )
-      );
-    });
-  };
-
-  drawPeriodBtns();
-  tagPanelHost.appendChild(periodGrid);
+  tagPanelCleanups.push(() => periodTabs.destroy());
+  tagPanelHost.appendChild(periodTabs.element);
 }

@@ -6,6 +6,8 @@ import { normalizeShortAnswerValue } from '../answer-key/key-set.js';
 import {
   LETTERS,
   TF_LETTERS,
+  ANSWER_PREFIX_RE,
+  ANSWER_LINE_LOOSE_RE,
   isPlaceholderAnswer,
   parseTfAnswerString,
   cleanStemHeadingPrefix,
@@ -27,35 +29,60 @@ function sliceSequentialHits(trimmed, hits, alphabet, maxStartPos) {
       if (pos === prevPos + 1) seq.push(hit);
     }
   }
-  if (seq.length < 2) return null;
+
+  // Hỗ trợ dòng phương án bị tác giả gõ đảo thứ tự (vd "A. ... D. ... B. ... C. ...")
+  let orderedHits = seq;
+  let needsReorder = false;
+  if (hits.length >= 2 && hits.length <= alphabet.length && seq.length < hits.length) {
+    const uniq = new Set(hits.map((h) => h.label));
+    if (uniq.size === hits.length) {
+      const positions = hits.map((h) => alphabet.indexOf(h.label)).sort((a, b) => a - b);
+      const contiguous =
+        positions[0] <= maxStartPos && positions.every((p, idx) => idx === 0 || p === positions[idx - 1] + 1);
+      if (contiguous) {
+        orderedHits = hits;
+        needsReorder = true;
+      }
+    }
+  }
+
+  if (orderedHits.length < 2) return null;
 
   const out = [];
-  const prefix = trimmed.slice(0, seq[0].idx).trim();
+  const prefix = trimmed.slice(0, orderedHits[0].idx).trim();
   if (prefix) out.push(prefix);
-  for (let i = 0; i < seq.length; i += 1) {
-    const start = seq[i].idx;
-    const end = i + 1 < seq.length ? seq[i + 1].idx : trimmed.length;
+  const segItems = [];
+  for (let i = 0; i < orderedHits.length; i += 1) {
+    const start = orderedHits[i].idx;
+    const end = i + 1 < orderedHits.length ? orderedHits[i + 1].idx : trimmed.length;
     const seg = trimmed.slice(start, end).trim();
-    if (seg) out.push(seg);
+    if (seg) segItems.push({ label: orderedHits[i].label, seg });
   }
+  if (needsReorder) {
+    segItems.sort((a, b) => alphabet.indexOf(a.label) - alphabet.indexOf(b.label));
+  }
+  for (const item of segItems) out.push(item.seg);
   return out;
 }
 
 /**
  * Tách các phương án nằm chung 1 dòng:
- * - "A. 10   B. 20   C. 30   D. 40"
+ * - "A. 10   B. 20   C. 30   D. 40" hoặc "A. màu vàng.  D. màu tím.  B. màu đen.  C. màu hồng."
  * - "a) Ý 1   b) Ý 2   c) Ý 3   d) Ý 4" hoặc "a. Ý 1   b. Ý 2   c. Ý 3   d. Ý 4"
  */
 export function expandInlineOptionLines(rawLine) {
   const trimmed = String(rawLine || '').trim();
   if (!trimmed) return [];
   if (isGfmTableLine(trimmed)) return [trimmed];
-  if (/^(?:đáp án|đa|key|chọn đáp án|kết quả|giải thích|lời giải|hướng dẫn)\b/i.test(trimmed)) {
+  if (
+    ANSWER_LINE_LOOSE_RE.test(trimmed) ||
+    /^(?:giải thích|lời giải|hướng dẫn)\b/i.test(trimmed)
+  ) {
     return [trimmed];
   }
 
   const mcqRegex =
-    /(?:^|[\s\t])((?:\*|\*\*|__|\+\+){0,2}\s*[A-F](?:\*\*|__|\+\+)?[.)](?:\*\*|__|\+\+)?)\s+/g;
+    /(?:^|[\s\t])((?:\*|\*\*|__|\+\+){0,2}\s*[A-F](?:\*\*|__|\+\+)?[.)](?:\*\*|__|\+\+)?)(?:\s+|(?=!\[))/g;
   const mcqHits = [];
   let m;
   while ((m = mcqRegex.exec(trimmed)) !== null) {
@@ -165,7 +192,7 @@ function extractShortAnswerFromExplain(explainLines) {
   for (let i = explainLines.length - 1; i >= 0; i -= 1) {
     const ln = stripMarkdownWrappers(explainLines[i]);
     if (!ln) continue;
-    const m = ln.match(/(?:[Đđ][Áá][Pp]\s+[Ss][Ốố]|[Đđ][Áá][Pp]\s+[Áá][Nn]|[Kk][Ếế][Tt]\s+[Qq][Uu][Ảả])\s*[:\-=]\s*(.+)$/u);
+    const m = ln.match(/(?:[Đđ][Áá][Pp]\s+[Ss][Ốố]|[Đđ][Ss]|[Đđ][Áá][Pp]\s+[Áá][Nn]|[Kk][Ếế][Tt]\s+[Qq][Uu][Ảả])\s*[:\-=]\s*(.+)$/u);
     if (m) {
       const val = normalizeShortAnswerValue(m[1].replace(/\.$/, '').trim());
       if (val && val.length <= 60 && !isPlaceholderAnswer(val)) return val;
@@ -244,6 +271,22 @@ function inferTfValuesFromClues(clues, starredFlags) {
 }
 
 function parseMcqOptionLine(rawLine) {
+  const trimmed = String(rawLine || '').trim();
+  const bareLabel = trimmed.match(/^(\*?)\s*((?:\*\*|__|\+\+){0,2})([A-F])((?:\*\*|__|\+\+){0,2})([.)])((?:\*\*|__|\+\+){0,2})\s*$/);
+  if (bareLabel) {
+    const marks = `${bareLabel[2] || ''}${bareLabel[4] || ''}${bareLabel[6] || ''}`;
+    return {
+      starred: bareLabel[1] === '*',
+      label: bareLabel[3],
+      text: '',
+      clue: {
+        underline: marks.includes('++'),
+        underlineFull: false,
+        boldLabel: marks.includes('**') || marks.includes('__'),
+        boldFull: false,
+      },
+    };
+  }
   const info = inspectOptionClue(rawLine, { normalizeBodyMarks: true });
   if (!info.matched || info.kind !== 'mcq') return null;
   return {
@@ -304,10 +347,10 @@ export function parseQuizBlockLines(blockLines, outIndex, externalAnswer = '', p
       continue;
     }
 
-    if (/^(?:\*\*|__)?(?:đáp án|đáp số|đa|key|chọn đáp án|kết quả)(?:\*\*|__)?\s*[:\-]?\s*(.*)$/i.test(t)) {
-      const m = t.match(/^(?:\*\*|__)?(?:đáp án|đáp số|đa|key|chọn đáp án|kết quả)(?:\*\*|__)?\s*[:\-]?\s*(.*)$/i);
+    if (ANSWER_LINE_LOOSE_RE.test(t)) {
+      const m = t.match(ANSWER_LINE_LOOSE_RE);
       const rest = (m?.[1] || '').trim();
-      if (/[:\-]/.test(t) || /^(?:đáp án|đáp số|đa|key|chọn đáp án)\b/i.test(t)) {
+      if (/[:\-]/.test(t) || /^(?:\*\*|__)?(?:đáp\s*án|đáp\s*số|đs|đa|key|chọn\s*đáp\s*án)\b/i.test(t)) {
         inAnswer = true;
         if (rest && !isPlaceholderAnswer(rest)) ansLines.push(rest);
         continue;
@@ -453,7 +496,7 @@ export function extractQuestionAnswerEvidence(rawBlockText, { partHint = null, e
   const parsed = lines.length ? parseQuizBlockLines(lines, 0, externalAnswer, partHint, '') : null;
 
   const hasExplicitAnswerLine = lines.some((l) => {
-    const m = /^(?:\*\*|__)?(?:đáp\s*án|đáp\s*số|đa|key|chọn\s*đáp\s*án|kết\s*quả)(?:\*\*|__)?\s*[:\-]\s*(.+)$/i.exec(l);
+    const m = ANSWER_PREFIX_RE.exec(l);
     if (m) return !isPlaceholderAnswer(m[1].trim());
     return /^(?:=>|->|[Cc][Hh][Ọọ][Nn])\s*\*?\s*[A-F](?![\p{L}\p{N}])/u.test(l);
   });
@@ -464,7 +507,7 @@ export function extractQuestionAnswerEvidence(rawBlockText, { partHint = null, e
     if (/[Cc][Hh][Ọọ][Nn]\s+[A-F]\s+(?:hay|hoặc|và)\b/iu.test(l)) return false;
     return (
       /(?:[Cc][Hh][Ọọ][Nn]|[Đđ][Áá][Pp]\s+[Áá][Nn])\s*(?:[:\-]\s*|\s+)\*?[A-F](?![\p{L}\p{N}])/u.test(l) ||
-      /(?:[Đđ][Áá][Pp]\s+[Ss][Ốố]|[Đđ][Áá][Pp]\s+[Áá][Nn]|[Kk][Ếế][Tt]\s+[Qq][Uu][Ảả])\s*[:\-=]\s*\*?[-+]?\d/u.test(l) ||
+      /(?:[Đđ][Áá][Pp]\s+[Ss][Ốố]|[Đđ][Ss]|[Đđ][Áá][Pp]\s+[Áá][Nn]|[Kk][Ếế][Tt]\s+[Qq][Uu][Ảả])\s*[:\-=]\s*\*?[-+]?\d/u.test(l) ||
       /(?:ý\s*)?(?:đúng|sai)\s*[:\-]\s*[a-dA-D]|(?:^|[\s,;|(])(?:ý\s*)?[a-dA-D]\s*[.):\-=>]\s*(?:đúng|sai)(?![\p{L}\p{N}])/iu.test(l)
     );
   });

@@ -16,6 +16,7 @@ import {
 import { openDedupeClusterDrawer } from './dedupe-cluster-drawer.js';
 import { createAsyncTabController } from '../../../ui/async-tab-controller.js';
 import { createFlexHeadRow, animateSubviewSwap } from '../../../ui/list-rows.js';
+import { createCustomSelect, createSlidingTabs } from '../../../ui/select.js';
 import { h, clearEl, formatDate, renderStateBox } from '../../../ui/dom.js';
 import { showToast } from '../../../ui/toast.js';
 
@@ -73,6 +74,7 @@ export function createBankGradeViewController({
   ws,
   group,
   subStage,
+  headerActionSlot = null,
   getActiveGradeNum,
   getActiveTagFilter,
   setActiveTagFilter,
@@ -81,6 +83,15 @@ export function createBankGradeViewController({
   onMutated,
 }) {
   let activeListRenderer = null;
+  let activeFilterSelect = null;
+  let activeFilterTabs = null;
+
+  const disposeFilterSelect = () => {
+    activeFilterSelect?.destroy?.();
+    activeFilterSelect = null;
+    activeFilterTabs?.destroy?.();
+    activeFilterTabs = null;
+  };
 
   const gradeCtrl = createAsyncTabController({
     container: subStage,
@@ -113,7 +124,9 @@ export function createBankGradeViewController({
     },
     onRender: (data, { isCurrent }) => {
       activeListRenderer = null;
+      disposeFilterSelect();
       clearEl(subStage);
+      if (headerActionSlot) clearEl(headerActionSlot);
 
       if (data.missingGrade) {
         subStage.appendChild(
@@ -242,27 +255,51 @@ export function createBankGradeViewController({
         exam_period: sets.filter((s) => s.tag_mode === 'exam_period').length,
       };
 
-      function drawFilterPills() {
-        clearEl(filterPillsHost);
+      const filterSelectCtrl = createCustomSelect({
+        options: TAG_FILTERS.map((f) => ({
+          value: f.key,
+          label: `${f.label} (${countByTagMode[f.key] || 0})`,
+        })),
+        value: getActiveTagFilter(),
+        searchable: false,
+        ariaLabel: 'Lọc loại bộ đề',
+        className: 'kv-sysbank-filter-cselect',
+        onChange: (nextVal) => {
+          const val = nextVal || 'all';
+          setActiveTagFilter(val);
+          filterTabsCtrl.setActive(val, false);
+          renderSetsList();
+        },
+      });
+      activeFilterSelect = filterSelectCtrl;
+      const filterSelectHost = h('div', { className: 'kv-sysbank-filter-select' }, filterSelectCtrl.element);
+
+      const filterTabsCtrl = createSlidingTabs({
+        items: TAG_FILTERS.map((f) => ({
+          key: f.key,
+          label: f.label,
+          badge: countByTagMode[f.key] || 0,
+        })),
+        activeKey: getActiveTagFilter(),
+        ariaLabel: 'Lọc loại bộ đề',
+        className: 'is-compact kv-sysbank-filter-tabs',
+        onChange: (nextVal) => {
+          setActiveTagFilter(nextVal);
+          if (filterSelectCtrl.value !== nextVal) {
+            filterSelectCtrl.value = nextVal;
+          }
+          renderSetsList();
+        },
+      });
+      activeFilterTabs = filterTabsCtrl;
+      filterPillsHost.appendChild(filterTabsCtrl.element);
+
+      function syncFilterControls() {
         const activeTagFilter = getActiveTagFilter();
-        TAG_FILTERS.forEach((f) => {
-          const count = countByTagMode[f.key] || 0;
-          filterPillsHost.appendChild(
-            h(
-              'button',
-              {
-                type: 'button',
-                className: `kv-sysbank-filter-pill${activeTagFilter === f.key ? ' is-active' : ''}`,
-                onClick: () => {
-                  setActiveTagFilter(f.key);
-                  drawFilterPills();
-                  renderSetsList();
-                },
-              },
-              `${f.label} (${count})`
-            )
-          );
-        });
+        if (filterSelectCtrl.value !== activeTagFilter) {
+          filterSelectCtrl.value = activeTagFilter;
+        }
+        filterTabsCtrl.setActive(activeTagFilter, false);
       }
 
       function renderSetsList() {
@@ -306,7 +343,7 @@ export function createBankGradeViewController({
                     },
                   });
                 }
-                drawFilterPills();
+                syncFilterControls();
                 renderSetsList();
               },
             })
@@ -380,15 +417,30 @@ export function createBankGradeViewController({
 
       activeListRenderer = renderSetsList;
 
+      if (headerActionSlot) {
+        headerActionSlot.appendChild(addBtn);
+      }
+
       const toolbar = h(
         'div',
-        { className: 'kv-sysbank-toolbar' },
-        filterPillsHost,
-        h('div', { className: 'kv-pill-row kv-sysbank-toolbar-actions' }, dedupeBtn, reviewClustersBtn, addBtn)
+        { className: 'kv-sysbank-toolbar-shell' },
+        h(
+          'div',
+          { className: 'kv-sysbank-toolbar' },
+          filterPillsHost,
+          filterSelectHost,
+          h(
+            'div',
+            { className: 'kv-pill-row kv-sysbank-toolbar-actions' },
+            dedupeBtn,
+            reviewClustersBtn,
+            headerActionSlot ? null : addBtn
+          )
+        )
       );
 
       subStage.append(toolbar, setsListHost);
-      drawFilterPills();
+      syncFilterControls();
       renderSetsList();
     },
   });
@@ -402,6 +454,7 @@ export function createBankGradeViewController({
       activeListRenderer?.();
     },
     destroy() {
+      disposeFilterSelect();
       gradeCtrl.destroy();
     },
   };

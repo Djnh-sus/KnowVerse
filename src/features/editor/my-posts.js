@@ -7,6 +7,7 @@ import { openMyPostManageView } from './my-post-manage-shell.js';
 import { buildMyContributionCard, createLoadMoreRow } from '../shared/contribution-row.js';
 import { getKindLabel, getRevisionStatusMeta } from '../shared/labels.js';
 import { createAsyncTabController } from '../../ui/async-tab-controller.js';
+import { createSlidingTabs } from '../../ui/select.js';
 import { h, clearEl, renderStateBox } from '../../ui/dom.js';
 import { openOverlay, attachScopedLenis } from '../../ui/modal.js';
 import { showToast } from '../../ui/toast.js';
@@ -127,7 +128,16 @@ export function renderMyPostsIntoHost(body, modal, focusContributionId = null, {
   const reload = () => controller?.reload();
 
   const quotaBar = h('div', { className: 'kv-quota-bar', hidden: true });
-  const subtabs = h('div', { className: 'kv-subtabs' });
+  const filterTabsCtrl = createSlidingTabs({
+    items: FILTER_TABS,
+    activeKey: activeFilter,
+    ariaLabel: 'Lọc trạng thái bài viết',
+    className: 'is-compact',
+    onChange: (nextKey) => {
+      activeFilter = nextKey;
+      renderRows();
+    },
+  });
   const openByCodeBtn = h(
     'button',
     {
@@ -150,7 +160,7 @@ export function renderMyPostsIntoHost(body, modal, focusContributionId = null, {
   const toolbar = h(
     'div',
     { className: 'kv-lesson-toolbar' },
-    subtabs,
+    filterTabsCtrl.element,
     h('div', { className: 'kv-pill-row' }, openByCodeBtn, createBtn)
   );
 
@@ -171,27 +181,6 @@ export function renderMyPostsIntoHost(body, modal, focusContributionId = null, {
     loadingLabel: 'Đang tải thêm...',
     onLoadMore: () => loadMoreItems(),
   });
-
-  const renderFilterButtons = () => {
-    clearEl(subtabs);
-    FILTER_TABS.forEach((t) => {
-      subtabs.appendChild(
-        h(
-          'button',
-          {
-            type: 'button',
-            className: `kv-subtab${activeFilter === t.key ? ' is-active' : ''}`,
-            onClick: () => {
-              activeFilter = t.key;
-              renderFilterButtons();
-              renderRows();
-            },
-          },
-          t.label
-        )
-      );
-    });
-  };
 
   const renderRows = () => {
     lenisCtrl?.destroy?.();
@@ -289,11 +278,11 @@ export function renderMyPostsIntoHost(body, modal, focusContributionId = null, {
   });
 
   modal?.onCleanup?.(() => {
+    filterTabsCtrl.destroy();
     controller.destroy();
     lenisCtrl?.destroy?.();
   });
 
-  renderFilterButtons();
   return controller.run();
 }
 

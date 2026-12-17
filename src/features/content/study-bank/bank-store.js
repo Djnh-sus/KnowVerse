@@ -113,6 +113,7 @@ export function createBankHubStore({
     const stdQuotas = resolveStandardExamQuotas(state.availCounts);
     if ((state.activeTab !== 'bank' || !stdQuotas) && state.presetMode === 'standard') {
       state.presetMode = 'custom';
+      state.countMode = 'all';
       state.customTypeQuotas = null;
     }
     if (state.customTypeQuotas) {

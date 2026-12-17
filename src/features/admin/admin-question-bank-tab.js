@@ -145,12 +145,14 @@ export async function renderAdminQuestionBankTab({ sb, bodyHost, ws, setSubClean
 
     let gradeTabs = null;
     const gradeTabsHost = h('div');
+    const headerActionSlot = h('div', { className: 'kv-sysbank-subview-actions' });
 
     const gradeView = createBankGradeViewController({
       sb,
       ws,
       group,
       subStage,
+      headerActionSlot,
       getActiveGradeNum: () => activeGradeNum,
       getActiveTagFilter: () => activeTagFilter,
       setActiveTagFilter: (next) => {
@@ -217,13 +219,18 @@ export async function renderAdminQuestionBankTab({ sb, bodyHost, ws, setSubClean
     bodyHost.append(
       h(
         'div',
-        { className: 'kv-subview-bar' },
-        backBtn,
-        renderSubjectDetailBadge({
-          subject: sample,
-          name: group.fullName,
-          badgeEl: subjectStatChip,
-        })
+        { className: 'kv-subview-bar kv-sysbank-subview-bar' },
+        h(
+          'div',
+          { className: 'kv-sysbank-subview-left' },
+          backBtn,
+          renderSubjectDetailBadge({
+            subject: sample,
+            name: group.fullName,
+            badgeEl: subjectStatChip,
+          })
+        ),
+        headerActionSlot
       ),
       gradeTabsHost,
       subStage

@@ -1,6 +1,11 @@
 // src/features/upload/docx/option-clues.js — Dò manh mối đáp án MCQ/TF từ XML style & lọc nhãn năng lực đầu câu.
 import { isAnswerKeyHeadingLine } from '../answer-key/key-set.js';
-import { LETTERS } from '../shared/quiz-tokens.js';
+import {
+  LETTERS,
+  ANSWER_LINE_LOOSE_RE,
+  isStandalonePageNumberLine,
+  isSectionDividerHeadingLine,
+} from '../shared/quiz-tokens.js';
 import { sliceCharsToRuns, formatRunsToMarkdown } from './runs-and-markdown.js';
 
 const COMPETENCY_PREFIX_RE =
@@ -20,10 +25,20 @@ export function stripCompetencyTagsFromLine(line) {
   return s.replace(/[ \t]{2,}/g, ' ').trim();
 }
 
-function measureRangeEmphasis(segText, segStyles, labelStart, labelEnd, bodyStart, bodyEnd, labelRegex) {
+function isReddishColorHex(hexRaw) {
+  const hex = String(hexRaw || '').trim().replace(/^#/, '').toUpperCase();
+  if (!/^[0-9A-F]{6}$/.test(hex)) return false;
+  const r = parseInt(hex.slice(0, 2), 16);
+  const g = parseInt(hex.slice(2, 4), 16);
+  const b = parseInt(hex.slice(4, 6), 16);
+  return r >= 140 && r - Math.max(g, b) >= 48;
+}
+
+function measureRangeEmphasis(segText, segStyles, labelStart, labelEnd, bodyStart, bodyEnd, labelRegex, underlineThreshold = 0.72) {
   let labelBold = false;
   let labelUnderline = false;
   let labelColor = false;
+  let labelColorHex = '';
   let labelHighlight = false;
 
   for (let i = labelStart; i < labelEnd; i += 1) {
@@ -34,6 +49,7 @@ function measureRangeEmphasis(segText, segStyles, labelStart, labelEnd, bodyStar
       if (st.bold) labelBold = true;
       if (st.underline) labelUnderline = true;
       if (st.color) labelColor = true;
+      if (!labelColorHex && st.colorHex) labelColorHex = st.colorHex;
       if (st.highlight) labelHighlight = true;
     }
   }
@@ -43,6 +59,7 @@ function measureRangeEmphasis(segText, segStyles, labelStart, labelEnd, bodyStar
   let bodyUnderline = 0;
   let bodyColor = 0;
   let bodyHighlight = 0;
+  const bodyColorCounts = new Map();
 
   for (let i = bodyStart; i < bodyEnd; i += 1) {
     const ch = segText[i];
@@ -53,15 +70,30 @@ function measureRangeEmphasis(segText, segStyles, labelStart, labelEnd, bodyStar
     if (st.bold) bodyBold += 1;
     if (st.underline) bodyUnderline += 1;
     if (st.color) bodyColor += 1;
+    if (st.colorHex) {
+      bodyColorCounts.set(st.colorHex, (bodyColorCounts.get(st.colorHex) || 0) + 1);
+    }
     if (st.highlight) bodyHighlight += 1;
+  }
+
+  let bodyDominantHex = '';
+  let bestBodyCount = 0;
+  for (const [hex, cnt] of bodyColorCounts.entries()) {
+    if (cnt > bestBodyCount && bodyNonSpace > 0 && cnt / bodyNonSpace >= 0.45) {
+      bestBodyCount = cnt;
+      bodyDominantHex = hex;
+    }
   }
 
   const ratio = (n) => (bodyNonSpace > 0 ? n / bodyNonSpace : 0);
   const underlineBodyRatio = ratio(bodyUnderline);
+  const dominantColorHex = labelColorHex || bodyDominantHex || '';
   return {
     highlight: labelHighlight || ratio(bodyHighlight) >= 0.45,
     color: labelColor || ratio(bodyColor) >= 0.45,
-    underline: labelUnderline || underlineBodyRatio >= 0.85,
+    colorHex: dominantColorHex,
+    redColor: isReddishColorHex(dominantColorHex),
+    underline: labelUnderline || underlineBodyRatio >= underlineThreshold,
     underlineOnLabel: labelUnderline,
     underlineBodyRatio,
     boldLabel: labelBold || ratio(bodyBold) >= 0.6,
@@ -79,7 +111,7 @@ function evaluateMcqSegmentClues(segText, segStyles) {
   const labelEnd = Math.min(segStyles.length, labelStart + 2);
   const bodyStart = Math.min(segStyles.length, labelStart + labelMatch[0].length);
   const bodyEnd = leadSpaces + trimmed.length;
-  const flags = measureRangeEmphasis(segText, segStyles, labelStart, labelEnd, bodyStart, bodyEnd, /[A-F]/i);
+  const flags = measureRangeEmphasis(segText, segStyles, labelStart, labelEnd, bodyStart, bodyEnd, /[A-F]/i, 0.68);
   return { kind: 'mcq', label: labelMatch[1], labelLen: labelMatch[0].length, text: trimmed, ...flags };
 }
 
@@ -94,11 +126,12 @@ function evaluateTfSegmentClues(segText, segStyles) {
   const labelEnd = Math.min(segStyles.length, labelStart + 2);
   const bodyStart = Math.min(segStyles.length, leadSpaces + m[0].length);
   const bodyEnd = leadSpaces + trimmed.length;
-  const flags = measureRangeEmphasis(segText, segStyles, labelStart, labelEnd, bodyStart, bodyEnd, /[a-d]/);
+  const flags = measureRangeEmphasis(segText, segStyles, labelStart, labelEnd, bodyStart, bodyEnd, /[a-d]/, 0.52);
   return { kind: 'tf', label: letter, labelLen: m[0].length, text: trimmed, ...flags };
 }
 
-function splitSequentialMcqHits(fullText, charStyles, hits) {
+function buildOrderedMcqHits(hits) {
+  // Ưu tiên chuỗi tăng dần tuần tự (A->B->C->D hoặc A->B hoặc C->D)
   const seq = [];
   for (const hit of hits) {
     const pos = LETTERS.indexOf(hit.label);
@@ -108,27 +141,53 @@ function splitSequentialMcqHits(fullText, charStyles, hits) {
       seq.push(hit);
     }
   }
-  if (seq.length < 2) return null;
+
+  // Hỗ trợ trường hợp tác giả đảo thứ tự trên 1 dòng (vd: "A. ... D. ... B. ... C. ...")
+  if (hits.length >= 2 && hits.length <= 6 && seq.length < hits.length) {
+    const uniqLabels = new Set(hits.map((h) => h.label));
+    if (uniqLabels.size === hits.length) {
+      const positions = hits.map((h) => LETTERS.indexOf(h.label)).sort((a, b) => a - b);
+      const isContiguous =
+        positions[0] <= 2 && positions.every((p, idx) => idx === 0 || p === positions[idx - 1] + 1);
+      if (isContiguous) {
+        return { orderedHits: hits, needsReorder: true };
+      }
+    }
+  }
+
+  if (seq.length >= 2) return { orderedHits: seq, needsReorder: false };
+  return null;
+}
+
+function splitSequentialMcqHits(fullText, charStyles, hits) {
+  const picked = buildOrderedMcqHits(hits);
+  if (!picked) return null;
+  const { orderedHits, needsReorder } = picked;
 
   const out = [];
-  const prefix = fullText.slice(0, seq[0].idx).trim();
+  const prefix = fullText.slice(0, orderedHits[0].idx).trim();
   if (prefix) {
-    out.push({ text: prefix, runs: sliceCharsToRuns(fullText, charStyles, 0, seq[0].idx), clue: null });
+    out.push({ text: prefix, runs: sliceCharsToRuns(fullText, charStyles, 0, orderedHits[0].idx), clue: null });
   }
-  for (let i = 0; i < seq.length; i += 1) {
-    const start = seq[i].idx;
-    const end = i + 1 < seq.length ? seq[i + 1].idx : fullText.length;
+  const optSegs = [];
+  for (let i = 0; i < orderedHits.length; i += 1) {
+    const start = orderedHits[i].idx;
+    const end = i + 1 < orderedHits.length ? orderedHits[i + 1].idx : fullText.length;
     const sliceTxt = fullText.slice(start, end);
     const sliceStyles = charStyles.slice(start, end);
     const segTrim = sliceTxt.trim();
     if (segTrim) {
-      out.push({
+      optSegs.push({
         text: segTrim,
         runs: sliceCharsToRuns(fullText, charStyles, start, end),
         clue: evaluateMcqSegmentClues(sliceTxt, sliceStyles),
       });
     }
   }
+  if (needsReorder) {
+    optSegs.sort((a, b) => LETTERS.indexOf(a.clue?.label || '') - LETTERS.indexOf(b.clue?.label || ''));
+  }
+  out.push(...optSegs);
   return out;
 }
 
@@ -137,12 +196,15 @@ export function splitInlineSegmentsWithStyles(fullText, charStyles) {
   if (!trimmed) return [];
   const allRuns = sliceCharsToRuns(fullText, charStyles, 0, fullText.length);
 
-  if (/^(?:đáp án|đa|key|chọn đáp án|kết quả|giải thích|lời giải|hướng dẫn)\b/i.test(trimmed)) {
+  if (
+    ANSWER_LINE_LOOSE_RE.test(trimmed) ||
+    /^(?:giải thích|lời giải|hướng dẫn)\b/i.test(trimmed)
+  ) {
     return [{ text: trimmed, runs: allRuns, clue: null }];
   }
 
-  // Kiểm tra dòng phương án Trắc nghiệm (A..F)
-  const mcqRegex = /(?:^|[\s\t])(\*?\s*[A-F][.)])\s+/g;
+  // Kiểm tra dòng phương án Trắc nghiệm (A..F), kể cả phương án chỉ có hình ảnh ngay sau nhãn "A."
+  const mcqRegex = /(?:^|[\s\t])(\*?\s*[A-F][.)])(?:\s+|(?=\[\[KV_PENDING_IMG_))/g;
   const hits = [];
   let m;
   while ((m = mcqRegex.exec(fullText)) !== null) {
@@ -160,6 +222,11 @@ export function splitInlineSegmentsWithStyles(fullText, charStyles) {
     if (split) return split;
   }
 
+  // Kiểm tra trường hợp một ô chỉ chứa đúng nhãn "A." (hình ảnh ở dòng/ô liền kề)
+  if (/^\*?\s*[A-F][.)]\s*$/.test(trimmed)) {
+    return [{ text: trimmed, runs: allRuns, clue: evaluateMcqSegmentClues(fullText, charStyles) }];
+  }
+
   // Kiểm tra dòng ý Đúng/Sai (a..d)
   const tfClue = evaluateTfSegmentClues(fullText, charStyles);
   if (tfClue) return [{ text: trimmed, runs: allRuns, clue: tfClue }];
@@ -173,6 +240,7 @@ function isQuestionBoundaryText(text) {
     /^(?:câu|bài|question)\s*\d+\s*(?:\([^)]*\))?\s*[:.)\-]?/i.test(t) ||
     /^\[?(?:câu|bài)\s*\d+\]?/i.test(t) ||
     /^(?:phần|part)\s+[IVX0-9]+\b/i.test(t) ||
+    isSectionDividerHeadingLine(t, { usesExplicitCau: false }) ||
     isAnswerKeyHeadingLine(t)
   );
 }
@@ -189,27 +257,70 @@ function serializeOptionEntry(entry, { stripUnderlineMode = 'none' } = {}) {
   return stripCompetencyTagsFromLine(formatted || entry.text);
 }
 
+function findUniqueOutlierColorEntry(group) {
+  if (!Array.isArray(group) || group.length < 2) return null;
+  const buckets = new Map();
+  for (const item of group) {
+    const key = item.clue?.colorHex || 'DEFAULT';
+    const arr = buckets.get(key) || [];
+    arr.push(item);
+    buckets.set(key, arr);
+  }
+  if (buckets.size !== 2) return null;
+  let uniqueColored = null;
+  let majorityCount = 0;
+  for (const [key, arr] of buckets.entries()) {
+    if (arr.length === 1 && key !== 'DEFAULT') {
+      uniqueColored = arr[0];
+    } else if (arr.length >= 2) {
+      majorityCount = arr.length;
+    }
+  }
+  if (uniqueColored && majorityCount >= group.length - 1) {
+    return uniqueColored;
+  }
+  // Trường hợp chỉ có 2 phương án nhưng đúng 1 cái tô đỏ
+  if (group.length === 2) {
+    const redHits = group.filter((o) => o.clue?.redColor === true);
+    if (redHits.length === 1) return redHits[0];
+  }
+  return null;
+}
+
 function flushMcqOptionGroup(group, resultLines) {
   if (!group.length) return;
   let matchedTier = null;
   if (group.length >= 2) {
     const hasStarAlready = group.some((o) => /^\*\s*[A-F][.)]/.test(o.text));
     if (!hasStarAlready) {
-      const tiers = ['highlight', 'color', 'underline'];
-      for (const tier of tiers) {
-        const hits = group.filter((o) => o.clue?.[tier] === true);
-        if (hits.length === 1) {
-          hits[0].marked = true;
-          matchedTier = tier;
-          break;
+      // 1) Highlight nền (duy nhất 1 phương án)
+      const hlHits = group.filter((o) => o.clue?.highlight === true);
+      if (hlHits.length === 1) {
+        hlHits[0].marked = true;
+        matchedTier = 'highlight';
+      }
+      // 2) Màu chữ khác biệt duy nhất (vd 3 xanh dương + 1 đỏ, hoặc 3 đen + 1 đỏ)
+      if (!matchedTier) {
+        const outlier = findUniqueOutlierColorEntry(group);
+        if (outlier) {
+          outlier.marked = true;
+          matchedTier = 'color';
+        }
+      }
+      // 3) Gạch chân duy nhất 1 phương án (nhãn hoặc toàn dòng)
+      if (!matchedTier) {
+        const ulHits = group.filter((o) => o.clue?.underline === true);
+        if (ulHits.length === 1) {
+          ulHits[0].marked = true;
+          matchedTier = 'underline';
         }
       }
     }
   }
   for (const o of group) {
     const stripUnderlineMode =
-      o.marked && matchedTier === 'underline'
-        ? o.clue?.underlineBodyRatio >= 0.85
+      o.marked && (matchedTier === 'underline' || o.clue?.underline)
+        ? o.clue?.underlineBodyRatio >= 0.68
           ? 'all'
           : 'label'
         : 'none';
@@ -218,27 +329,51 @@ function flushMcqOptionGroup(group, resultLines) {
   }
 }
 
+function resolveTfColorOutliers(group) {
+  const redHits = group.filter((o) => o.clue?.redColor === true);
+  if (redHits.length >= 1 && redHits.length <= 3) {
+    return (o) => o.clue?.redColor === true;
+  }
+  const coloredHits = group.filter((o) => o.clue?.color === true);
+  if (coloredHits.length >= 1 && coloredHits.length <= 3) {
+    return (o) => o.clue?.color === true;
+  }
+  return null;
+}
+
 function flushTfOptionGroup(group, resultLines) {
   if (!group.length) return;
   const hasExplicit = group.some((o) => /(\[đúng\]|\(đúng\)|\[sai\]|\(sai\)|\(đ\)|\(s\))/i.test(o.text));
   let matchedTier = null;
+  let isHitFn = null;
 
   if (!hasExplicit && group.length === 4) {
-    const tiers = ['highlight', 'color', 'underline'];
-    for (const tier of tiers) {
-      const hits = group.filter((o) => o.clue?.[tier] === true);
-      if (hits.length >= 1 && hits.length <= 3) {
-        matchedTier = tier;
-        break;
+    const hlHits = group.filter((o) => o.clue?.highlight === true);
+    if (hlHits.length >= 1 && hlHits.length <= 3) {
+      matchedTier = 'highlight';
+      isHitFn = (o) => o.clue?.highlight === true;
+    }
+    if (!matchedTier) {
+      const colorFn = resolveTfColorOutliers(group);
+      if (colorFn) {
+        matchedTier = 'color';
+        isHitFn = colorFn;
+      }
+    }
+    if (!matchedTier) {
+      const ulHits = group.filter((o) => o.clue?.underline === true);
+      if (ulHits.length >= 1 && ulHits.length <= 3) {
+        matchedTier = 'underline';
+        isHitFn = (o) => o.clue?.underline === true;
       }
     }
   }
 
   for (const o of group) {
-    const isHit = Boolean(matchedTier && o.clue?.[matchedTier] === true);
+    const isHit = Boolean(matchedTier && isHitFn?.(o));
     const stripUnderlineMode =
       isHit && matchedTier === 'underline'
-        ? o.clue?.underlineBodyRatio >= 0.85
+        ? o.clue?.underlineBodyRatio >= 0.52
           ? 'all'
           : 'label'
         : 'none';
@@ -281,6 +416,9 @@ export function resolveQuestionOptionClues(lineEntries) {
   let groupKind = null;
 
   for (const entry of lineEntries) {
+    if (!entry.clue && isStandalonePageNumberLine(entry.text)) {
+      continue;
+    }
     if (entry.clue && !isQuestionBoundaryText(entry.text)) {
       const nextKind = entry.clue.kind;
       if (groupKind && groupKind !== nextKind) {
